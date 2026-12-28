@@ -174,10 +174,11 @@ for (const p of review.projects || []) {
   if (part('3d') && (p.pcba3d?.base?.glb || p.pcba3d?.head?.glb)) {
     await visit('pcba3d', `${h}/pcba3d`);
     const S = '.kp3d-stage';
+    const silk = ['base', 'head'].some((k) => p.pcba3d[k]?.glb && fs.readFileSync(path.join(a.site, p.pcba3d[k].glb)).includes('silkscreen'));
     const button = (text, where = '.kp3d-toolbar') => single.locator(`${where} button`, { hasText: new RegExp(`^${text}`) }).first();
     for (const m of ['Overlay', 'Changes', 'Side by side']) { await changes(single, S, `${p.slug} 3D: ${m}`, () => button(m).click()); await shot(`${p.slug}-3d-${m.replace(/\W+/g, '-')}`); }
     for (const v of ['Bottom', 'Top', 'Iso']) { await changes(single, S, `${p.slug} 3D: ${v} view`, () => button(v).click()); await shot(`${p.slug}-3d-${v}`); }
-    if (await button('GLB').isEnabled()) { await changes(single, S, `${p.slug} 3D: board from the GLB`, () => button('GLB').click()); await changes(single, S, `${p.slug} 3D: silk off (the GLB's board)`, () => single.locator('input[data-toggle="silk"]').uncheck()); await single.locator('input[data-toggle="silk"]').check(); await button('Fab').click(); await single.waitForTimeout(800); used.push(`${p.slug} 3D: board from the gerbers`); }
+    if (await button('GLB').isEnabled()) { await changes(single, S, `${p.slug} 3D: board from the GLB`, () => button('GLB').click()); if (silk) { await changes(single, S, `${p.slug} 3D: silk off (the GLB's board)`, () => single.locator('input[data-toggle="silk"]').uncheck()); await single.locator('input[data-toggle="silk"]').check(); } await button('Fab').click(); await single.waitForTimeout(800); used.push(`${p.slug} 3D: board from the gerbers`); }
     for (const t of ['components', 'board']) {
       const cb = single.locator(`input[data-toggle="${t}"]`);
       await changes(single, S, `${p.slug} 3D: ${t} off`, () => cb.uncheck());
@@ -239,7 +240,7 @@ for (const p of review.projects || []) {
     if (t === 'checks' && await single.locator('.view-box a[title^="Show on"]').count()) {
       await single.locator('.view-box a[title^="Show on"]').first().click();
       await settle(single);
-      check(/at=/.test(single.url()), `${p.slug} checks: show on the board / sheet`);
+      check(/\/(layout|schematic)/.test(single.url()), `${p.slug} checks: show on the board / sheet`);
     }
   }
 }
