@@ -55,6 +55,7 @@ function poison(dir) {
   fs.mkdirSync(path.dirname(evil), { recursive: true });
   fs.writeFileSync(evil, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 297 210" onload="parent.__pwned=1"><script>parent.__pwned=1</script><text x="10" y="10">&lt;/script&gt;${SECRET.length}</text></svg>`);
   if (sheets[3]) sheets[3].head = `p/${first.slug}/evil.svg`;
+  if (first.pcba3d) first.pcba3d.models = { head: { missing_models: [P, { path: P, refs: [P, 5] }, ...Array.from({ length: 5 }, (_, i) => ({ path: `d/${i}${P.replaceAll('/', '')}`, refs: [P], also_on_base: P }))] } };
   // extra projects: a hostile slug (must be dropped) and one with nothing but hostile strings
   r.projects.push({ slug: '../../x"><img src=x onerror=window.__pwned=1>', name: P, status: 'added' });
   r.projects.push({ slug: 'hostile', name: P, path: P, status: P, summary: { sheets_changed: P, components: P, grid: { count: P }, impedance: { violations: P, rows: P, new_violations: P } }, schematic: { sheets: P }, pcb: { layers: [P], changes: [P, { bbox_mm: [P, 1, 2, 3], kind: P }] }, bom: { rows: [P, { refs: P, status: P }] }, netlist: { changes: [{ net: P, added: [P] }] }, checks: { erc: { new: [{ description: P, pos_mm: [JS, 1] }] }, drc: P, grid: { grid_mil: P, mode: P, checked: P, items: [P, { kind: P, change: P, ref: P, text: P, detail: P, sheet: P, file: P, line: P, bbox_mm: [JS, 1, 2, 3], pos_mm: [P, 1], related: [P, { kind: P, text: P, line: P }] }] }, impedance: { method: P, solver: P, solver_note: P, boarddd: P, count: { rows: P, violations: 1, new_violations: 1 }, stackup_changes: [P, { layer: P, field: P, base: P, head: P }], rows: [P, { class: P, layer: P, severity: 'bad', flags: [P, 'new_violation'], shift_pct: P, target: { kind: P, target: P, tolerance_pct: P }, base: P, head: { structure: P, model: P, solver: P, error_pct: P, Z_closedform: P, length_out_mm: P, routed_mm: P, segments: [P, { width: P, gap: P, length_mm: P, Z: P, deviation_pct: P, within: P, error: P }], excluded: [P, { width: P, reason: P, length_mm: P }], width: P, gap: P, Z: P, deviation_pct: P, nets: [P], widths: [P, { width: P, length_mm: P }], params: { [P]: P }, validity: [P], notes: [P], error: P } }] } }, errors: [P] });
@@ -70,6 +71,7 @@ function views(review) {
     for (const s of p.schematic?.sheets || []) {
       if (s && typeof s === 'object') for (const m of ['side', 'diff']) out.push(`${h}/schematic/${encodeURIComponent(s.id)}?mode=${m}&c=0`);
     }
+    if (p.pcba3d) out.push(`${h}/pcba3d`);
     out.push(`${h}/layout?view=layers&mode=side&c=0`, `${h}/layout?view=top&mode=diff`, `${h}/bom?q=${encodeURIComponent(P)}`);
   }
   return out;
@@ -87,12 +89,14 @@ async function checkPages(base, list, tag) {
     const r = await page.evaluate(() => ({
       pwned: !!window.__pwned,
       injected: [...document.querySelectorAll('[onerror], [onload], img[src="x"], iframe, object, embed')].map((e) => e.outerHTML.slice(0, 80)),
-      scripts: [...document.scripts].filter((s) => !(window.KIPR_EMBED && !s.hasAttribute('src'))).map((s) => s.getAttribute('src')).filter((s) => !/^(js\/(boot|app|bundle)\.js|data\.js|offline\/[a-z0-9_-]+\.js|pcba3d\/pcba3d\.bundle\.js)$/.test(s || '')),
+      scripts: [...document.scripts].filter((s) => !(window.KIPR_EMBED && !s.hasAttribute('src'))).map((s) => (s.getAttribute('src') || '').replace(new URL('.', location.href).href, '')).filter((s) => !/^(js\/(boot|app|bundle)\.js|data\.js|offline\/[a-z0-9_-]+\.js|pcba3d\/pcba3d\.bundle\.js)$/.test(s)),
       links: [...document.querySelectorAll('a[href], img[src], [href]:not(link[rel=icon]), [src]')].map((e) => e.getAttribute('href') || e.getAttribute('src'))
         .filter((u) => /^\s*(javascript|data|vbscript):/i.test(u || '') || /\.\.\/|secret\.txt|^\/etc/.test(u || '')),
       title: document.title,
+      noModel: document.querySelectorAll('.kp3d-nomodel li').length,
     }));
     if (r.pwned) problems.push(`${tag} ${hash}: script ran`);
+    if (hash.endsWith('/pcba3d') && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
     if (r.injected.length) problems.push(`${tag} ${hash}: injected elements ${r.injected.join(' | ')}`);
     if (r.scripts.length) problems.push(`${tag} ${hash}: unexpected scripts ${r.scripts.join(', ')}`);
     if (r.links.length) problems.push(`${tag} ${hash}: unsafe URLs ${r.links.join(', ')}`);

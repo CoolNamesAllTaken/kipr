@@ -52,7 +52,7 @@
 
 .kp3d-nomodel {
   flex: none; padding: 4px 8px; border: 1px solid var(--kp3d-border); border-bottom: none; font-size: 12px;
-  background: color-mix(in srgb, var(--kp3d-changed) 14%, var(--kp3d-panel)); overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--kp3d-moved) 18%, var(--kp3d-panel)); overflow-wrap: anywhere;
 }
 .kp3d-nomodel summary { cursor: pointer; }
 .kp3d-nomodel ul { margin: 4px 0 0; padding-left: 18px; max-height: 30vh; overflow: auto; }

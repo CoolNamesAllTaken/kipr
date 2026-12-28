@@ -440,7 +440,7 @@ def demo_board(out: Path) -> dict:
         "schematic": sch, "pcb": pcb,
         "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps,
                    "models": {side: {"found": 3, "substituted": 0, "missing": 1, "unknown": 0, "substitutions": [],
-                                     "missing_models": [{"path": "${MOCK_LIBS}/3d/<b>no</b>_such_file.step", "refs": ["R1"], **extra}]}
+                                     "missing_models": [{"path": "${MOCK_LIBS}/3d/<b>no_such_file.step", "refs": ["R1"], **extra}]}
                               for side, extra in (("base", {}), ("head", {"also_on_base": True}))}},
         "bom": {"rows": [
             {"key": "R2", "refs": ["R2"], "status": "changed", "base": {"value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric", "fields": {"MPN": "RC0603FR-0710KL"}},
