@@ -1,12 +1,13 @@
 """kipr project: review the KiCad projects changed between two commits.
 
-    kipr project --repo . --base <sha> --head <sha> --out OUT      review + site + report
-    kipr project review|site|report ...                             one stage
+    kipr project --repo . --base <sha> --head <sha> --out OUT      review + site + one-file viewer + report
+    kipr project review|site|single|report ...                      one stage
     kipr project ci <tool> ...                                      GitHub glue (see `kipr project ci -h`)
 
 The end-to-end run writes OUT/project-review.json and the exports under OUT/p/<slug>/ (review:
 kicad-cli exports + semantic schematic/layout/BOM/netlist/ERC/DRC diffs), the interactive viewer
-(OUT/index.html; opens from disk too) and the self-contained HTML report
+(OUT/index.html; opens from disk too), the same viewer and its data as one file
+(OUT/project-viewer.html) and the self-contained HTML report
 (OUT/project-review.html, or --report FILE).
 """
 
@@ -16,7 +17,7 @@ import argparse
 import sys
 from pathlib import Path
 
-STAGES = ("review", "site", "report")
+STAGES = ("review", "site", "single", "report")
 
 
 def log(msg: str) -> None:
@@ -96,7 +97,7 @@ def run_all(argv) -> int:
     """review, then site and report. A failing later stage doesn't stop the others; the exit
     status is 1 if any stage failed."""
     args = run_all_parser().parse_args(argv)
-    from . import report, site
+    from . import report, single, site
 
     rc = run_review(args)
     if rc:
@@ -106,6 +107,9 @@ def run_all(argv) -> int:
     if "site" not in args.skip:
         if site.main(["--out", str(args.out)] + (["--no-offline"] if args.no_offline else [])):
             failed.append("site")
+    if "single" not in args.skip:
+        if single.main(["--out", str(args.out)]):
+            failed.append("single")
     if "report" not in args.skip:
         if report.main(["--out", str(args.out), "--max-mb", str(args.max_mb)]
                        + (["--output", str(args.report)] if args.report else [])):
@@ -126,6 +130,9 @@ def main(argv=None) -> int:
     if argv and argv[0] == "site":
         from . import site
         return site.main(argv[1:])
+    if argv and argv[0] == "single":
+        from . import single
+        return single.main(argv[1:])
     if argv and argv[0] == "report":
         from . import report
         return report.main(argv[1:])

@@ -144,8 +144,8 @@ def _grid_annotation(f: dict, name: str) -> str:
 
 def summary(doc: dict, links: dict[str, str]) -> str:
     body = build_comment(doc, run_url=links.get("run"), site_url=links.get("site"),
-                         report_url=links.get("report"), data_url=links.get("data"), marker=False)
-    extra = [f"- [{k}]({safe})" for k, u in links.items() if k not in ("run", "site", "report", "data")
+                         report_url=links.get("report"), data_url=links.get("data"), marker=False, viewer_url=links.get("viewer"))
+    extra = [f"- [{k}]({safe})" for k, u in links.items() if k not in ("run", "viewer", "site", "report", "data")
              and (safe := safe_http_url(u))]
     return body + ("\n" + "\n".join(extra) + "\n" if extra else "")
 
@@ -158,7 +158,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo-dir", type=Path, default=Path("."), help="head checkout (to find item lines)")
     ap.add_argument("--summary", type=Path)
     ap.add_argument("--link", action="append", default=[], metavar="NAME=URL",
-                    help="artifact links: run, site, report, data (others are listed as is)")
+                    help="artifact links: run, viewer, site, report, data (others are listed as is)")
     a = ap.parse_args(argv)
     doc = load_review(a.out / "project-review.json")
     if a.annotate:

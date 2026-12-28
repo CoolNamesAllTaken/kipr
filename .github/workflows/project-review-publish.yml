@@ -122,7 +122,7 @@ jobs:
           if [ "$RUN_CONCLUSION" != "success" ]; then note="The review run failed; see the workflow run for the log."; fi
           kipr project ci post-comment --data "$UNTRUSTED/data/project-review.json" \
             --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --run-url "$run_url" \
-            --report-url "$(url_of project-review.html)" --site-url "$(url_of project-review-site)" \
+            --viewer-url "$(url_of project-viewer.html)" --report-url "$(url_of project-review.html)" --site-url "$(url_of project-review-site)" \
             --data-url "$(url_of project-review-data)" ${note:+--note "$note"} "${ping_args[@]}" \
             --comment-out "$RUNNER_TEMP/comment.md"
           cat "$RUNNER_TEMP/comment.md" >> "$GITHUB_STEP_SUMMARY"

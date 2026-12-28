@@ -76,6 +76,16 @@ def test_comment_rejects_bad_urls_and_types(tmp_path):
     assert "| 0 |" in body  # junk counts render as 0
 
 
+def test_comment_starts_with_the_one_file_viewer(tmp_path):
+    doc = load_review(write(tmp_path, review_doc()))
+    plain = make_comment.build_comment(doc, run_url="https://x/run", site_url="https://x/site")
+    assert "**Open the review**" in plain and "### [" not in plain
+    body = make_comment.build_comment(doc, run_url="https://x/run", site_url="https://x/site", viewer_url="https://x/v.html")
+    assert body.index("### [🧭 Open the review](https://x/v.html)") < body.index("| Project |") < body.index("**More**")
+    assert "https://x/site" in body and "**Open the review**" not in body
+    assert "evil" not in make_comment.build_comment(doc, viewer_url="javascript:evil")
+
+
 def test_comment_no_projects_and_size_cap(tmp_path):
     empty = load_review(write(tmp_path, {"projects": [], "head": {"sha": SHA}}))
     assert "No KiCad project changed" in make_comment.build_comment(empty)

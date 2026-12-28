@@ -35,7 +35,7 @@ from . import WEB_DIR
 WEB = WEB_DIR  # the viewer's static files (web/project)
 FILES = ["index.html", "viewer.css"]
 DIRS = ["js", "vendor", "pcba3d"]
-DATA_NAMES = {"project-review.json", "p", "project-review.html"}
+DATA_NAMES = {"project-review.json", "p", "project-review.html", "project-viewer.html"}
 SLUG_RE = re.compile(r"^[a-z0-9_-]{1,100}$")
 MAX_PACK_FILE = 20 * 1024 * 1024
 ENTRY = "app.js"

@@ -58,6 +58,7 @@ let cssLoaded = null;
 /** Add pcba3d.css once; resolves when it applies (the scene background is read from it). */
 function ensureCss() {
   if (cssLoaded) return cssLoaded;
+  if (document.querySelector('style[data-kipr="pcba3d"]')) { cssLoaded = Promise.resolve(); return cssLoaded; }   // the single-file review
   const href = new URL('./pcba3d.css', import.meta.url).href;
   const existing = [...document.querySelectorAll('link[rel="stylesheet"]')].find((l) => l.href === href);
   if (existing) { cssLoaded = Promise.resolve(); return cssLoaded; }

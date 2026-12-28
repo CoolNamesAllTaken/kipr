@@ -1,7 +1,7 @@
 // Hostile-input check: project-review.json is derived from a pull request, so every string in it must
 // be rendered as text and every URL / path filtered.
 //
-//   node xss_check.mjs --site OUT [--mode http|file|both]
+//   node xss_check.mjs --site OUT [--mode http|file|both]   (both: http, file:// and the single file)
 //
 // Copies OUT, rewrites project-review.json with injection payloads in every string field (names,
 // slugs, sheet ids, refs, nets, descriptions, paths, repo URLs), rebuilds the site (kipr.project.site)
@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { serve, launch, settle, args } from './harness.mjs';
+import { serve, launch, settle, args, singleFile } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { mode: 'both' });
 if (!a.site) { console.error('usage: node xss_check.mjs --site OUT [--mode http|file|both]'); process.exit(2); }
@@ -87,7 +87,7 @@ async function checkPages(base, list, tag) {
     const r = await page.evaluate(() => ({
       pwned: !!window.__pwned,
       injected: [...document.querySelectorAll('[onerror], [onload], img[src="x"], iframe, object, embed')].map((e) => e.outerHTML.slice(0, 80)),
-      scripts: [...document.scripts].map((s) => s.getAttribute('src')).filter((s) => !/^(js\/(boot|app|bundle)\.js|data\.js|offline\/[a-z0-9_-]+\.js|pcba3d\/pcba3d\.bundle\.js)$/.test(s || '')),
+      scripts: [...document.scripts].filter((s) => !(window.KIPR_EMBED && !s.hasAttribute('src'))).map((s) => s.getAttribute('src')).filter((s) => !/^(js\/(boot|app|bundle)\.js|data\.js|offline\/[a-z0-9_-]+\.js|pcba3d\/pcba3d\.bundle\.js)$/.test(s || '')),
       links: [...document.querySelectorAll('a[href], img[src], [href]:not(link[rel=icon]), [src]')].map((e) => e.getAttribute('href') || e.getAttribute('src'))
         .filter((u) => /^\s*(javascript|data|vbscript):/i.test(u || '') || /\.\.\/|secret\.txt|^\/etc/.test(u || '')),
       title: document.title,
@@ -107,6 +107,7 @@ const review = poison(work);
 const py = (mod, ...rest) => execFileSync('python3', ['-m', mod, '--out', work, ...rest], { cwd: ROOT, stdio: 'pipe' });
 py('kipr.project.site');
 py('kipr.project.report');
+py('kipr.project.single');
 
 const problems = [];
 // file:// support data must be escaped and confined
@@ -130,6 +131,7 @@ if (a.mode === 'http' || a.mode === 'both') {
   problems.push(...await checkPages(s.base, list, 'http'));
 }
 if (a.mode === 'file' || a.mode === 'both') problems.push(...await checkPages(`file://${work}/index.html`, list, 'file'));
+if (a.mode === 'file' || a.mode === 'both') problems.push(...await checkPages(singleFile(work), list, 'single'));
 // the report, as a browser parses it: no injected elements or handlers, no script ran
 {
   const browser = await launch();

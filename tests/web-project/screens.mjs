@@ -1,13 +1,14 @@
 // Smoke test + screenshots of every view of the project viewer.
 //
-//   node screens.mjs --site OUT --shots DIR [--mode http|file] [--quick]
+//   node screens.mjs --site OUT --shots DIR [--mode http|file|single] [--quick]
 //
+// --mode single: OUT/project-viewer.html alone, without network (kipr project single).
 // Opens each view (overview, every schematic mode, every layout view/mode, change selection, tables,
 // 3D mount, help) in light + dark and desktop + narrow, fails (exit 1) on page errors, console errors
 // or failed requests, and writes one PNG per view/theme/size into --shots.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { mode: 'http', shots: 'shots' });
 if (!a.site) { console.error('usage: node screens.mjs --site OUT --shots DIR [--mode http|file] [--quick]'); process.exit(2); }
@@ -78,7 +79,8 @@ const SIZES = a.quick ? [['desktop', 1440, 900]] : [['desktop', 1440, 900], ['na
 
 let server = null;
 let base;
-if (a.mode === 'file') base = `file://${path.resolve(a.site)}/index.html`;
+if (a.mode === 'single') base = singleFile(a.site);
+else if (a.mode === 'file') base = `file://${path.resolve(a.site)}/index.html`;
 else ({ server, base } = await serve(a.site));
 
 const browser = await launch();
@@ -87,6 +89,7 @@ const shots = [];
 for (const theme of THEMES) {
   for (const [sizeName, width, height] of SIZES) {
     const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, deviceScaleFactor: 1 });
+    if (a.mode === 'single') await alone(ctx, problems);
     const page = await ctx.newPage();
     const tag = `${theme}/${sizeName}`;
     page.on('pageerror', (e) => problems.push(`${tag} pageerror: ${e.message}`));

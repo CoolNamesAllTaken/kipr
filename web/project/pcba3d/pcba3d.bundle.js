@@ -36226,7 +36226,8 @@ void main() {
   }
   function assetLoader(base, slug = null) {
     const baseUrl = base instanceof URL ? base : new URL(base || ".", document.baseURI);
-    const offline = baseUrl.protocol === "file:";
+    const page = globalThis.KIPR_EMBED || null;
+    const offline = !!page || baseUrl.protocol === "file:";
     async function shellPack(path) {
       if (!offline || !slug) return null;
       const key = path.split("/").map(encodeURIComponent).join("/");
@@ -36240,6 +36241,7 @@ void main() {
       return has() || null;
     }
     async function embedded(path) {
+      if (page) return page.has(path) ? { bytes: page.bytes(path) } : null;
       let files = offlineFiles();
       if ((!files || !(path in files)) && offline) {
         const pack = path.startsWith("vendor/") ? "offline/pcba3d-vendor.js" : slug ? `offline/pcba3d-${slug}.js` : null;
@@ -36261,17 +36263,17 @@ void main() {
       }, signal) {
         const e = await embedded(path);
         if (e) {
-          const data = e.b64 !== void 0 ? decodeBase64(e.b64) : new TextEncoder().encode(e.text);
+          const data = e.bytes || (e.b64 !== void 0 ? decodeBase64(e.b64) : new TextEncoder().encode(e.text));
           onProgress(data.byteLength, data.byteLength);
           return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
         }
-        if (offline) throw new Error(`${path} is not in the offline pack (open the report over http: python3 serve.py)`);
+        if (offline) throw new Error(page ? `${path} was left out of this file` : `${path} is not in the offline pack (open the report over http: python3 serve.py)`);
         return fetchBytes(new URL(path, baseUrl).href, onProgress, signal);
       },
       async text(path, signal) {
         const e = await embedded(path);
-        if (e) return e.text !== void 0 ? e.text : new TextDecoder().decode(decodeBase64(e.b64));
-        if (offline) throw new Error(`${path} is not in the offline pack (open the report over http: python3 serve.py)`);
+        if (e) return e.text !== void 0 ? e.text : new TextDecoder().decode(e.bytes || decodeBase64(e.b64));
+        if (offline) throw new Error(page ? `${path} was left out of this file` : `${path} is not in the offline pack (open the report over http: python3 serve.py)`);
         const r = await fetch(new URL(path, baseUrl).href, { signal });
         if (!r.ok) throw new Error(`HTTP ${r.status} for ${path}`);
         return r.text();
@@ -47409,6 +47411,10 @@ ${content}
   var cssLoaded = null;
   function ensureCss() {
     if (cssLoaded) return cssLoaded;
+    if (document.querySelector('style[data-kipr="pcba3d"]')) {
+      cssLoaded = Promise.resolve();
+      return cssLoaded;
+    }
     const href = new URL("./pcba3d.css", KIPR_PCBA3D_SCRIPT_URL).href;
     const existing = [...document.querySelectorAll('link[rel="stylesheet"]')].find((l) => l.href === href);
     if (existing) {

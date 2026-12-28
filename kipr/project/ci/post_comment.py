@@ -1,7 +1,7 @@
 """Create or update the sticky "KiCad project review" comment on a pull request.
 
     kipr project ci post-comment --data project-review.json --repo owner/repo --pr N
-        --head-sha SHA [--run-url URL] [--site-url URL] [--report-url URL] [--data-url URL]
+        --head-sha SHA [--run-url URL] [--viewer-url URL] [--site-url URL] [--report-url URL] [--data-url URL]
         [--note TEXT] [--no-ping] [--comment-out FILE] [--dry-run]
 
 Runs in the privileged publish job: project-review.json is untrusted data from the PR run
@@ -54,7 +54,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--pr", required=True)
     ap.add_argument("--head-sha", required=True)
-    for opt in ("--run-url", "--site-url", "--report-url", "--data-url", "--note"):
+    for opt in ("--run-url", "--viewer-url", "--site-url", "--report-url", "--data-url", "--note"):
         ap.add_argument(opt)
     ap.add_argument("--no-ping", action="store_true", help="no 'review updated' ping for a new head sha")
     ap.add_argument("--comment-out", type=Path)
@@ -67,7 +67,7 @@ def main(argv=None) -> int:
     except ValueError as e:
         log(f"post-comment: {e}")
         doc = {"projects": [], "errors": ["project-review.json missing or unreadable; see the workflow run"]}
-    body = build_comment(doc, a.run_url, a.site_url, a.report_url, a.data_url, head, note)
+    body = build_comment(doc, a.run_url, a.site_url, a.report_url, a.data_url, head, note, viewer_url=a.viewer_url)
     if a.comment_out:
         a.comment_out.write_text(body, encoding="utf-8")
     gh = GitHub.from_env(read_only=a.dry_run)

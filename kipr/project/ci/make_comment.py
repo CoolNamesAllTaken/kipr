@@ -1,10 +1,10 @@
 """Render the sticky PR comment (markdown) from project-review.json.
 
-    kipr project ci make-comment --data project-review.json [--run-url URL] [--site-url URL]
+    kipr project ci make-comment --data project-review.json [--run-url URL] [--viewer-url URL] [--site-url URL]
         [--report-url URL] [--data-url URL] [--head-sha SHA] [--note TEXT] > comment.md
 
 The repository may be private (no GitHub Pages), so the comment links to the run and its
-artifacts instead of a hosted viewer. All text from the JSON is escaped.
+artifacts instead of a hosted viewer; the one-file viewer (kipr project single) comes first. All text from the JSON is escaped.
 """
 from __future__ import annotations
 
@@ -39,12 +39,16 @@ def links(run_url=None, site_url=None, report_url=None, data_url=None) -> list[s
 
 
 def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_url=None, head_sha=None,
-                  note=None, details: bool = True, marker: bool = True) -> str:
+                  note=None, details: bool = True, marker: bool = True, viewer_url=None) -> str:
     projects = doc["projects"]
     base, head = d(doc.get("base")), d(doc.get("head"))
     sha = text(head_sha) or text(head.get("sha"))
     lines = [MARKER] if marker else []
     lines.append(TITLE)
+    viewer = safe_http_url(viewer_url) if viewer_url else None
+    if viewer:
+        lines += [f"### [🧭 Open the review]({viewer})", "One file with everything in it: schematic, layout, 3D, BOM, netlist, checks. "
+                  "If it downloads, open it in your browser.", ""]
     rng = ""
     if text(base.get("short")) and text(head.get("short")):
         rng = f" between {code(base.get('short'), 12)} (merge base) and {code(head.get('short'), 12)}"
@@ -59,7 +63,7 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
         if zs:
             lines += ["", zs]
     if note:
-        lines += ["", f"> [!NOTE]\n> {md_inline(note, 300)}"]
+        lines += ["", f"> [!NOTE]\n> {md_inline(note, 600)}"]
     fw = font_warning(doc)
     if fw:
         lines += ["", "> [!WARNING]", f"> {fw}"]
@@ -68,7 +72,7 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
         lines += ["", "> [!WARNING]"] + [f"> {e}" for e in errs[:5]]
     lk = links(run_url, site_url, report_url, data_url)
     if lk:
-        lines += ["", "**Open the review** (artifacts of the workflow run; they expire):"] + lk
+        lines += ["", "**More** (files of the workflow run; they expire):" if viewer else "**Open the review** (artifacts of the workflow run; they expire):"] + lk
     if details:
         for p in projects:
             name = md_inline(text(p.get("name")) or text(p.get("slug")), 60)
@@ -105,7 +109,7 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
     if len(body) > MAX_COMMENT and details:
         return build_comment(doc, run_url, site_url, report_url, data_url, head_sha,
                              (note + " " if note else "") + "Details were too long for a comment; see the report.",
-                             details=False, marker=marker)
+                             details=False, marker=marker, viewer_url=viewer_url)
     return truncate(body, MAX_COMMENT)
 
 
@@ -144,6 +148,7 @@ def main(argv=None) -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", required=True, type=Path, help="project-review.json")
     ap.add_argument("--run-url")
+    ap.add_argument("--viewer-url", help="the one-file viewer (project-viewer.html)")
     ap.add_argument("--site-url")
     ap.add_argument("--report-url")
     ap.add_argument("--data-url")
@@ -151,7 +156,7 @@ def main(argv=None) -> int:
     ap.add_argument("--note")
     a = ap.parse_args(argv)
     doc = load_review(a.data)
-    sys.stdout.write(build_comment(doc, a.run_url, a.site_url, a.report_url, a.data_url, a.head_sha, a.note))
+    sys.stdout.write(build_comment(doc, a.run_url, a.site_url, a.report_url, a.data_url, a.head_sha, a.note, viewer_url=a.viewer_url))
     return 0
 
 

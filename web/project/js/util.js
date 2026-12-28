@@ -98,8 +98,10 @@ export const shortSha = (s) => (typeof s === 'string' && s ? s.slice(0, 8) : '?'
 // Opened from a downloaded artifact, browsers refuse fetch() of file:// URLs. site.py then provides
 // data.js (window.KIPR_DATA = {review, pcba3d}) and one offline/<slug>.js per project with the SVG texts the
 // pixel diffs need (window.KIPR_PACKS[slug] = {files: {<asset url>: {text}}}), loaded on demand with <script>.
+// The single-file review (kipr/project/single.py) has all of it in the page: window.KIPR_EMBED (single/embed.js).
 
-export const OFFLINE = typeof location !== 'undefined' && location.protocol === 'file:';
+const EMBED = (typeof window !== 'undefined' && window.KIPR_EMBED) || null;
+export const OFFLINE = !!EMBED || (typeof location !== 'undefined' && location.protocol === 'file:');
 export const SLUG_RE = /^[a-z0-9_-]{1,100}$/;
 const packs = new Map();
 
@@ -122,6 +124,7 @@ function packFor(url) {
 }
 
 async function offlineFile(url) {
+  if (EMBED) return { text: EMBED.text(decodeURIComponent(url)) };
   const pack = await packFor(url);
   const f = pack?.files && Object.prototype.hasOwnProperty.call(pack.files, url) ? pack.files[url] : null;
   if (!f) throw new Error(`${url} is not available offline`);
@@ -174,13 +177,15 @@ export function loadScript(src) {
 export async function loadOfflineBundle() {
   if (!window.KIPR_PCBA3D?.mountPcba3d) {
     if (!window.KIPR_DATA?.pcba3d) return null; // site.py built no 3D bundle: don't request it
-    if (!(await loadScript('pcba3d/pcba3d.bundle.js'))) return null;
+    if (EMBED) EMBED.run('pcba3d/pcba3d.bundle.js');
+    else if (!(await loadScript('pcba3d/pcba3d.bundle.js'))) return null;
   }
   return typeof window.KIPR_PCBA3D?.mountPcba3d === 'function' ? window.KIPR_PCBA3D : null;
 }
 
 /** From file://: the gerber renderer's WASM bytes from offline/pcba3d-vendor.js, or null. */
 export async function offlineWasm(key) {
+  if (EMBED) return EMBED.has(key) ? EMBED.bytes(key) : null;
   if (!window.KIPR_OFFLINE?.files?.[key]) await loadScript('offline/pcba3d-vendor.js');
   const b64 = window.KIPR_OFFLINE?.files?.[key]?.b64;
   if (typeof b64 !== 'string') return null;

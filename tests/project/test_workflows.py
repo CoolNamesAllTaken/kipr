@@ -35,6 +35,11 @@ def test_review_is_unprivileged_and_has_the_inputs():
     assert names >= {"project-review-site", "project-review-data", "pr-meta"}
     report = next(s for s in steps(wf) if s.get("id") == "report")
     assert report["with"]["archive"] is False and report["with"]["path"].endswith("/project-review.html")
+    viewer = next(s for s in steps(wf) if s.get("id") == "viewer")
+    assert viewer["with"]["archive"] is False and viewer["with"]["path"].endswith("/" + viewer["with"]["name"]) and viewer["with"]["name"] == "project-viewer.html"
+    # an older upload-artifact (act runs v4) calls every unnamed file "artifact", and takes a name once
+    names = [s["with"].get("name") for s in steps(wf) if "upload-artifact" in s.get("uses", "")]
+    assert None not in names and len(names) == len(set(names))
     assert "{{ secrets." not in open(os.path.join(WF, "project-review.yml")).read().replace("${{ ", "{{ ")  # no secret is used
 
 

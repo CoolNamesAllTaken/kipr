@@ -160,6 +160,8 @@ jobs:
         run: node tests/web-project/screens.mjs --site "$RUNNER_TEMP/out" --shots "$RUNNER_TEMP/shots/http" --quick
       - name: Every tab from disk (file://, like an unzipped artifact)
         run: node tests/web-project/screens.mjs --site "$RUNNER_TEMP/out" --shots "$RUNNER_TEMP/shots/file" --mode file --quick
+      - name: Every control in the one-file viewer, without network
+        run: node tests/web-project/single.mjs --site "$RUNNER_TEMP/out" --shots "$RUNNER_TEMP/shots/single"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

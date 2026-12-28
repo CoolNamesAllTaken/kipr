@@ -1,4 +1,4 @@
-"""Tests for kipr/project/site.py (viewer copy, file:// bundle, data.js, packs) and report.py.
+"""Tests for kipr/project/site.py (viewer copy, file:// bundle, data.js, packs), single.py (one file) and report.py.
 
     python3 -m unittest discover -s tests/web-project -p 'test_*.py'
 """
@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from kipr.project import report, site  # noqa: E402
+from kipr.project import report, single, site  # noqa: E402
 import make_mock  # noqa: E402
 
 
@@ -173,6 +173,89 @@ class SiteTest(unittest.TestCase):
         for bad in ("../x.txt", "/etc/passwd", "a\\b", "javascript:x", "p//x", "./x.txt", "", None, 5):
             self.assertIsNone(site.confined_file(self.out, bad), bad)
         self.assertIsNone(site.confined_file(self.out, "x.txt", "demo_board"))
+
+
+class SingleTest(unittest.TestCase):
+    """The one-file viewer: what is in it, that it is confined, and its size budget. The browser tests use it (single.mjs)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="kipr-single-"))
+        self.out = self.tmp / "out"
+        make_mock.make(self.out)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def unpack(self, page):
+        """{path: bytes} of everything in the page."""
+        import base64
+
+        import zstandard
+        index = json.loads(re.search(r'id="kipr-index">(.*?)</script>', page, re.S).group(1))["files"]
+        blocks = {int(n): zstandard.ZstdDecompressor().decompress(base64.b64decode(b)) for n, b in
+                  re.findall(r'<script type="application/zstd" id="kipr-block-(\d+)">([^<]*)</script>', page)}
+        return {path: blocks[n][at:at + size] for path, (n, at, size) in index.items()}
+
+    def test_has_every_file_the_viewer_reads_byte_for_byte(self):
+        page, left_out = single.build(self.out)
+        files = self.unpack(page)
+        review = json.loads((self.out / "project-review.json").read_text())
+        wanted = [rel for p in review["projects"] for rel in site.project_assets(p)]
+        wanted += [p["pcba3d"][s]["glb"] for p in review["projects"] for s in ("base", "head") if ((p.get("pcba3d") or {}).get(s) or {}).get("glb")]
+        self.assertFalse(left_out)
+        self.assertGreater(len(wanted), 20)
+        for rel in wanted:
+            if (self.out / rel).is_file():
+                self.assertEqual(files[rel], (self.out / rel).read_bytes(), rel)
+        self.assertEqual(json.loads(files["project-review.json"]), review)
+        self.assertEqual(files[site.PCBA3D_WASM], (site.WEB / site.PCBA3D_WASM).read_bytes())
+
+    def test_only_its_own_scripts_may_run_and_nothing_is_fetched(self):
+        import hashlib
+        import base64
+        page, _ = single.build(self.out)
+        csp = re.search(r'Content-Security-Policy" content="([^"]*)"', page).group(1)
+        self.assertIn("default-src 'none'", csp)
+        for word in ("http", "unsafe-inline", "'unsafe-eval'", "'self'", "*"):
+            self.assertNotIn(word, csp)
+        self.assertNotRegex(page, r"<(script|link|img)[^>]*\s(src|href)=\"(?!data:)")
+        allowed = set(re.findall(r"'sha256-([^']+)'", csp))
+        inline = re.findall(r"<script>(.*?)</script>", page, re.S) + re.findall(r"<style[^>]*>(.*?)</style>", page, re.S)
+        files = self.unpack(page)
+        for text in [*(t.encode() for t in inline), files["js/bundle.js"], files["pcba3d/pcba3d.bundle.js"]]:
+            self.assertIn(base64.b64encode(hashlib.sha256(text).digest()).decode(), allowed)
+        self.assertEqual(len(inline), 3)
+
+    def test_a_file_from_outside_the_project_is_not_taken(self):
+        (self.tmp / "secret.svg").write_text("<svg>SECRET</svg>")
+        f = self.out / "project-review.json"
+        review = json.loads(f.read_text())
+        review["projects"][0]["schematic"]["sheets"][0]["base"] = "p/../../secret.svg"
+        review["projects"][0]["slug_note"] = "</script><script>alert(1)</script>"
+        f.write_text(json.dumps(review))
+        page, _ = single.build(self.out)
+        self.assertNotIn(b"SECRET", b"".join(self.unpack(page).values()))
+        self.assertNotIn("alert(1)", page)
+
+    def test_over_the_budget_the_fallback_goes_first_and_the_page_says_so(self):
+        full, _ = single.build(self.out)
+        page, left_out = single.build(self.out, max_mb=1.51)
+        files = self.unpack(page)
+        self.assertEqual(left_out[0], single.SVG)
+        self.assertFalse([f for f in files if re.search(r"/pcb/.*\.svg$", f)])
+        self.assertTrue([f for f in files if f.endswith(".gbr")] and [f for f in files if re.search(r"/sch/.*\.svg$", f)])
+        self.assertIn("Left out of this file to keep it under 1.51 MB", json.loads(files["project-review.json"])["errors"][-1])
+        self.assertLess(len(page), len(full))
+
+    def test_base_and_head_share_a_block(self):
+        self.assertEqual(single.pair_key("p/x/sch/base/root.svg"), single.pair_key("p/x/sch/head/root.svg"))
+        self.assertEqual(single.pair_key("p/x/3d/base.glb"), single.pair_key("p/x/3d/head.glb"))
+        self.assertNotEqual(single.pair_key("p/base/sch/base/root.svg"), single.pair_key("p/head/sch/base/root.svg"))
+        blob, where = single.pack([("a", b"x" * 100), ("b", b"x" * 100)])
+        self.assertEqual(where["a"], where["b"])
+
+    def test_no_review(self):
+        self.assertEqual(single.main(["--out", str(self.tmp)]), 1)
 
 
 class ReportTest(unittest.TestCase):

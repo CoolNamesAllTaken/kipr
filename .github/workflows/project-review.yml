@@ -6,6 +6,8 @@
 # semantic schematic/layout/BOM/netlist/ERC/DRC diffs, see docs/project.md) and uploads:
 #   project-review.html    one self-contained HTML report, NOT zipped: click it on the run page
 #                          and it opens in the browser (no JavaScript inside)
+#   project-viewer.html    the interactive viewer and all it shows in one HTML file, NOT zipped: no server, no
+#                          network, nothing beside it
 #   project-review-site    the interactive viewer + all exports (zip; unzip and run serve.py)
 #   project-review-data    project-review.json
 #   pr-meta                pr.json, read by project-review-publish.yml
@@ -85,6 +87,10 @@ on:
         description: size budget of the project-review-site artifact and the HTML report; optional exports are dropped to fit
         type: number
         default: 250
+      max-viewer-mb:
+        description: size budget of project-viewer.html; above it the layer SVGs (a fallback without WebGL2), then the 3D models are left out, and the page says so
+        type: number
+        default: 90
       retention-days:
         type: number
         default: 14
@@ -123,6 +129,7 @@ jobs:
       KIPR_SPEC: kipr @ git+https://github.com/${{ inputs.kipr-repository }}@${{ inputs.kipr-ref }}
       KIPR_IMPEDANCE_SOLVER: ${{ inputs.impedance-solver }}
       MAX_MB: ${{ inputs.max-artifact-mb }}
+      VIEWER_MAX_MB: ${{ inputs.max-viewer-mb }}
     steps:
       - name: Prepare tools
         run: |
@@ -295,8 +302,8 @@ jobs:
           if [ "$STEP" = "true" ]; then args+=(--step); fi
           if [ -n "$SIGNIFICANT_FIELDS" ]; then args+=(--significant-fields "$SIGNIFICANT_FIELDS"); fi
           args+=(--grid-check "${GRID_CHECK:-changed}" --sch-grid-mil "${SCH_GRID_MIL:-50}")
-          # site + report run after the size budget below
-          kipr project "${args[@]}" --skip site --skip report
+          # site, viewer file and report run after the size budget below
+          kipr project "${args[@]}" --skip site --skip single --skip report
 
       - name: Prune export cache
         if: always()
@@ -339,6 +346,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/report"
           kipr project report --out "$OUT" --output "$RUNNER_TEMP/report/project-review.html" --max-mb "$MAX_MB"
 
+      - name: Build the one-file viewer
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/viewer"
+          kipr project single --out "$OUT" --output "$RUNNER_TEMP/viewer/project-viewer.html" --max-mb "$VIEWER_MAX_MB"
+
       - name: Check artifact size
         id: fits
         if: always()
@@ -352,6 +365,19 @@ jobs:
             echo "upload=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # `name` is for runners whose upload-artifact is older than v7 (act): there every unnamed file is "artifact".
+      - name: Upload the one-file viewer
+        id: viewer
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: project-viewer.html
+          path: ${{ runner.temp }}/viewer/project-viewer.html
+          archive: false
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: warn
+
       # Opens directly in the browser from the run page (non-zipped artifact).
       - name: Upload HTML report
         id: report
@@ -359,6 +385,7 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
+          name: project-review.html
           path: ${{ runner.temp }}/report/project-review.html
           archive: false
           retention-days: ${{ inputs.retention-days }}
@@ -405,13 +432,14 @@ jobs:
         if: always()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          VIEWER_URL: ${{ steps.viewer.outputs.artifact-url }}
           REPORT_URL: ${{ steps.report.outputs.artifact-url }}
           SITE_URL: ${{ steps.site.outputs.artifact-url }}
           DATA_URL: ${{ steps.data.outputs.artifact-url }}
         run: |
           if [ -f "$OUT/project-review.json" ] && command -v kipr >/dev/null; then
             kipr project ci job-summary --out "$OUT" --summary "$GITHUB_STEP_SUMMARY" \
-              --link "run=$RUN_URL" --link "report=$REPORT_URL" --link "site=$SITE_URL" --link "data=$DATA_URL"
+              --link "run=$RUN_URL" --link "viewer=$VIEWER_URL" --link "report=$REPORT_URL" --link "site=$SITE_URL" --link "data=$DATA_URL"
           else
             echo "### KiCad project review failed, see the log." >> "$GITHUB_STEP_SUMMARY"
           fi

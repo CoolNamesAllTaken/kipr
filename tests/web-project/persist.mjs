@@ -1,6 +1,6 @@
 // View state survives layer / sheet changes (and back / forward, reloads, tab switches).
 //
-//   node persist.mjs --site OUT [--shots DIR] [--mode http|file]      (OUT: make_mock.py --site)
+//   node persist.mjs --site OUT [--shots DIR] [--mode http|file|single]      (OUT: make_mock.py --site)
 //
 // Layout: in swipe (slider at 30%), side by side and diff, zoomed in with the boxes hidden, clicking
 // three layers in turn and stepping with [ / ] change only the selected layer: the compare mode, the
@@ -15,7 +15,7 @@
 // work from a layer checkbox, are ignored in the filter input and with Shift, and do not scroll the page.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '', mode: 'http' });
 if (!a.site) { console.error('usage: node persist.mjs --site OUT [--shots DIR]'); process.exit(2); }
@@ -26,7 +26,8 @@ const check = (ok, msg) => { if (!ok) problems.push(msg); };
 
 let server = null;
 let base;
-if (a.mode === 'file') base = `file://${path.resolve(a.site)}/index.html`; // the bundle + per-layer SVGs
+if (a.mode === 'single') base = singleFile(a.site);
+else if (a.mode === 'file') base = `file://${path.resolve(a.site)}/index.html`; // the bundle + per-layer SVGs
 else ({ server, base } = await serve(a.site));
 const browser = await launch();
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
