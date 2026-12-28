@@ -156,7 +156,7 @@ for (const p of review.projects || []) {
     }
     await single.locator('.view-box button', { hasText: /^Copper$/ }).first().click();
     await settle(single);
-    await changes(single, STAGE, `${p.slug} layout: tick a layer`, () => single.locator('input[type="checkbox"][id^="ly-"]:checked').first().uncheck());
+    await changes(single, STAGE, `${p.slug} layout: tick a layer`, () => single.locator('input#ly-F_Cu').uncheck());
     await visit('layout layer', `${h}/layout/F.Cu?view=top&mode=diff`);
     check(await single.locator('.bd2-slot canvas').count() > 0, `${p.slug} layout: gerbers drawn by WebGL`);
     await stage('layout');
@@ -217,22 +217,22 @@ for (const p of review.projects || []) {
   for (const [t, has] of [['bom', p.bom], ['netlist', p.netlist], ['checks', p.checks]]) {
     if (!has || !part('tables')) continue;
     await visit(t, `${h}/${t}`);
-    const rows = () => single.locator('.view-box tbody tr').count();
     const all = single.locator('.seg-btn[data-st="all"]').first();
     if (await all.count()) { await all.click(); used.push(`${p.slug} ${t}: status filter`); }
-    const n = await rows();
-    const filter = single.locator('.table-filter').first();
-    // (ERC and DRC only: the grid and impedance tables of that tab have no filter)
-    const filtered = t !== 'checks' || Object.values(p.checks).some((c) => (c?.new?.length || 0) + (c?.fixed?.length || 0) + (c?.unchanged?.length || 0) > 0);
-    if (n > 1 && filtered && await filter.count()) {
+    // the first table that has rows ("3 of 5" beside its filter); one without a violation has nothing to filter
+    const of = (k) => single.locator('.table-tools > .muted').nth(k).textContent();
+    let k = 0;
+    while (k < await single.locator('.table-filter').count() && /^0 /.test(await of(k))) k += 1;
+    const filter = single.locator('.table-filter').nth(k);
+    if (await filter.count()) {
       await filter.fill('zzzz-nothing');
       await single.waitForTimeout(300);
-      check(await rows() < n, `${p.slug} ${t}: filter box`);
+      check(/^0 of [1-9]/.test(await of(k)), `${p.slug} ${t}: filter box`);
       await filter.fill('');
       await single.waitForTimeout(300);
       const first = () => single.locator('.view-box tbody tr').first().textContent();
       const head = single.locator('.th-sort').nth(1);
-      if (await head.count()) {
+      if (await head.count() && parseInt(await of(k), 10) > 1) {
         await head.click(); const up = await first(); await head.click(); const down = await first();
         if (t === 'bom') check(up !== down, `${p.slug} ${t}: sort`);
       }
