@@ -40,6 +40,11 @@ echo "== stage fills the window (1920x1080, 2560x1440, 390x844)"
 node "$here/stage_height.mjs" --site "$mock" --shots "$shots/stage"
 echo "== screenshots (file://, like an unzipped artifact)"
 node "$here/screens.mjs" --site "$mock" --shots "$shots/file" --mode file --quick
+echo "== one file, from disk without network: every view, kept state, and each control against the served viewer"
+(cd "$root" && python3 -m kipr.project.single --out "$mock")
+node "$here/screens.mjs" --site "$mock" --shots "$shots/single" --mode single --quick
+node "$here/persist.mjs" --site "$mock" --mode single
+node "$here/single.mjs" --site "$mock" --shots "$shots/single-used"
 echo "== xss"
 node "$here/xss_check.mjs" --site "$mock" --mode both
 if [ -n "$real" ]; then

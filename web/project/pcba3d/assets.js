@@ -7,6 +7,7 @@
 //     (window.KIPR_OFFLINE ||= {files: {}}).files['p/<slug>/3d/head.glb'] = {b64: '…'} | {text: '…'}
 // It is loaded on demand with a <script> tag, which file:// allows. The same idea as kicad-libs'
 // component-review viewer (tools/component-review/viewer/js/boot.js and its offline packs).
+// The single-file review (kipr/project/single.py) has every file in the page: globalThis.KIPR_EMBED.
 
 const packs = new Map();
 
@@ -41,7 +42,8 @@ function decodeBase64(b64) {
  */
 export function assetLoader(base, slug = null) {
   const baseUrl = base instanceof URL ? base : new URL(base || '.', document.baseURI);
-  const offline = baseUrl.protocol === 'file:';
+  const page = globalThis.KIPR_EMBED || null;
+  const offline = !!page || baseUrl.protocol === 'file:';
 
   // The project viewer's own pack (offline/<slug>.js, written by kipr/project/site.py) holds the
   // gerbers and drill files as text, keyed by their URL-encoded path; site.py doesn't repeat them
@@ -57,6 +59,7 @@ export function assetLoader(base, slug = null) {
   }
 
   async function embedded(path) {
+    if (page) return page.has(path) ? { bytes: page.bytes(path) } : null;
     let files = offlineFiles();
     if ((!files || !(path in files)) && offline) {
       // The renderer's WASM is in a pack of its own (every project needs the same one).
@@ -76,17 +79,17 @@ export function assetLoader(base, slug = null) {
     async bytes(path, onProgress = () => {}, signal) {
       const e = await embedded(path);
       if (e) {
-        const data = e.b64 !== undefined ? decodeBase64(e.b64) : new TextEncoder().encode(e.text);
+        const data = e.bytes || (e.b64 !== undefined ? decodeBase64(e.b64) : new TextEncoder().encode(e.text));
         onProgress(data.byteLength, data.byteLength);
         return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength);
       }
-      if (offline) throw new Error(`${path} is not in the offline pack (open the report over http: python3 serve.py)`);
+      if (offline) throw new Error(page ? `${path} was left out of this file` : `${path} is not in the offline pack (open the report over http: python3 serve.py)`);
       return fetchBytes(new URL(path, baseUrl).href, onProgress, signal);
     },
     async text(path, signal) {
       const e = await embedded(path);
-      if (e) return e.text !== undefined ? e.text : new TextDecoder().decode(decodeBase64(e.b64));
-      if (offline) throw new Error(`${path} is not in the offline pack (open the report over http: python3 serve.py)`);
+      if (e) return e.text !== undefined ? e.text : new TextDecoder().decode(e.bytes || decodeBase64(e.b64));
+      if (offline) throw new Error(page ? `${path} was left out of this file` : `${path} is not in the offline pack (open the report over http: python3 serve.py)`);
       const r = await fetch(new URL(path, baseUrl).href, { signal });
       if (!r.ok) throw new Error(`HTTP ${r.status} for ${path}`);
       return r.text();

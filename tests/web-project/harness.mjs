@@ -4,6 +4,7 @@
 // libraries, fonts, and PW_CHROMIUM_ARGS).
 import http from 'node:http';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright';
 
@@ -32,6 +33,22 @@ export function serve(root) {
 export function launch() {
   const env = process.env.PW_CHROMIUM_ARGS;
   return chromium.launch({ args: env ? env.split(' ').filter(Boolean) : ['--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
+}
+
+/**
+ * The single-file review of a site dir (kipr project single), alone in a folder of its own, as a reader has it:
+ * its file:// URL. Contexts that open it should be `alone(ctx, problems)`: no network, and any try is a problem.
+ */
+export function singleFile(site) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kipr-single-'));
+  fs.copyFileSync(path.join(site, 'project-viewer.html'), path.join(dir, 'review.html'));
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+  return `file://${dir}/review.html`;
+}
+
+export async function alone(ctx, problems) {
+  await ctx.setOffline(true);
+  ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !/^file:.*\/review\.html([#?]|$)/.test(r.url())) problems.push(`the single file asked for ${r.url()}`); });
 }
 
 /** Wait until the viewer has settled: no loading placeholders, no pending renders. */

@@ -29,6 +29,7 @@ work too):
 |---|---|
 | `kipr project review --repo . --base B --head H --out OUT [options below]` | `OUT/project-review.json`, `OUT/p/<slug>/…` (kicad-cli exports + semantic diffs) |
 | `kipr project site --out OUT [--no-offline]` | the viewer (`index.html`, `js/`, `vendor/`, `pcba3d/`, `data.js`, `offline/`, `serve.py`) |
+| `kipr project single --out OUT [--output FILE] [--max-mb 100]` | `OUT/project-viewer.html`: the interactive viewer and all it shows in one file |
 | `kipr project report --out OUT [--output FILE] [--max-mb 25]` | `OUT/project-review.html` |
 
 The end-to-end run takes the review options below plus `--skip site|report` (repeatable),
@@ -115,6 +116,14 @@ Minor changes: a footprint whose only difference is a 3D model path that swaps t
 viewer, report and PR comment ("105 parts: 3D model format .wrl -> .step") and aren't tinted in the
 3D Changes view. Fields that appear or disappear empty (KiCad upgrades add `Sim.Library ""` and
 the like) are not reported at all.
+
+### One file
+
+`kipr project single` puts the viewer, its scripts, WebAssembly and every file it shows (schematics, gerbers, 3D models) into one
+HTML file. It opens from disk like any page: no server, nothing beside it, no network (its content security policy allows none), and every
+tab and tool works as from `serve.py`. The PR comment links to it first. A review with 200 MB of exports is about 9 MB: the base and head
+of a file are nearly the same, so they are packed together with zstd, whose window reaches from one to the other. The file holds the
+boards themselves: whoever has it can read them.
 
 ### Smart schematic diff
 
@@ -245,7 +254,7 @@ without ever running PR code.
    UNPRIVILEGED: contents: read, no secrets. Container kicad/kicad:10.0.x. Checks out the PR head
    (full history), uses the merge base, pip-installs kipr@<ref>, runs `kipr project`, the viewer
    and the report. Annotations for new ERC/DRC errors/warnings and off-grid schematic items, job summary. Artifacts:
-   project-review.html (not zipped), project-review-site, project-review-data, pr-meta.
+   project-viewer.html and project-review.html (not zipped), project-review-site, project-review-data, pr-meta.
         │ workflow_run: completed (success or failure)
         ▼
  caller "KiCad project review (publish)" ──uses──► kipr project-review-publish.yml
@@ -293,6 +302,7 @@ Security notes (same as the library review):
 | `boarddd-ref` | – | boarddd tag/sha for the impedance check (default: the commit kipr's `pyproject.toml` pins) |
 | `kicad-image` | `kicad/kicad:10.0.6-amd64-full` | job container; pins the KiCad version (the `-full` images have the stock 3D models) |
 | `jobs` | `4` | parallel kicad-cli processes |
+| `max-viewer-mb` | `90` | size budget of project-viewer.html; above it the layer SVGs (a fallback without WebGL2), then the 3D models are left out, and the page says so |
 | `max-artifact-mb` | `250` | size budget of the viewer artifact and the report; optional exports are dropped to fit |
 | `retention-days` | `14` | artifact retention |
 | `libraries-repository` | – | extra KiCad library repo (`owner/repo`): every `*.kicad_sym` / `*.pretty` in it is added to the global symbol/footprint tables (named after the file), so ERC/DRC library checks see the same libraries as the designers. Checked out without credentials and only read as data |

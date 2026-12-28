@@ -42,6 +42,7 @@ pip install "kipr @ git+https://github.com/CoolNamesAllTaken/kipr@main"   # pin 
 
 # a board repository: review + viewer + report in review/
 kipr project --repo . --base "$(git merge-base origin/main HEAD)" --head HEAD --out review/
+# review/project-viewer.html is all of it in one file: open it, or hand it on
 python3 review/serve.py            # or open review/index.html; review/project-review.html is the report
 
 # a symbol/footprint library repository
