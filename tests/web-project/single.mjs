@@ -174,7 +174,7 @@ for (const p of review.projects || []) {
   if (part('3d') && (p.pcba3d?.base?.glb || p.pcba3d?.head?.glb)) {
     await visit('pcba3d', `${h}/pcba3d`);
     const S = '.kp3d-stage';
-    const silk = ['base', 'head'].some((k) => p.pcba3d[k]?.glb && fs.readFileSync(path.join(a.site, p.pcba3d[k].glb)).includes('silkscreen'));
+    const silk = ['base', 'head'].some((k) => p.pcba3d[k]?.glb && fs.readFileSync(path.join(a.site, p.pcba3d[k].glb)).includes(`"${p.name}_silkscreen"`));
     const button = (text, where = '.kp3d-toolbar') => single.locator(`${where} button`, { hasText: new RegExp(`^${text}`) }).first();
     for (const m of ['Overlay', 'Changes', 'Side by side']) { await changes(single, S, `${p.slug} 3D: ${m}`, () => button(m).click()); await shot(`${p.slug}-3d-${m.replace(/\W+/g, '-')}`); }
     for (const v of ['Bottom', 'Top', 'Iso']) { await changes(single, S, `${p.slug} 3D: ${v} view`, () => button(v).click()); await shot(`${p.slug}-3d-${v}`); }
