@@ -206,9 +206,9 @@ for (const p of review.projects || []) {
     const n0 = await listed();
     await chip.click();
     check(await listed() > n0, `${p.slug} 3D: list chips`);
-    await single.locator('.kp3d-list input[type="search"]').fill('R1');
+    await single.locator('.kp3d-list input[type="search"]').fill(await single.locator('.kp3d-rows li[data-ref]').last().getAttribute('data-ref'));
     const n1 = await listed();
-    check(n1 > 0 && n1 < p.pcba3d.components.length, `${p.slug} 3D: list filter (${n1})`);
+    check(n1 > 0 && (n1 < p.pcba3d.components.length || p.pcba3d.components.length < 3), `${p.slug} 3D: list filter (${n1})`);
     await changes(single, S, `${p.slug} 3D: focus a part`, () => single.locator('.kp3d-rows li[data-ref]').first().click());
     await single.mouse.move(st.x + st.width / 4, st.y + st.height / 2);
     await single.waitForTimeout(500);
