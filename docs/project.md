@@ -102,7 +102,7 @@ environment of `kipr project`; the stock library is found through `$KIPR_KICAD_3
 `$KICADn_3DMODEL_DIR` or next to kicad-cli.
 
 Parts whose model file doesn't exist are named in the PR comment, the report and the 3D tab, new ones first:
-"3D model missing: SW3 (TS32.STEP), also on base". The comment shows the first few and counts the rest; the 3D
+"3D model missing: U2 (DIP-14.step), also on base". The comment shows the first few and counts the rest; the 3D
 tab lists all. Footprints that name no model, hidden models, and paths behind a variable that isn't set don't count.
 
 What counts as changed is decided by one classifier for the BOM, the 3D view, the schematic and

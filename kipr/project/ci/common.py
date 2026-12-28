@@ -234,7 +234,7 @@ def font_warning(doc: dict) -> str:
 
 
 def missing_models_line(p: dict, limit: int = 3, refs_limit: int = 5) -> str:
-    """"**3D model missing:** SW3 (TS32.STEP), also on base": head's parts whose model file doesn't exist,
+    """"**3D model missing:** U2 (DIP-14.step), also on base": head's parts whose model file doesn't exist,
     escaped, new ones first, cut to `limit` files ("" when none)."""
     rows = []
     for m in lst(d(d(d(p.get("pcba3d")).get("models")).get("head")).get("missing_models")):
