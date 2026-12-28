@@ -83,6 +83,7 @@ for (const p of review.projects || []) {
     await go(served, http, hash);
     const wanted = await controls(served);
     await served.goto('about:blank');
+    await single.goto('about:blank');      // loaded anew, as the served one: its links then carry the same state
     await go(single, file, hash);
     same(`${p.slug} ${name}`, wanted, await controls(single));
     await shot(`${p.slug}-${name.replace(/\W+/g, '-')}`);
