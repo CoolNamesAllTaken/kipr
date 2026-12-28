@@ -65,20 +65,22 @@ def resolve(path: str, project_dir: str, stock_dirs: list[str]) -> list[str] | N
         return None
     if os.path.isabs(path):
         return [path]
-    return [os.path.join(project_dir, path)]
+    return [os.path.join(b, path) for b in (project_dir, *stock_dirs)]  # KiCad tries its stock library too
 
 
-def substitute(text: str, project_dir: str, stock_dirs: list[str]) -> tuple[str, dict, dict]:
+def substitute(text: str, project_dir: str, stock_dirs: list[str]) -> tuple[str, dict, dict, list[str]]:
     """Rewrite model paths that don't resolve to the same path with another model extension that
-    does. Returns (new text, {old path: new path}, counts {found, substituted, missing, unknown})
-    over the distinct model paths of the board."""
+    does. Returns (new text, {old path: new path}, counts {found, substituted, missing, unknown}
+    over the distinct model paths of the board, the missing paths as the parser reads them)."""
     subs, counts, seen = {}, {"found": 0, "substituted": 0, "missing": 0, "unknown": 0}, set()
+    missing = []
     for m in MODEL_RE.finditer(text):
         path = m.group(2)
         if path in seen:
             continue
         seen.add(path)
-        cands = resolve(path, project_dir, stock_dirs)
+        plain = re.sub(r"\\(.)", r"\1", path)
+        cands = resolve(plain, project_dir, stock_dirs)
         if cands is None:
             counts["unknown"] += 1
             continue
@@ -99,6 +101,23 @@ def substitute(text: str, project_dir: str, stock_dirs: list[str]) -> tuple[str,
             counts["substituted"] += 1
         else:
             counts["missing"] += 1
+            missing.append(plain)
     if subs:
         text = MODEL_RE.sub(lambda m: m.group(1) + '"' + subs.get(m.group(2), m.group(2)) + '"', text)
-    return text, subs, counts
+    return text, subs, counts, missing
+
+
+def missing_models(side: str, missing: dict[str, list[str]], components: list[dict]) -> list[dict]:
+    """The parts of one side whose 3D model file doesn't exist: [{path, refs, also_on_base}], the new ones
+    first. `missing` is {side: missing paths}. Parts that name no model and hidden models (KiCad doesn't
+    export them) are left out. `also_on_base` (head only): the same part lacked the same file there."""
+    def lacks(c, s):
+        return {m.get("path") for m in (c.get(s) or {}).get("models") or [] if not m.get("hide")} & set(missing.get(s) or [])
+
+    groups: dict = {}
+    for c in components:
+        old = lacks(c, "base") if side == "head" else set()
+        for path in sorted(lacks(c, side)):
+            groups.setdefault((path in old, path), []).append(c["ref"])
+    return [{"path": path, "refs": refs, **({"also_on_base": old} if side == "head" else {})}
+            for (old, path), refs in sorted(groups.items())]

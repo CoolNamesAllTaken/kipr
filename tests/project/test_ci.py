@@ -302,9 +302,70 @@ def test_model_path_resolution(tmp_path, monkeypatch):
     assert models.resolve("${KICAD_LIBS_DIR}/x.step", str(tmp_path), []) == [str(tmp_path / "libs/x.step")]
     (tmp_path / "m").mkdir()
     (tmp_path / "m" / "x.STEP").write_text("")
-    text, subs, counts = models.substitute('(model "m/x.wrl") (model "m/y.wrl") (model "${NOPE}/z.wrl")', str(tmp_path), [])
+    stock = tmp_path / "stock"
+    (stock / "R.3dshapes").mkdir(parents=True)
+    (stock / "R.3dshapes" / "R.step").write_text("")
+    text, subs, counts, missing = models.substitute(
+        '(model "m/x.wrl") (model "m/y.wrl") (model "${NOPE}/z.wrl") (model "R.3dshapes/R.step") (model "m/a\\"b.step")', str(tmp_path), [str(stock)])
     assert subs == {"m/x.wrl": "m/x.STEP"} and '(model "m/x.STEP")' in text
-    assert counts == {"found": 0, "substituted": 1, "missing": 1, "unknown": 1}
+    assert counts == {"found": 1, "substituted": 1, "missing": 2, "unknown": 1}  # KiCad looks up a relative path in its stock library too
+    assert missing == ["m/y.wrl", 'm/a"b.step']
+
+
+def test_missing_models_names_parts_and_what_is_new():
+    from kipr.project import models
+
+    def side(*paths, **over):
+        return {"models": [{"path": p, **over} for p in paths]}
+    comps = [{"ref": "C1", "base": side("gone.step"), "head": side("gone.step")},
+             {"ref": "C2", "base": None, "head": side("gone.step")},           # new part, same missing file
+             {"ref": "C3", "base": side("gone.step"), "head": None},           # removed with the PR
+             {"ref": "SW1", "base": side("ok.step"), "head": side("ok.step", "typo.step")},
+             {"ref": "SW2", "base": side("gone.step"), "head": side("gone.step", hide=True)},
+             {"ref": "TP1", "base": side(), "head": side()}, {"ref": "H1", "head": {"models": None}}]
+    missing = {"base": ["gone.step"], "head": ["gone.step", "typo.step"]}
+    assert models.missing_models("head", missing, comps) == [
+        {"path": "gone.step", "refs": ["C2"], "also_on_base": False},
+        {"path": "typo.step", "refs": ["SW1"], "also_on_base": False},
+        {"path": "gone.step", "refs": ["C1"], "also_on_base": True}]
+    assert models.missing_models("base", missing, comps) == [{"path": "gone.step", "refs": ["C1", "C3", "SW2"]}]
+    assert models.missing_models("head", {"head": []}, comps) == []
+
+
+def missing_doc(*rows):
+    doc = review_doc()
+    doc["projects"][0]["pcba3d"] = {"models": {"base": None, "head": {"missing_models": list(rows)}}}
+    return doc
+
+
+def missing_line(*rows):
+    lines = [x for x in make_comment.build_comment(missing_doc(*rows)).splitlines() if "3D model missing" in x]
+    assert len(lines) <= 1
+    return lines[0] if lines else None
+
+
+def test_comment_names_missing_models():
+    def row(name, *refs, old=False):
+        return {"path": f"${{LIBS}}/3d/{name}", "refs": list(refs), "also_on_base": old}
+    assert missing_line() is None
+    assert missing_line(row("SW.STEP", "SW3")) == "⚠️ **3D model missing:** SW3 (SW.STEP)"
+    assert missing_line(row("SW.STEP", "SW3", old=True)) == "⚠️ **3D model missing:** SW3 (SW.STEP), also on base"
+    assert missing_line(row("a.step", "R1"), row("b.step", "R2", "R3", old=True)) == (
+        "⚠️ **3D model missing on 3 parts:** R1 (a.step); R2, R3 (b.step, also on base)")
+    many = [row(f"f{i}.step", *(f"R{i}{k}" for k in range(9)), old=True) for i in range(1, 60)]
+    assert missing_line(*many) == ("⚠️ **3D model missing on 531 parts:** " + "; ".join(
+        f"R{i}0, R{i}1, R{i}2, R{i}3, R{i}4 +4 (f{i}.step)" for i in (1, 2, 3)) + "; 56 more files in the 3D tab; all also on base")
+
+
+def test_missing_models_are_untrusted_in_comment_and_report(tmp_path):
+    from kipr.project import report
+    evil = {"path": "x/" + EVIL.replace("/", "_"), "refs": [EVIL, 7, None], "also_on_base": "yes"}
+    line = missing_line(evil, "junk", {"path": 5, "refs": ["R1"]}, {"path": "x", "refs": "R1"}, {"path": "x", "refs": []})
+    assert line and "also on base" not in line
+    assert "<script" not in line and "@octocat" not in line and "![x]" not in line and "\n" not in line
+    note = report.missing_models_note(missing_doc(evil)["projects"][0]["pcba3d"])
+    assert "&lt;script&gt;" in note and "<script" not in note
+    assert report.missing_models_note({"models": {"head": {"missing_models": []}}}) == report.missing_models_note(None) == ""
 
 
 def test_routing_and_property_changes_are_counted_not_listed():

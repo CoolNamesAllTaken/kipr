@@ -51,6 +51,7 @@ class Side:
     pcb_text: str | None = None  # the board as committed (the checkout's copy may get model fallbacks)
     model_subs: dict = field(default_factory=dict)  # {path in the board: path used for the export}
     model_counts: dict | None = None
+    models_missing: list = field(default_factory=list)  # paths in the board that don't exist
     board: pcb.PcbFile | None = None
     schem: sch.SchematicSet | None = None
     futures: dict = field(default_factory=dict)
@@ -160,7 +161,7 @@ class ProjectReview:
                 s.pcb_text = fh.read()
             if self.exporter is None:
                 return
-            text, s.model_subs, s.model_counts = models.substitute(
+            text, s.model_subs, s.model_counts, s.models_missing = models.substitute(
                 s.pcb_text, os.path.join(s.root, self.pdir), self.model_dirs)
             if s.model_subs:
                 with open(path, "w", encoding="utf-8") as fh:
@@ -443,6 +444,7 @@ class ProjectReview:
                 **s.model_counts,
                 "substitutions": [{"from": k, "to": v, "refs": sorted(refs.get(k, []), key=diff_pcb.natural_key)}
                                   for k, v in sorted(s.model_subs.items())],
+                "missing_models": models.missing_models(s.name, {x.name: x.models_missing for x in (b, h)}, components),
             }
         return res
 

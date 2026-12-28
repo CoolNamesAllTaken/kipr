@@ -441,6 +441,17 @@ def wanted_images(projects, width_sheet: int, width_layer: int) -> list:
     return out
 
 
+def missing_models_note(p3d) -> str:
+    """Head's parts whose 3D model file doesn't exist, all of them (see kipr.project.models)."""
+    out = []
+    for m in (d(x) for x in lst(d(d(d(p3d).get("models")).get("head")).get("missing_models"))):
+        refs = [str(r) for r in lst(m.get("refs"))]
+        if refs:
+            out.append(f"<li>{esc(', '.join(refs))}: <code>{esc(m.get('path'))}</code>"
+                       f"{' (also on base)' if m.get('also_on_base') is True else ''}</li>")
+    return f'<div class="note"><b>3D model missing</b><ul>{"".join(out)}</ul></div>' if out else ""
+
+
 def model_note(p3d) -> str:
     """Which 3D model paths the export swapped for the other format (see kipr.project.models)."""
     out = []
@@ -767,6 +778,7 @@ def build(out: Path, width_sheet: int, width_layer: int, note: str | None) -> tu
                      + (f'<details class="note"><summary>Export problems</summary><ul>{errs}</ul></details>' if errs else ""))
         parts.append(schematic_section(imgs, slug, p.get("schematic"), width_sheet))
         parts.append(pcb_section(imgs, slug, p.get("pcb"), width_layer))
+        parts.append(missing_models_note(p.get("pcba3d")))
         parts.append(model_note(p.get("pcba3d")))
         parts.append(bom_section(p.get("bom")))
         parts.append(netlist_section(p.get("netlist")))

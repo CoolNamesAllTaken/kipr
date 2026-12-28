@@ -438,7 +438,10 @@ def demo_board(out: Path) -> dict:
                     "grid": {"count": 2, "points": 5},
                     "impedance": {"rows": 3, "violations": 2, "length_out_mm": 44.0, "new_violations": 2, "stackup_shifts": 1, "width_changes": 1, "solver": "field"}},
         "schematic": sch, "pcb": pcb,
-        "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps},
+        "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps,
+                   "models": {side: {"found": 3, "substituted": 0, "missing": 1, "unknown": 0, "substitutions": [],
+                                     "missing_models": [{"path": "${MOCK_LIBS}/3d/<b>no</b>_such_file.step", "refs": ["R1"], **extra}]}
+                              for side, extra in (("base", {}), ("head", {"also_on_base": True}))}},
         "bom": {"rows": [
             {"key": "R2", "refs": ["R2"], "status": "changed", "base": {"value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric", "fields": {"MPN": "RC0603FR-0710KL"}},
              "head": {"value": "4.7k", "footprint": "Resistor_SMD:R_0603_1608Metric", "fields": {"MPN": "RC0603FR-074K7L"}}, "what": ["value", "MPN"]},

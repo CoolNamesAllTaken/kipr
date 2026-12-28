@@ -287,14 +287,17 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
   "models": {                           // 3D model fallback of the export (null without kicad-cli / board)
     "base": {"found": 12, "substituted": 22, "missing": 1, "unknown": 0,   // distinct model paths of the board
              "substitutions": [{"from": "${KICAD8_3DMODEL_DIR}/R.3dshapes/R_0402.wrl",
-                                "to": "${KICAD8_3DMODEL_DIR}/R.3dshapes/R_0402.step", "refs": ["R1", "R2"]}]},
+                                "to": "${KICAD8_3DMODEL_DIR}/R.3dshapes/R_0402.step", "refs": ["R1", "R2"]}],
+             "missing_models": [{"path": "${KICAD_LIBS_DIR}/3d/SW.step", "refs": ["SW3"],   // parts whose model file doesn't exist
+                                 "also_on_base": true}]},   // head only: the same parts lacked it at base; new ones come first
     "head": {…}
   }
 }
 ```
 
 **3D model fallback.** Before the GLB/STEP export, every model path of the board is resolved like
-KiCad does (`${KIPRJMOD}` and relative paths against the project directory, `${KICADn_3DMODEL_DIR}`
+KiCad does (`${KIPRJMOD}` and relative paths against the project directory, relative ones also against the
+stock library, `${KICADn_3DMODEL_DIR}`
 against the stock library: `$KIPR_KICAD_3DMODEL_DIR`, `$KICADn_3DMODEL_DIR`, `<kicad-cli
 prefix>/share/kicad/3dmodels` or the usual install paths; other `${VAR}` from the environment). A
 path that doesn't exist while the same path with another model extension does (`.wrl`/`.wrz` <->
@@ -302,7 +305,8 @@ path that doesn't exist while the same path with another model extension does (`
 library ships STEP only) still exports the bodies of boards that name `.wrl` models. The diffs
 read the files as committed. `found` / `missing` count paths that resolve / don't (even with the
 other extension), `unknown` those that depend on an unknown variable (set it in the environment,
-e.g. `KICAD_LIBS_DIR`).
+e.g. `KICAD_LIBS_DIR`). `missing_models` names the parts: head's are listed in the PR comment, the
+report and the 3D tab. Footprints without a model and hidden models are not in it.
 
 ### Change classification
 
