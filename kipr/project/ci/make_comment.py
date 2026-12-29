@@ -15,7 +15,7 @@ from pathlib import Path
 from kipr.library.ci.ping import link, sha_marker
 
 from .common import (CHECK_KINDS, MARKER, SHA_RE, change_lines, code, check_counts, d, font_warning, grid_findings, grid_line,
-                     grid_mil, impedance_lines, impedance_summary, impedance_total, load_review, lst, md_inline, new_violations, num, safe_http_url, summary_table, text, truncate,
+                     grid_mil, impedance_lines, impedance_summary, impedance_total, load_review, lst, md_inline, missing_models_line, new_violations, num, safe_http_url, summary_table, text, truncate,
                      violation_line)
 
 MAX_COMMENT = 60000  # GitHub's hard limit is 65536 characters
@@ -62,6 +62,10 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
         zs = impedance_summary(projects)
         if zs:
             lines += ["", zs]
+        for p in projects:
+            mm = missing_models_line(p)
+            if mm:
+                lines += ["", "⚠️ " + (f"{code(text(p.get('name')) or text(p.get('slug')), 60)}: " if len(projects) > 1 else "") + mm]
     if note:
         lines += ["", f"> [!NOTE]\n> {md_inline(note, 600)}"]
     fw = font_warning(doc)

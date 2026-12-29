@@ -260,6 +260,9 @@ async function checkBoxes(page, tag, suffix) {
   if (hasPcba3d) {
     await page.goto(base + `${P}/pcba3d`);
     await page.waitForFunction(() => document.querySelector('.pcba3d-host')?.dataset.ready !== undefined, null, { timeout: 180000 }).catch(() => {});
+    // a part whose 3D model file is missing is named once, above the stage
+    const gone = await page.locator('.kp3d-nomodel').allTextContents();
+    if (gone.join('|') !== '3D model missing: R1 (<b>no_such_file.step), also on base') problems.push(`${tag} 3D: missing model line ${JSON.stringify(gone)}`);
     if (await page.locator('input[data-toggle="markers"]').isChecked()) problems.push(`${tag} boxes: 3D Markers still on while boxes are hidden`);
     await page.locator('input[data-toggle="markers"]').click(); // turning Markers on shows the boxes again
   } else {

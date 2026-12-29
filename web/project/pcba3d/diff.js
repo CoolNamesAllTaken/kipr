@@ -24,6 +24,28 @@ export const FIELDS = [
 
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
+/**
+ * Head's parts whose 3D model file doesn't exist (pcba3d.models.head.missing_models): {head, text, rows, cut},
+ * or null when there are none. `head` + `text` is the line of the PR comment, cut to a few files and refs;
+ * `rows` ([{refs, path, name, old}]) is all of it, and `cut` says whether they show more than `text`.
+ */
+export function missingModels(list, limit = 3, refsLimit = 5) {
+  const rows = (Array.isArray(list) ? list : []).filter((m) => m && typeof m.path === 'string' && m.path && Array.isArray(m.refs))
+    .map((m) => ({ refs: m.refs.filter((r) => typeof r === 'string').map((r) => r || '?'), path: m.path, name: m.path.split(/[/\\]/).pop(), old: m.also_on_base === true }))
+    .filter((m) => m.refs.length);
+  if (!rows.length) return null;
+  const total = rows.reduce((n, m) => n + m.refs.length, 0);
+  const allOld = rows.every((m) => m.old);
+  const some = rows.slice(0, limit).map((m) => m.refs.slice(0, refsLimit).join(', ') + (m.refs.length > refsLimit ? ` +${m.refs.length - refsLimit}` : '')
+    + ` (${m.name}${m.old && !allOld ? ', also on base' : ''})`);
+  const more = rows.length - some.length;
+  return {
+    head: `3D model missing${total > 1 ? ` on ${total} parts` : ''}: `,
+    text: some.join('; ') + (more ? `; ${more} more file${more > 1 ? 's' : ''}` : '') + (allOld ? (rows.length > 1 ? '; all also on base' : ', also on base') : ''),
+    rows, cut: more > 0 || rows.some((m) => m.refs.length > refsLimit),
+  };
+}
+
 /** Smallest difference between two angles in degrees, 0..180. */
 export function angleDelta(a, b) {
   const d = (((num(b) - num(a)) % 360) + 540) % 360 - 180;

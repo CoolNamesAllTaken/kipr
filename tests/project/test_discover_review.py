@@ -162,9 +162,13 @@ def test_model_fallback_only_in_the_export_checkout(repo, tmp_path, monkeypatch)
     (r / "boards/a/models").mkdir()
     (r / "boards/a/models/local.wrl").write_text("vrml")          # a project model that exists as .wrl
     monkeypatch.setenv("KIPR_KICAD_3DMODEL_DIR", str(stock))
+    write(r, "boards/a/a.kicad_pcb", HEADER + fp() + fp("R3", 30, 10, uuid="u-r3").replace("R_0603.step", "gone.step") + ")")
+    base = commit(r, "a model that does not exist")
     wrl = fp(x=12).replace("R_0603.step", "R_0603.wrl")
+    gone = fp("R3", 30, 10, uuid="u-r3").replace("R_0603.step", "gone.step")
+    typo = fp("R4", 40, 10, uuid="u-r4").replace("R_0603.step", "typo.step")
     local = fp("R2", 20, 10, uuid="u-r2").replace('${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0603.step', "${KIPRJMOD}/models/local.step")
-    write(r, "boards/a/a.kicad_pcb", HEADER + wrl + local + ")")
+    write(r, "boards/a/a.kicad_pcb", HEADER + wrl + local + gone + typo + ")")
     head = commit(r, "wrl models")
     cli = tmp_path / "kicad-cli"
     cli.write_text(FAKE_CLI)
@@ -178,7 +182,11 @@ def test_model_fallback_only_in_the_export_checkout(repo, tmp_path, monkeypatch)
     assert {(s["from"], s["to"], tuple(s["refs"])) for s in models["substitutions"]} == {
         ("${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0603.wrl", "${KICAD10_3DMODEL_DIR}/R.3dshapes/R_0603.step", ("R1",)),
         ("${KIPRJMOD}/models/local.step", "${KIPRJMOD}/models/local.wrl", ("R2",))}
-    assert (models["substituted"], models["missing"], models["unknown"]) == (2, 0, 0)
+    assert (models["substituted"], models["missing"], models["unknown"]) == (2, 2, 0)
+    path = "${KICAD10_3DMODEL_DIR}/R.3dshapes/"
+    assert models["missing_models"] == [{"path": path + "typo.step", "refs": ["R4"], "also_on_base": False},
+                                        {"path": path + "gone.step", "refs": ["R3"], "also_on_base": True}]
+    assert p["pcba3d"]["models"]["base"]["missing_models"] == [{"path": path + "gone.step", "refs": ["R3"]}]
     exported = (out / p["pcba3d"]["head"]["glb"]).read_text()
     assert "R_0603.step" in exported and "R_0603.wrl" not in exported and "models/local.wrl" in exported
     # the diffs read the committed board: R1's model is .step -> .wrl, a minor format swap

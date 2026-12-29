@@ -14,7 +14,7 @@
 // and `ready` resolves when they are in (it never rejects: problems are shown in the viewer
 // and listed in `h.errors`).
 
-import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange, STATUSES } from './diff.js';
+import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange, missingModels, STATUSES } from './diff.js';
 import { parseGlb, prepareSide } from './scene.js';
 import { assetLoader } from './assets.js';
 import { buildGerberBoards } from './gerberboard.js';
@@ -88,6 +88,17 @@ function h(tag, attrs = {}, ...children) {
 
 function note(el, text) {
   el.replaceChildren(h('div', { class: 'kp3d-note' }, text));
+}
+
+/** Names the parts without a 3D model file above the stage; opens to the whole list when it is cut. */
+function missingLine(list) {
+  const m = missingModels(list);
+  if (!m) return '';
+  const paths = m.rows.map((r) => r.path).join('\n');
+  const line = [h('b', {}, m.head), m.text];
+  if (!m.cut) return h('div', { class: 'kp3d-nomodel', title: paths }, line);
+  return h('details', { class: 'kp3d-nomodel' }, h('summary', {}, line),
+    h('ul', {}, m.rows.map((r) => h('li', { title: r.path }, `${r.refs.join(', ')} (${r.name})${r.old ? ', also on base' : ''}`))));
 }
 
 export async function mountPcba3d(el, project, baseUrl, options = {}) {
@@ -184,7 +195,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   const rows = h('ul', { class: 'kp3d-rows', role: 'listbox', 'aria-label': 'Component changes' });
   const list = h('aside', { class: 'kp3d-list' }, h('div', { class: 'kp3d-filters' }, search, chips), rows);
   const status = h('div', { class: 'kp3d-status' }, 'Loading…');
-  root.append(toolbar, h('div', { class: 'kp3d-body' }, stage, list), status);
+  root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h('div', { class: 'kp3d-body' }, stage, list), status);
   el.append(root);
   document.body.append(tip);
 

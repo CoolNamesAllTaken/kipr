@@ -2,10 +2,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tagsOf, angleDelta, whatChanged, deriveStatus, normalizeComponents, countByStatus, describe, summary, isChange,
+  tagsOf, angleDelta, whatChanged, deriveStatus, normalizeComponents, countByStatus, describe, summary, isChange, missingModels,
 } from '../../web/project/pcba3d/diff.js';
 
 const side = (o = {}) => ({ x: 10, y: 20, rot: 0, side: 'top', footprint: 'Lib:R_0603', value: '10k', model: 'r.step', dnp: false, ...o });
+
+test('missingModels: the comment\'s words, everything in rows, junk ignored', () => {
+  const row = (name, refs, old) => ({ path: `\${LIBS}/3d/${name}`, refs, also_on_base: old });
+  const line = (...rows) => { const m = missingModels(rows); return m && m.head + m.text; };
+  for (const none of [undefined, null, 'x', [], [null, 5, { path: 5, refs: ['R1'] }, { path: 'x', refs: 'R1' }, { path: 'x', refs: [] }]]) assert.equal(missingModels(none), null);
+  assert.equal(line(row('SW.STEP', ['SW3'], true)), '3D model missing: SW3 (SW.STEP), also on base');
+  assert.equal(line(row('a.step', ['R1'], false), row('b.step', ['R2', 'R3'], true)), '3D model missing on 3 parts: R1 (a.step); R2, R3 (b.step, also on base)');
+  assert.equal(missingModels([row('a.step', ['R1'], false)]).cut, false);
+  const many = missingModels(Array.from({ length: 59 }, (_, i) => row(`f${i}.step`, ['1', '2', '3', '4', '5', '6'], true)));
+  assert.equal(many.rows.length, 59);
+  assert.ok(many.cut && many.text.endsWith('1, 2, 3, 4, 5 +1 (f2.step); 56 more files; all also on base'));
+});
 
 test('angleDelta wraps around', () => {
   assert.equal(angleDelta(0, 360), 0);

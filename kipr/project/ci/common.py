@@ -6,6 +6,7 @@ md_* helpers: no raw HTML, @-mentions or remote images) before it reaches markdo
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from kipr.library.ci.common import (SHA_RE, GitHub, check_repo, check_sha, load_json, log, md_inline,  # noqa: F401
@@ -230,6 +231,29 @@ def font_warning(doc: dict) -> str:
             "(silk_edge_clearance, silk_overlap, text clearance…) may differ from the designer's machine. "
             "DRC violations involving that text are marked *font-dependent*. Commit the font files and pass "
             "them with the <code>fonts</code> workflow input.")
+
+
+def missing_models_line(p: dict, limit: int = 3, refs_limit: int = 5) -> str:
+    """"**3D model missing:** U2 (DIP-14.step), also on base": head's parts whose model file doesn't exist,
+    escaped, new ones first, cut to `limit` files ("" when none)."""
+    rows = []
+    for m in lst(d(d(d(p.get("pcba3d")).get("models")).get("head")).get("missing_models")):
+        refs = [r for r in lst(d(m).get("refs")) if isinstance(r, str)]
+        if refs and text(m.get("path")):
+            rows.append((refs, re.split(r"[/\\]", m["path"])[-1], m.get("also_on_base") is True))
+    if not rows:
+        return ""
+    total = sum(len(refs) for refs, _, _ in rows)
+    all_old = all(old for _, _, old in rows)
+    out = []
+    for refs, name, old in rows[:limit]:
+        more = f" +{len(refs) - refs_limit}" if len(refs) > refs_limit else ""
+        out.append(", ".join(md_inline(r, 30) or "?" for r in refs[:refs_limit]) + more
+                   + f" ({md_inline(name, 80)}{', also on base' if old and not all_old else ''})")
+    line = f"**3D model missing{f' on {total} parts' if total > 1 else ''}:** " + "; ".join(out)
+    if len(rows) > limit:
+        line += f"; {len(rows) - limit} more file{'s' if len(rows) - limit > 1 else ''} in the 3D tab"
+    return line + (", also on base" if all_old and len(rows) == 1 else "; all also on base" if all_old else "")
 
 
 def summary_table(doc: dict) -> str:

@@ -36097,6 +36097,20 @@ void main() {
     ["dnp", "DNP"]
   ];
   var num = (v) => Number.isFinite(Number(v)) ? Number(v) : 0;
+  function missingModels(list, limit = 3, refsLimit = 5) {
+    const rows = (Array.isArray(list) ? list : []).filter((m) => m && typeof m.path === "string" && m.path && Array.isArray(m.refs)).map((m) => ({ refs: m.refs.filter((r) => typeof r === "string").map((r) => r || "?"), path: m.path, name: m.path.split(/[/\\]/).pop(), old: m.also_on_base === true })).filter((m) => m.refs.length);
+    if (!rows.length) return null;
+    const total = rows.reduce((n, m) => n + m.refs.length, 0);
+    const allOld = rows.every((m) => m.old);
+    const some = rows.slice(0, limit).map((m) => m.refs.slice(0, refsLimit).join(", ") + (m.refs.length > refsLimit ? ` +${m.refs.length - refsLimit}` : "") + ` (${m.name}${m.old && !allOld ? ", also on base" : ""})`);
+    const more = rows.length - some.length;
+    return {
+      head: `3D model missing${total > 1 ? ` on ${total} parts` : ""}: `,
+      text: some.join("; ") + (more ? `; ${more} more file${more > 1 ? "s" : ""}` : "") + (allOld ? rows.length > 1 ? "; all also on base" : ", also on base" : ""),
+      rows,
+      cut: more > 0 || rows.some((m) => m.refs.length > refsLimit)
+    };
+  }
   function angleDelta(a, b) {
     const d = ((num(b) - num(a)) % 360 + 540) % 360 - 180;
     return Math.abs(d);
@@ -47446,6 +47460,19 @@ ${content}
   function note(el2, text) {
     el2.replaceChildren(h("div", { class: "kp3d-note" }, text));
   }
+  function missingLine(list) {
+    const m = missingModels(list);
+    if (!m) return "";
+    const paths = m.rows.map((r) => r.path).join("\n");
+    const line = [h("b", {}, m.head), m.text];
+    if (!m.cut) return h("div", { class: "kp3d-nomodel", title: paths }, line);
+    return h(
+      "details",
+      { class: "kp3d-nomodel" },
+      h("summary", {}, line),
+      h("ul", {}, m.rows.map((r) => h("li", { title: r.path }, `${r.refs.join(", ")} (${r.name})${r.old ? ", also on base" : ""}`)))
+    );
+  }
   async function mountPcba3d(el2, project2, baseUrl, options = {}) {
     await ensureCss();
     const pcba = project2?.pcba3d;
@@ -47585,7 +47612,7 @@ ${content}
     const rows = h("ul", { class: "kp3d-rows", role: "listbox", "aria-label": "Component changes" });
     const list = h("aside", { class: "kp3d-list" }, h("div", { class: "kp3d-filters" }, search, chips), rows);
     const status = h("div", { class: "kp3d-status" }, "Loading\u2026");
-    root.append(toolbar, h("div", { class: "kp3d-body" }, stage, list), status);
+    root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h("div", { class: "kp3d-body" }, stage, list), status);
     el2.append(root);
     document.body.append(tip);
     let selected = null;
