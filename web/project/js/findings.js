@@ -131,7 +131,7 @@ export function findingsOf(project, version = 'both') {
       const t = obj(r.target) || {};
       const part = num(d.length_out_mm) && num(d.length_mm) && d.length_out_mm < d.length_mm ? [`${fx(d.length_out_mm)} of ${fx(d.length_mm)} mm out of tolerance`] : [];
       out.push({
-        state, check: 'Impedance', severity: state === 'new' ? 'error' : 'warning', type: str(r.class), text: `${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
+        state, check: 'Impedance', severity: state === 'new' ? 'error' : 'warning', type: str(r.class), text: `on ${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
         items: part, fonts: [], nets: arr(d.nets).filter((x) => typeof x === 'string'), layer: str(r.layer), where: null,
       });
     }

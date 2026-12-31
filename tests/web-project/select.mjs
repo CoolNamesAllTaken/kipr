@@ -250,7 +250,7 @@ await part('findings', async () => {
   await tab('checks');
   await page.locator('.findings-new tr', { hasText: 'Silkscreen overlap' }).locator('a').click();
   await settle(page);
-  same(await side(), 'Bottom', 'one that does not say its side leaves the side as it is');
+  same(await side(), 'Top', "one without the backend's side: KiCad's F.Silkscreen says it");
   await find('r1');
   await tab('checks');
   await page.locator('.findings-new tr', { hasText: 'Clearance' }).locator('a').click();

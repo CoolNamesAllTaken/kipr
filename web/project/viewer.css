@@ -292,7 +292,8 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .say-more summary { cursor: pointer; color: var(--accent); }
 .say-fields { font-size: 12px; }
 .say-fields th, .say-fields td { padding: 2px 6px 2px 0; overflow-wrap: anywhere; }
-.say-fields th { font-weight: 500; color: var(--muted); }
+.say-fields th { font-weight: 500; color: var(--muted); overflow-wrap: normal; }
+.say-fields ins { font-weight: 400; }
 
 /* layer panel */
 .presets { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }

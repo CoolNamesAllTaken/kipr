@@ -141,6 +141,9 @@ def test_bom_netlist_checks_3d(doc):
     assert {"pin": "J1.9", "from": "unconnected-(J1-P9-Pad9)", "to": "GND"} in p["netlist"]["moved_pins"]
     erc = p["checks"]["erc"]
     assert [v["type"] for v in erc["fixed"]] == ["pin_not_connected"] and erc["new"] == []
+    ids = {sh["id"] for sh in p["schematic"]["sheets"]}
+    assert erc["compared"] and all(v["sheet_id"] in ids for k in ("existing", "fixed") for v in erc[k])
+    assert len(erc["existing"]) == erc["head_count"] - len(erc["new"])
     assert p["checks"]["drc"] is not None
     comps = {c["ref"]: c for c in p["pcba3d"]["components"]}
     assert comps["D9"]["status"] == "moved" and comps["C10"]["status"] == "added"
@@ -170,6 +173,11 @@ def test_complex_hierarchy_new_sheet_outline_and_drc(doc):
     nets = {c["net"]: c["status"] for c in p["netlist"]["changes"]}
     assert nets["/status_led/LED_A"] == "added"
     assert [v["type"] for v in p["checks"]["drc"]["new"]] == ["track_width"]
+    (v,) = p["checks"]["drc"]["new"]
+    assert v["items"][0].startswith("Track [/status_led/LED_A] on bottom_copper")  # the board's own name for B.Cu
+    assert (v["side"], v["layer"]) == ("bottom", "B.Cu")
+    assert {r["title"]: (r["is"], r["in"]) for r in p["changes_once"]["parts"]} == {
+        "D401": ([["added", None, "GREEN"]], ["schematic", "layout"]), "R401": ([["added", None, "1K"]], ["schematic", "layout"])}
     assert p["checks"]["drc"]["fixed"] == []
 
 
