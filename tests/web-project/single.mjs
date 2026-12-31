@@ -265,8 +265,8 @@ for (const p of review.projects || []) {
         if (t === 'bom') check(up !== down, `${p.slug} ${t}: sort`);
       }
     }
-    if (t === 'checks' && await single.locator('.view-box a[title^="Show on"]').count()) {
-      await single.locator('.view-box a[title^="Show on"]').first().click();
+    if (t === 'checks' && await single.locator('.findings[open] a, section.findings a').count()) {
+      await single.locator('.findings[open] a, section.findings a').first().click();
       await settle(single);
       check(/\/(layout|schematic)/.test(single.url()), `${p.slug} checks: show on the board / sheet`);
     }

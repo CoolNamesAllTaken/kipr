@@ -25,7 +25,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   each with a change count; export problems (`errors`) in a collapsible notice; "Copy link".
 - **Version** (*Compare / Base / Head* beside the tabs, key `c`, `ver=base|head`; `version.js`): both versions in the
   view's own compare mode, or one alone, in every tab. Schematic, layout and 3D then show that side only, without
-  the compare modes; the BOM and the netlist list all of that version, ERC/DRC what only it has. A project with one version
+  the compare modes; the BOM, the netlist and ERC/DRC list all of that version. A project with one version
   (added, removed) shows that one.
 - **Find part or net** (key `/`; `finder.js`, `found.js`) and one selection for every tab (`part=R5` / `net=/VBUS`;
   `selection.js`): a searchable list of all parts (reference, value, footprint) and nets, from the backend's index
@@ -36,17 +36,18 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
 - **Schematic** (`…/schematic/<sheet id>?mode=side|diff|onion|swipe&c=<change>&at=x,y[,w,h]`): sheet list with status and
   change counts; side by side with synced pan/zoom, red/green ink diff (removed/added ink, unchanged dimmed),
   onion skin (opacity slider), swipe. The change list (`sheets[].changes`) zooms to each `bbox_mm` and
-  highlights it; a moved item is highlighted at `base_bbox_mm` / `head_bbox_mm` on the base / head pane.
+  highlights it, in the backend's words (`say.js`: before and after, part number, an edited text's changed lines; the
+  other fields behind *Show fields*); a moved item is highlighted at `base_bbox_mm` / `head_bbox_mm` on the base / head pane.
   Without itemised changes the ink diff's changed areas are listed instead. `at` zooms to and outlines a
-  point (4 mm box) or box in sheet mm; the grid findings of the ERC/DRC tab link here with it.
+  point (4 mm box) or box in sheet mm; the ERC and grid findings of the ERC/DRC tab link here with it.
 - **Layout** (`…/layout[/<layer>]?view=top|bottom|layers&mode=…&c=…&at=x,y`): gerbers rendered with
   boarddd/gerber. Top / bottom are realistic faces (`addBoardLayers`: substrate,
   finish in mask openings, mask, silk clipped, transparent holes; bottom mirrored); Layers stacks the
   checked layers in KiCad colours (presets All / Front / Back / Copper / Changed). Diff shows the selected
   layer's red/green diff (`analyzeLayerDiff` + `renderLayerDiff`) over the dimmed board. Same
   compare modes as the schematic, change list with zoom, a measure tool (Δx, Δy, distance in mm), cursor
-  readout in board mm. Renders are re-done at a higher resolution after zooming in. DRC rows link here with
-  `at=x,y`. The frame is the board; documentation layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are
+  readout in board mm. Renders are re-done at a higher resolution after zooming in. DRC findings link here with
+  `at=x,y` and `view=` the side they are on, or with their inner layer. The frame is the board; documentation layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are
   ticked in Layers, or diffed, widen it to their `extent_mm` (notes often sit beside the board), and
   Fit fits that frame. The layer list reads top to bottom (F.*, In1.Cu, In2.Cu, …, B.*); paint order is
   its reverse. Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff).
@@ -79,10 +80,12 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
 - **3D PCBA**: mounts `pcba3d/index.js` (`mountPcba3d(el, project, baseUrl, options) -> {destroy()}`), or from
   file:// the prebuilt `pcba3d/pcba3d.bundle.js`; a placeholder when the module is missing. Once the
   module has loaded its data, `.pcba3d-host[data-ready]` holds its error count (the browser tests wait on it).
-- **BOM / Netlist / ERC-DRC**: filter box (all terms must match), status filter, sortable columns;
-  base → head values as del/ins. Filters are in the URL (`q`, `st`). Below ERC and DRC, the schematic grid
-  check (`checks.grid`): one block per sheet, one row per finding (a symbol with its off-grid pins and the
-  wiring attached to them), linking to the spot on the sheet.
+- **BOM / Netlist**: filter box (all terms must match), status filter, sortable columns; base → head values as del/ins.
+  Filters are in the URL (`q`, `st`). A reference in the BOM opens the part in the layout, or in the schematic when it is
+  not on the board.
+- **ERC/DRC** (`findings.js`): the findings of ERC, DRC, the schematic grid and the impedance check in one table, the new
+  ones first; existing and fixed ones folded; those of a check without a base result apart, called neither new nor old. Each links
+  to its spot (a fixed one in base, an impedance one to its nets). The whole impedance table is below.
 
 Every render of a sheet or board frames an explicit box in KiCad mm (never "fit"), so base, head, diffs,
 change boxes and the measure tool all share one coordinate system: sheet SVG viewBox = sheet mm, PCB SVG

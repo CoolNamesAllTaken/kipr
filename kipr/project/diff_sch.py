@@ -233,7 +233,8 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
         pairs, rem, add = match(rem, add, [
             lambda e: (e.sub, e.pos) if e.pos is not None else None,
             lambda e: (e.sub, e.text) if e.text else None,
-            lambda e: (e.sub, tuple(round(v, 1) for v in e.box)) if e.box else None])
+            lambda e: (e.sub, tuple(round(v, 1) for v in e.box)) if e.box else None,
+            lambda e: (e.sub, round(e.box[0], 1), round(e.box[1], 1)) if e.box and kind == "text" else None])  # it grew
         for e in rem:
             changes.append(_chg(kind, "removed", e.box, detail=f"{e.sub} {e.text!r}"[:300], text=e.text[:300],
                                 say=say.text_one("removed", e.text, kind.title())))

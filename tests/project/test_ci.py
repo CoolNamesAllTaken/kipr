@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -42,60 +43,159 @@ def write(tmp_path, doc, name="project-review.json"):
 
 # --- comment ---------------------------------------------------------------------------
 
-def test_comment_has_marker_table_links_and_details(tmp_path):
-    doc = load_review(write(tmp_path, review_doc()))
-    body = make_comment.build_comment(doc, run_url="https://github.com/o/r/actions/runs/5",
-                                      report_url="https://github.com/o/r/actions/runs/5/artifacts/9")
+def comment(tmp_path, doc, **kw):
+    return make_comment.build_comment(load_review(write(tmp_path, doc)), **kw)
+
+
+def change(kind="symbol", ref="R1", what="value", is_=(("", "10k", "4.7k"),), **over):
+    return {"kind": kind, "ref": ref, "what": what, "say": {"title": ref, "is": [list(x) for x in is_]}, **over}
+
+
+def changed_doc(sch=(), pcb=(), **over):
+    return review_doc(schematic={"sheets": [{"id": "root", "title": "main", "status": "modified", "changes": list(sch)}]},
+                      pcb={"changes": list(pcb), "layers": []}, **over)
+
+
+def test_comment_says_each_change_once(tmp_path):
+    r16 = (("", "360k DNP", "100k"), ("part number", "A", "B"))
+    doc = changed_doc([change(ref="R16", is_=r16), change(ref="C1", what="added", is_=[("added", None, "1u")]),
+                       change(ref="#PWR01", power=True)],
+                      [change("footprint", "R16", is_=r16), change("footprint", "C1", "added", [("added", None, "1u")]),
+                       change("footprint", "U1", "moved", [("moved 1.00 mm", None, None)]),
+                       {"kind": "track", "what": "rerouted", "net": "A"}, {"kind": "track", "what": "rerouted", "net": "B"},
+                       {"kind": "zone", "what": "fill", "net": "GND"}])
+    body = comment(tmp_path, doc, run_url="https://github.com/o/r/actions/runs/5", report_url="https://github.com/o/r/actions/runs/5/artifacts/9")
     assert body.startswith(MARKER + "\n## KiCad project review")
-    assert "between <code>1111111</code> (merge base) and <code>2222222</code>" in body
-    assert "| <code>board</code><br><sub>hw/board</sub> | ✏️ modified | 1 | 3 | +1 −0 ↔2 ~1 | 2 | 0 / 1 | 🔴 1 / 0 |" in body
-    assert "[**📄 project-review.html**](https://github.com/o/r/actions/runs/5/artifacts/9)" in body
-    assert "project-review-site" not in body  # no URL given -> no link
-    assert "🔴 DRC <code>track_width</code>" in body and "@ (193.04, 66.04) mm" in body
-    assert "✅ fixed: ERC 1" in body
-    assert "symbol value <code>R1</code>: value 10k -&gt; 4.7k" in body
-    assert "#PWR01" not in body  # power symbols are noise in a comment
+    assert "**<code>board</code>**: 2 parts changed, 1 part moved, **1 new DRC finding**, no new ERC findings." in body
+    assert "| Part | Before | After |" in body and "| <code>C1</code> | – | <code>1u</code> |" in body
+    assert "| <code>R16</code> | <code>360k DNP</code> | <code>100k</code> |" in body
+    assert body.count("R16") == 1 and body.count("U1") == 1 and "- **Moved:** <code>U1</code>" in body
+    assert "- **Layout:** 2 tracks rerouted, zone refilled" in body
+    assert "🔴 DRC <code>track_width</code>" in body and "@ (193.04, 66.04) mm" in body and "✅ **Fixed:** 1 ERC" in body
+    assert "[report](https://github.com/o/r/actions/runs/5/artifacts/9) · [workflow run]" in body and "viewer (zip)" not in body
+    assert "Compares <code>1111111</code> (merge base) with <code>2222222</code> · KiCad 10.0.6" in body
+    assert "#PWR01" not in body and "PWR01" not in body  # power symbols are noise in a comment
+    assert " 0 " not in body and "0 / " not in body  # a count of 0 is left out
+
+
+def test_comment_schematic_and_layout_disagree(tmp_path):
+    body = comment(tmp_path, changed_doc([change(ref="R1"), change(ref="R2")], [change("footprint", "R1", is_=[("", "10k", "5k")])]))
+    assert "| <code>R1</code> (schematic only) | <code>10k</code> | <code>4.7k</code> |" in body
+    assert "| <code>R1</code> (layout only) | <code>10k</code> | <code>5k</code> |" in body
+    assert "| <code>R2</code> (schematic only) |" in body and "2 parts changed" in body
+
+
+def test_comment_same_part_number_and_other_news(tmp_path):
+    c = change(is_=[("", "10k", "4.7k"), ("footprint", "R_0402", "R_0603"), ("pads changed", None, None), ("unlocked", None, None)])
+    c["say"]["note"] = "X1 (same part number)"
+    body = comment(tmp_path, changed_doc([c], [change("footprint", "J1", "flipped", [("side", "top", "bottom")])]))
+    assert ("<code>4.7k</code>, same part number<br>footprint <code>R_0402</code> → <code>R_0603</code><br>pads changed<br>and 1 more |") in body
+    assert "| <code>J1</code> side | <code>top</code> | <code>bottom</code> |" in body
+
+
+def test_comment_shows_what_changed_in_a_text(tmp_path):
+    say = {"title": "Text: History", "lines": [["-", "old"]] + [["+", f"line {i}"] for i in range(12)], "more_lines": 2}
+    body = comment(tmp_path, changed_doc([{"kind": "text", "what": "edited", "say": say}]))
+    assert "- **Text: History** (main)<br>− <code>old</code><br>+ <code>line 0</code>" in body and "1 text changed" in body
+    assert "line 6" in body and "line 7" not in body and "<br>and 7 more lines" in body
+
+
+def test_comment_never_guesses_what_is_new(tmp_path):
+    d = review_doc()
+    checks = d["projects"][0]["checks"]
+    checks["erc"] = None
+    checks["drc"] = {"base_count": None, "head_count": 7, "new": [], "fixed": [], "compared": False, "unsorted": [violation()] * 7}
+    d["projects"][0]["pcb"] = {"changes": [], "layers": [{"id": "F.Cu"}]}
+    body = comment(tmp_path, d)
+    assert "no ERC result" in body and "7 DRC findings, new or old not known (base has no DRC result)" in body
+    assert "no new" not in body and "new DRC finding**" not in body and "Not new" not in body
+    assert "DRC" not in make_comment.ping_line(load_review(write(tmp_path, d)), SHA)
+
+
+def test_comment_counts_existing_findings(tmp_path):
+    d = review_doc()
+    checks = d["projects"][0]["checks"]
+    checks["erc"] = {"base_count": 1, "head_count": 1, "new": [], "fixed": [], "compared": True, "existing": [violation()]}
+    checks["drc"] = {"base_count": 4, "head_count": 5, "new": [violation()], "fixed": []}  # an older review: no list
+    assert "- **Not new:** 1 ERC and 4 DRC findings" in comment(tmp_path, d)
+    checks["drc"] = {"base_count": 0, "head_count": 0, "new": [], "fixed": [], "compared": True, "existing": []}
+    body = comment(tmp_path, d)
+    assert "- **Not new:** 1 ERC finding\n" in body and "no new ERC or DRC findings" in body
+
+
+def test_comment_of_an_older_review(tmp_path):
+    """Without a `say` the change is told by its other fields, and nothing is said to be unchanged."""
+    d = changed_doc([{"kind": "symbol", "ref": "R1", "what": "value", "base": "10k", "head": "4.7k", "detail": "value 10k -> 4.7k"},
+                     {"kind": "text", "what": "edited", "base": "x" * 300, "head": "x" * 300}],
+                    [{"kind": "footprint", "ref": "R1", "what": "value", "detail": "value 10k -> 4.7k"},
+                     {"kind": "footprint", "ref": "U1", "what": "moved", "detail": "moved 1 mm"}])
+    body = comment(tmp_path, d)
+    assert "| <code>R1</code> (schematic only) | <code>10k</code> | <code>4.7k</code> |" in body or "| <code>R1</code> | <code>10k</code> | <code>4.7k</code> |" in body
+    assert "the difference is not in this review" in body and "<code>U1</code>" in body and "xxx" not in body
+    d["projects"][0]["changes_once"] = "junk"
+    d["projects"][0]["schematic"] = {"sheets": 5}
+    assert "**<code>board</code>**" in comment(tmp_path, d)
 
 
 def test_comment_escapes_untrusted_text(tmp_path):
-    d = review_doc(name=EVIL, errors=[EVIL])
-    d["projects"][0]["pcb"]["changes"][0]["detail"] = EVIL
-    d["projects"][0]["checks"]["drc"]["new"][0]["description"] = EVIL
-    body = make_comment.build_comment(load_review(write(tmp_path, d)))
-    assert "<script>" not in body and "@octocat" not in body and "![x]" not in body
-    assert "&lt;script&gt;" in body and "&#64;octocat" in body
+    evil = EVIL + " [click](https://evil.example) https://evil.example www.evil.example #12 GH-12 **b** _i_ ~~s~~"
+    v = violation()
+    v.update(description=evil, items=[evil], font_dependent=[evil])
+    say = {"title": evil, "is": [["", evil, evil + "2"], [evil, evil, None], [evil, None, None]], "note": evil, "lines": [["+", evil]], "fields": [[evil, evil, evil]]}
+    d = changed_doc([{"kind": "symbol", "ref": evil, "say": say}, {"kind": "text", "say": say}, {"kind": "label", "say": dict(say, title="x")}],
+                    [{"kind": evil, "what": evil}, {"kind": "footprint", "say": {"title": evil, "is": [["moved", None, None]]}}], name=evil, errors=[evil],
+                    netlist={"changes": [{"net": evil, "status": evil, "added": [evil], "removed": [evil], "renamed_from": evil}]})
+    d["projects"][0]["checks"] = {"drc": {"new": [v]}, "erc": None}
+    d["errors"], d["tool"], d["base"]["short"] = [evil], {"kicad": evil}, evil
+    body = comment(tmp_path, d, note=evil)
+    for bad in ("<script", "@octocat", "![x]", "](https://evil", "https://evil", "www.evil", " #12", "**b**", " _i_", "~~s", "`"):
+        assert bad not in body, bad
+    # GitHub looks for mentions and issue numbers in the finished page, but not in <code>
+    outside = re.sub(r"<code>.*?</code>", "", body)
+    assert "GH-12" not in outside and "GH-&#8203;12" in outside and not re.search(r"&#(64|35);(?!&#8203;)", outside)
+    assert "&#60;script&#62;" in body and "&#64;&#8203;octocat" in body
+    rows = [x for x in body.splitlines() if x.startswith("| <code>")]
+    assert rows and all(x.count("|") == 4 for x in rows)  # the text's own | does not make a cell
 
 
 def test_comment_rejects_bad_urls_and_types(tmp_path):
-    d = review_doc()
+    d = review_doc(schematic=[1], pcb={"changes": [None, 5, {"kind": 7, "say": {"title": "x", "is": [1, ["a"], ["", 5, 6]], "lines": [["*", "x"], 3]}}]},
+                   netlist={"changes": "x"}, changes_once={"parts": [1, {"title": 4}, {"title": "R1", "is": 5, "in": 7}], "texts": 1, "other": [[1, 2, 3], ["a", "b", "c"]]},
+                   checks={"erc": [1], "drc": {"new": 5, "head_count": "x", "existing": {}}, "grid": {"items": 3}, "impedance": {"rows": [1, {"flags": 3}]}})
     d["projects"][0]["summary"] = {"sheets_changed": True, "components": "lots", "erc": [1]}
-    body = make_comment.build_comment(load_review(write(tmp_path, d)), run_url="javascript:alert(1)",
-                                      site_url="https://x/)[evil](https://y")
+    body = comment(tmp_path, d, run_url="javascript:alert(1)", site_url="https://x/)[evil](https://y")
     assert "javascript:" not in body
     assert "](https://x/%29%5Bevil%5D%28https://y)" in body or "https://x/%29" in body
-    assert "| 0 |" in body  # junk counts render as 0
+    assert "| <code>R1</code> |" in body
 
 
 def test_comment_starts_with_the_one_file_viewer(tmp_path):
-    doc = load_review(write(tmp_path, review_doc()))
-    plain = make_comment.build_comment(doc, run_url="https://x/run", site_url="https://x/site")
-    assert "**Open the review**" in plain and "### [" not in plain
-    body = make_comment.build_comment(doc, run_url="https://x/run", site_url="https://x/site", viewer_url="https://x/v.html")
-    assert body.index("### [🧭 Open the review](https://x/v.html)") < body.index("| Project |") < body.index("**More**")
-    assert "https://x/site" in body and "**Open the review**" not in body
-    assert "evil" not in make_comment.build_comment(doc, viewer_url="javascript:evil")
+    plain = comment(tmp_path, review_doc(), run_url="https://x/run", site_url="https://x/site")
+    assert "**Open the review:** [viewer (zip)]" in plain and "### [" not in plain
+    body = comment(tmp_path, review_doc(), run_url="https://x/run", site_url="https://x/site", viewer_url="https://x/v.html")
+    assert body.index("### [🧭 Open the review](https://x/v.html)") < body.index("**<code>board</code>**") < body.index("**More files:**")
+    assert "https://x/site" in body and "**Open the review:**" not in body
+    assert "evil" not in comment(tmp_path, review_doc(), viewer_url="javascript:evil")
 
 
 def test_comment_no_projects_and_size_cap(tmp_path):
-    empty = load_review(write(tmp_path, {"projects": [], "head": {"sha": SHA}}))
-    assert "No KiCad project changed" in make_comment.build_comment(empty)
-    d = review_doc()
-    d["projects"][0]["pcb"]["changes"] = [{"kind": "track", "what": "added", "net": f"N{i}", "detail": "x" * 150}
-                                          for i in range(40)]
+    assert "No KiCad project changed" in comment(tmp_path, {"projects": [], "head": {"sha": SHA}})
+    many = [change(ref=f"R{i}", is_=[("", "x" * 80, "y" * 80)]) for i in range(300)]
+    one = comment(tmp_path, changed_doc(many))
+    assert one.count("| <code>R") == 25 and "- 275 more parts in the review" in one
+    d = changed_doc(many)
     d["projects"] = [dict(d["projects"][0], slug=f"b{i}", name=f"b{i}") for i in range(30)]
-    body = make_comment.build_comment(load_review(write(tmp_path, d)))
+    body = comment(tmp_path, d)
     assert len(body) <= make_comment.MAX_COMMENT
-    assert "Details were too long" in body and "<details>" not in body
+    assert "The details are too long for a comment" in body and "| Part |" not in body and "300 parts changed" in body
+
+
+def test_comment_added_and_removed_projects(tmp_path):
+    d = changed_doc([change(ref=f"R{i}", what="added", is_=[("added", None, "1k")]) for i in range(9)], status="added")
+    d["projects"].append(dict(review_doc()["projects"][0], status="removed", path="old"))
+    body = comment(tmp_path, d)
+    assert "**<code>hw/board/board</code>**: new project with 9 parts, **1 new DRC finding**" in body  # two of one name: with the path
+    assert "**<code>old/board</code>**: project removed." in body and "| Part |" not in body
 
 
 def test_make_comment_cli(tmp_path, capsys):
@@ -148,7 +248,7 @@ def test_job_summary_cli(tmp_path, capsys):
     assert capsys.readouterr().out.startswith("::error ")
     text = summ.read_text()
     assert MARKER not in text and "## KiCad project review" in text
-    assert "[**⚙️ workflow run**](https://github.com/o/r/actions/runs/1)" in text
+    assert "[workflow run](https://github.com/o/r/actions/runs/1)" in text
     assert "- [extra](https://example.com/x)" in text
 
 
@@ -278,17 +378,10 @@ def test_ci_dispatch(capsys):
     assert kipr_main(["project", "ci", "nope"]) == 2
 
 
-def test_minor_changes_are_grouped_in_the_comment():
-    from kipr.project.ci.common import change_lines, summary_table
-    minor = [{"kind": "footprint", "what": "model_format", "whats": ["model_format"], "ref": f"R{i}", "minor": True,
-              "detail": "3D model format .wrl -> .step"} for i in range(1, 41)]
-    p = {"slug": "a", "name": "a", "path": "a", "status": "modified",
-         "summary": {"components": {"added": 0, "removed": 0, "moved": 0, "changed": 1, "minor": 40}},
-         "pcb": {"changes": [{"kind": "footprint", "what": "value", "ref": "C1", "detail": "value 1u -> 2u"}] + minor}}
-    lines = change_lines(p)
-    assert len(lines) == 2 and "C1" in lines[0]
-    assert "40 part(s): 3D model format .wrl -&gt; .step" in lines[1] and "R30" in lines[1] and "R31" not in lines[1]
-    assert "~1 (+40 minor)" in summary_table({"projects": [p]})
+def test_minor_changes_are_not_in_the_comment(tmp_path):
+    minor = [change("footprint", f"R{i}", "model_format", [("3D model format changed", None, None)], minor=True) for i in range(1, 41)]
+    body = comment(tmp_path, changed_doc([], [change("footprint", "C1", is_=[("", "1u", "2u")])] + minor))
+    assert "1 part changed" in body and "R30" not in body and "3D model format" not in body
 
 
 def test_model_path_resolution(tmp_path, monkeypatch):
@@ -348,12 +441,12 @@ def test_comment_names_missing_models():
     def row(name, *refs, old=False):
         return {"path": f"${{LIBS}}/3d/{name}", "refs": list(refs), "also_on_base": old}
     assert missing_line() is None
-    assert missing_line(row("SW.STEP", "SW3")) == "⚠️ **3D model missing:** SW3 (SW.STEP)"
-    assert missing_line(row("SW.STEP", "SW3", old=True)) == "⚠️ **3D model missing:** SW3 (SW.STEP), also on base"
+    assert missing_line(row("SW.STEP", "SW3")) == "- ⚠️ **3D model missing:** SW3 (SW.STEP)"
+    assert missing_line(row("SW.STEP", "SW3", old=True)) == "- ⚠️ **3D model missing:** SW3 (SW.STEP), also on base"
     assert missing_line(row("a.step", "R1"), row("b.step", "R2", "R3", old=True)) == (
-        "⚠️ **3D model missing on 3 parts:** R1 (a.step); R2, R3 (b.step, also on base)")
+        "- ⚠️ **3D model missing on 3 parts:** R1 (a.step); R2, R3 (b.step, also on base)")
     many = [row(f"f{i}.step", *(f"R{i}{k}" for k in range(9)), old=True) for i in range(1, 60)]
-    assert missing_line(*many) == ("⚠️ **3D model missing on 531 parts:** " + "; ".join(
+    assert missing_line(*many) == ("- ⚠️ **3D model missing on 531 parts:** " + "; ".join(
         f"R{i}0, R{i}1, R{i}2, R{i}3, R{i}4 +4 (f{i}.step)" for i in (1, 2, 3)) + "; 56 more files in the 3D tab; all also on base")
 
 
@@ -366,15 +459,6 @@ def test_missing_models_are_untrusted_in_comment_and_report(tmp_path):
     note = report.missing_models_note(missing_doc(evil)["projects"][0]["pcba3d"])
     assert "&lt;script&gt;" in note and "<script" not in note
     assert report.missing_models_note({"models": {"head": {"missing_models": []}}}) == report.missing_models_note(None) == ""
-
-
-def test_routing_and_property_changes_are_counted_not_listed():
-    from kipr.project.ci.common import change_lines
-    ch = [{"kind": "via", "what": "added", "net": "GND", "group": "routing"}] * 3 + [
-        {"kind": "footprint", "what": "fields", "ref": "R1", "group": "properties"},
-        {"kind": "footprint", "what": "removed", "ref": "C5"}]
-    lines = change_lines({"pcb": {"changes": ch}})
-    assert lines[0].startswith("- pcb: footprint removed") and lines[1] == "- pcb: 3× via added, 1× footprint fields/attributes only"
 
 
 # --- schematic grid ----------------------------------------------------------------------
@@ -398,14 +482,16 @@ def grid_doc(findings):
 
 
 def test_comment_lists_off_grid_items(tmp_path):
-    body = make_comment.build_comment(load_review(write(tmp_path, grid_doc([grid_finding()]))))
-    assert "| Off grid | Z out / checked | Notes |" in body and "| 🔴 1 / 0 | 🟠 1 | n/a |" in body
-    assert ("🟠 off the 50 mil grid: symbol <code>R2</code> on root/power: 2 of 2 pins off the 50 mil grid, "
-            "e.g. pin 1 at (110, 46.99) (x -0.49 mm)") in body
-    many = make_comment.build_comment(load_review(write(tmp_path, grid_doc([grid_finding(f"R{i}") for i in range(20)]))))
-    assert many.count("off the 50 mil grid: symbol") == 15 and "and 5 more off-grid item(s)" in many
-    # the check didn't run (older data or --grid-check off)
-    assert "| 🔴 1 / 0 | n/a | n/a |" in make_comment.build_comment(load_review(write(tmp_path, review_doc())))
+    body = comment(tmp_path, grid_doc([grid_finding()]))
+    assert "**1 item off the grid**" in body
+    assert "- 🟠 Grid: symbol <code>R2</code> on root/power: 2 of 2 pins off the 50 mil grid, e.g. pin 1 at (110, 46.99)" in body
+    many = comment(tmp_path, grid_doc([grid_finding(f"R{i}") for i in range(40)]))
+    shown, folded = many.split("<details>")
+    assert shown.count("Grid: symbol") == 4 and folded.count("Grid: symbol") == 30 and "36 more new findings" in folded and "- 6 more in the review" in folded
+    assert "grid" not in comment(tmp_path, review_doc())  # the check didn't run (older data or --grid-check off)
+    # a check of all items also has the ones that were off before, or nobody knows
+    old = comment(tmp_path, grid_doc([grid_finding(change="unchanged"), grid_finding("R3", change="unknown")]))
+    assert "**1 item off" not in old and "- **Not new:** 1 item off the grid" in old and "**New or old not known:** 1 grid" in old
 
 
 def test_comment_escapes_grid_text(tmp_path):
