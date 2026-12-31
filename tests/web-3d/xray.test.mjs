@@ -1,0 +1,79 @@
+// The X-ray of a net (web/project/pcba3d/xray.js): heights, holes, layers and solids, without a browser.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from '../../web/project/vendor/three/three.module.js';
+import { layerHeights, netHoles, netLayers, buildNetXray, prisms, capsule } from '../../web/project/pcba3d/xray.js';
+
+const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
+const CU = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'];
+const STATED = { 'B.Cu': [0, 0.035], 'In2.Cu': [0.235, 0.2525], 'In1.Cu': [1.3175, 1.335], 'F.Cu': [1.535, 1.57] };
+const box = (x, y, r) => [x - r, y - r, x + r, y + r];
+const via = (x, y, r = 0.3) => ({ kind: 'via', x, y, ap: { circles: [[0, 0, r]], polys: [], lines: [] }, box: box(x, y, r) });
+const pad = (x, y) => ({ ...via(x, y, 0.5), kind: 'pad' });
+const track = (...pts) => ({ kind: 'track', pts, width: 0.2, box: [Math.min(pts[0], pts[2]), Math.min(pts[1], pts[3]), Math.max(pts[0], pts[2]), Math.max(pts[1], pts[3])] });
+const boxOf = (o) => new THREE.Box3().setFromObject(o);
+
+test('heights: the stackup\'s, fitted to the board that is drawn', () => {
+  const { z, even } = layerHeights(CU, STATED, 1.57);
+  assert.equal(even, false);
+  assert.deepEqual([...z.keys()], CU);
+  near(z.get('In1.Cu')[0], 1.3175); near(z.get('F.Cu')[1], 1.57);
+  const thick = layerHeights(CU, STATED, 1.6).z; // the board's stated thickness counts the soldermask: outer copper on its faces
+  near(thick.get('F.Cu')[1], 1.6); near(thick.get('B.Cu')[0], 0); near(thick.get('In2.Cu')[0], 0.235 * (1.6 / 1.57));
+});
+
+test('heights: spread evenly, and said so, when the board file does not tell them', () => {
+  for (const stated of [null, undefined, { ...STATED, 'In1.Cu': undefined }, { ...STATED, 'In1.Cu': ['0', 1] }]) {
+    const { z, even } = layerHeights([...CU].reverse(), stated, 1.6);
+    assert.equal(even, true);
+    const tops = CU.map((id) => z.get(id)[1]);
+    near(tops[0], 1.6); near(z.get('B.Cu')[0], 0);
+    near(tops[0] - tops[1], tops[1] - tops[2]);
+  }
+  assert.equal(layerHeights(['F.Cu', 'B.Cu'], null, 1.6).even, false); // two layers are the two faces: nothing is guessed
+});
+
+test('holes: those in the net\'s pads and vias, blind ones only over their span', () => {
+  const layers = [{ id: 'F.Cu', items: [via(1, 1), pad(5, 5)] }, { id: 'In1.Cu', items: [via(1, 1)] }, { id: 'In2.Cu', items: [] }, { id: 'B.Cu', items: [pad(5, 5)] }];
+  const holes = [{ x: 1, y: 1, diameter: 0.3, span: ['F.Cu', 'In1.Cu'] }, { x: 1, y: 1, diameter: 0.3, span: ['In2.Cu', 'B.Cu'] }, // another net's, right under it
+    { x: 5, y: 5, diameter: 0.8 }, { x: 5, y: 9, diameter: 0.8 }, { x: 4.8, y: 5, x2: 5.2, y2: 5, diameter: 0.4 }];
+  assert.deepEqual(netHoles(layers, holes, ['F.Cu', 'B.Cu']).map((h) => [h.x, h.x2, h.from, h.to]),
+    [[1, null, 'F.Cu', 'In1.Cu'], [5, null, 'F.Cu', 'B.Cu'], [4.8, 5.2, 'F.Cu', 'B.Cu']]);
+});
+
+test('layers: from the top, and where the net only passes through', () => {
+  const l = (id, ...items) => ({ id, color: '#fff', items });
+  assert.deepEqual(netLayers([l('B.Cu', via(1, 1), track(1, 1, 2, 1)), l('In10.Cu', via(1, 1)), l('In2.Cu', pad(1, 1)), l('F.Cu', via(1, 1)), l('In3.Cu')]).map((x) => [x.id, x.only]),
+    [['F.Cu', 'vias'], ['In2.Cu', null], ['In10.Cu', 'vias'], ['B.Cu', null]]);
+});
+
+test('solids: every layer at its height, barrels over their true span', () => {
+  const heights = layerHeights(CU, STATED, 1.57);
+  const items = { 'F.Cu': [track(0, 0, 4, 0), via(4, 0)], 'In1.Cu': [via(4, 0), track(4, 0, 4, 5)] };
+  const x = buildNetXray(Object.entries(items).map(([id, list]) => ({ id, color: '#ff0000', items: list })), heights,
+    [{ x: 4, y: 0, x2: null, y2: null, r: 0.15, from: 'F.Cu', to: 'In1.Cu' }, { x: 3.8, y: 0, x2: 4.2, y2: 0, r: 0.15, from: 'In2.Cu', to: 'B.Cu' }]);
+  const of = (layer) => { const b = new THREE.Box3(); for (const m of x.solids.filter((s) => s.userData.layer === layer)) b.union(boxOf(m)); return b; };
+  near(of('F.Cu').min.z, 1.535, 1e-5); near(of('F.Cu').max.z, 1.57, 1e-5);
+  near(of('In1.Cu').min.z, 1.3175, 1e-5);
+  near(of('F.Cu').min.x, -0.1, 1e-5); near(of('F.Cu').max.x, 4.3, 1e-5); // the track's round end, the via's edge
+  const barrels = x.solids.filter((s) => s.userData.layer === null).map(boxOf);
+  near(barrels[0].min.z, 1.3175, 1e-5); near(barrels[0].max.z, 1.57, 1e-5);
+  near(barrels[1].min.z, 0, 1e-5); near(barrels[1].max.z, 0.2525, 1e-5); // a slot
+  near(barrels[1].max.x - barrels[1].min.x, 0.7, 1e-5);
+  x.dispose();
+});
+
+test('prisms: a pad that is not round keeps its shape', () => {
+  const area = (g) => { // of the triangles that look up
+    const p = g.attributes.position.array; let a = 0;
+    for (let i = 0; i < p.length; i += 9) {
+      const n = (p[i + 3] - p[i]) * (p[i + 7] - p[i + 1]) - (p[i + 4] - p[i + 1]) * (p[i + 6] - p[i]);
+      if (p[i + 2] === 1 && p[i + 5] === 1 && p[i + 8] === 1) a += n / 2;
+    }
+    return a;
+  };
+  near(area(prisms([[0, 0, 2, 0, 2, 1, 0, 1]], 0, 1)), 2);
+  near(area(prisms([[0, 0, 3, 0, 3, 1, 1, 1, 1, 3, 0, 3]], 0, 1)), 5); // an L
+  near(area(prisms([capsule(0, 0, 2, 0, 1)], 0, 1)), 2 + Math.PI / 4, 0.03);
+  assert.equal(prisms([], 0, 1).attributes.position.count, 0);
+});

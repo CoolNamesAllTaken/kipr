@@ -12,6 +12,7 @@ import { mergeParams, rememberRoute, routeFor } from './viewstate.js';
 import { onlyVersion, versionOf, cycleVersion, versionFromParams, versionParam, onVersion } from './version.js';
 import { selection, select, selectionKey, askMove, selectionFromParams, selectionParams, onSelection } from './selection.js';
 import { maskFromParams, maskParam, onMask } from './mask.js';
+import { xrayFromParams, xrayParam, onXray } from './xray.js';
 import { createVersionBar, createFinder, createSelectionBar } from './finder.js';
 import { createBomView, createNetlistView, createChecksView } from './tables.js';
 
@@ -44,6 +45,7 @@ async function boot() {
   onBoxes(() => { if (state.route.slug) setRoute({ params: { ...state.route.params } }); }); // keep boxes=0 in the URL
   onSmart(() => { if (state.route.slug) setRoute({ params: { ...state.route.params } }); refreshCounts(); });
   onMask(() => writeShared());
+  onXray(() => writeShared());
   onSelection(() => { writeShared(); if (state.viewKey) state.movedTo.set(state.viewKey, selectionKey()); });
   onVersion(() => { writeShared(); showVersion(); });
   try {
@@ -198,7 +200,7 @@ function renderList() {
 function writeShared() { if (state.route.slug && state.project) setRoute({ params: {} }); }
 
 /** What every view's URL carries besides its own state: hidden change boxes, the raw schematic diff, the version, the selection, the soldermask. */
-const sharedParams = () => ({ boxes: boxesParam(), smart: smartParam(), ver: onlyVersion(state.project) ? null : versionParam(), mask: maskParam(), ...selectionParams() });
+const sharedParams = () => ({ boxes: boxesParam(), smart: smartParam(), ver: onlyVersion(state.project) ? null : versionParam(), mask: maskParam(), xray: selection()?.kind === 'net' ? xrayParam() : null, ...selectionParams() });
 
 function setRoute(partial, replace = true) {
   const cur = state.route;
@@ -237,6 +239,7 @@ function route() {
   boxesFromParams(r.params);
   if (!onlyVersion(p)) versionFromParams(r.params); // a project with one version has nothing to choose
   maskFromParams(r.params);
+  xrayFromParams(r.params);
   if (!selectionFromParams(r.params) && p && state.selectedIn && state.selectedIn !== p.slug) select(null); // another project's parts
   if (p) state.selectedIn = p.slug;
   const smartWas = smartOn();
@@ -433,11 +436,12 @@ const SHORTCUTS = [
   ['n / p', 'next / previous change (zooms to it)'],
   ['c', 'compare base and head / show only base / show only head (every tab)'],
   ['m', 'cycle compare mode (side by side, diff, onion, swipe)'],
-  ['v', 'cycle board view (top, bottom, layers)'],
+  ['v', 'layout: Real (the board as it is made) / Layers'],
   ['f', 'fit to view (double-click also works)'],
   ['r', 'measure tool (layout)'],
   ['b', 'show / hide the boxes around changes (schematic, layout; Markers in 3D)'],
-  ['s', 'schematic: smart diff (items that only moved, same connections, stay quiet) / raw diff'],
+  ['s', 'layout: top / bottom; schematic: smart diff (items that only moved, same connections, stay quiet) / raw diff'],
+  ['x', 'X-ray: see through the layers (layout, Layers), or through the board to the selected net (3D)'],
   ['t', 'toggle dark / light theme'],
   ['/', 'find a part or net (schematic, layout, 3D); filter the table (BOM, netlist); filter projects (ERC/DRC, overview)'],
   ['Esc', 'clear the selected part or net and the highlight / close this help'],

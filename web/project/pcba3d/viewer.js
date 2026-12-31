@@ -54,6 +54,7 @@ export class Pcba3dView {
     // paste: the fab board's paste solids (built on demand, gerberboard.js paste()); mask: the solder mask
     this.show = { components: true, board: true, silk: true, markers: true, paste: true, mask: true };
     this.net = null;         // the selected net: {id, base: {top, bottom}, head: {…}} (draw(ctx) in mm each)
+    this.xray = null;        // the net's copper on every layer, {base, head}: buildNetXray() (xray.js) each; the board is see-through
     // the change kinds the reviewer asked for (the list's active chips): only these get a marker and,
     // in the Changes view, a tint. null = every change (the module's API default).
     this.emphasis = null;
@@ -93,6 +94,7 @@ export class Pcba3dView {
       neutral: new THREE.MeshStandardMaterial({ color: 0xb8bcc4, roughness: 0.7, metalness: 0 }),
       faint: ghost(0x9aa3ad, 0.14),   // every part while a net is selected: its copper is under them
     };
+    this.glass = { base: null, head: null };   // [top, bottom, walls]: the board while one looks through it
 
     this.pressed = null;
     // Hover: at most one pick per frame. Clicks: a press and release in place (not on the cube).
@@ -173,7 +175,7 @@ export class Pcba3dView {
   _faces(k) {
     const s = this.gerber.sides[k];
     const plain = [s.materials.top, s.materials.bottom];
-    const state = { mask: this.show.mask, changes: this.overlaid, net: this.net?.[k] || null };
+    const state = { mask: this.show.mask, changes: this.overlaid && !this.xray, net: this.xray ? null : this.net?.[k] || null };
     const key = state.mask && !state.changes && !state.net ? null : `${state.mask}|${state.changes}|${state.net ? this.net.id : ''}`;
     if (key === null) { this.painting.delete(k); this._reportPaint(); return plain; }
     const have = this.faces[k];
@@ -211,7 +213,33 @@ export class Pcba3dView {
   /** The selected net ({id, base, head}: draw functions per face), or null; parts are faint meanwhile. */
   setNet(net) {
     this.net = net || null;
+    if (!net) this._dropXray();
     this.applyMode();
+  }
+
+  /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as before. */
+  setXray(xray) {
+    this._dropXray();
+    this.xray = this.net && xray && (xray.base || xray.head) ? xray : null;
+    for (const k of ['base', 'head']) if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+    this.applyMode();
+  }
+
+  _dropXray() {
+    for (const k of ['base', 'head']) {
+      const x = this.xray?.[k];
+      if (x) { this.holders[k].remove(x.group); x.dispose(); }
+      for (const m of this.glass[k] || []) m.dispose();   // their pictures are the board's own
+      this.glass[k] = null;
+    }
+    this.xray = null;
+  }
+
+  /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. */
+  _glass(k, faces) {
+    this.glass[k] ||= [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: 0x5a636e, transparent: true, opacity: 0.5, depthWrite: false }));
+    faces.forEach((m, i) => { if (this.glass[k][i].map !== m.map) { this.glass[k][i].map = m.map; this.glass[k][i].needsUpdate = true; } });
+    return this.glass[k];
   }
 
   setMode(mode) {
@@ -315,11 +343,14 @@ export class Pcba3dView {
       const s = g?.sides[k];
       this.fab[k].visible = !!s && this.usingFabBoard && this.show.board && !(overlaid && k === 'base');
       if (!s) continue;
-      if (s.paste) s.paste.group.visible = this.show.paste;
+      if (s.paste) s.paste.group.visible = this.show.paste && !this.xray;
+      if (s.barrels) s.barrels.visible = !this.xray;
       if (!this.fab[k].visible || !this.holders[k].visible) { this.painting.delete(k); continue; }
       const [top, bottom] = this._faces(k);
-      s.body.material = [top, bottom, s.materials.walls];
+      s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
     }
+    // over each other: head's copper, base's where head has none of the net
+    for (const k of ['base', 'head']) if (this.xray?.[k]) this.xray[k].group.visible = !(overlaid && k === 'base' && this.xray.head);
     if (g?.ghost) g.ghost.visible = overlaid;
     this._reportPaint();   // a side that was hidden meanwhile is no longer waited for
   }
@@ -555,9 +586,14 @@ export class Pcba3dView {
   /**
    * What is in front under a client point (only what that pane shows): a component {ref, side, distance}, a
    * point of the board {ref: null, side, face: 'top' | 'bottom', x, y} (mm, y up), or null. While a net is
-   * selected the faint parts don't count.
+   * selected the faint parts don't count, and in its X-ray its own copper comes first: {own: true, layer}.
    */
   pickClient(clientX, clientY) {
+    if (this.xray) {
+      const solids = new Set(this.shown.flatMap((k) => (this.xray[k]?.group.visible ? this.xray[k].solids : [])));
+      const own = this.viewer.pick(clientX, clientY, { filter: (o) => solids.has(o) });
+      if (own) return { ref: null, own: true, layer: own.object.userData.layer };
+    }
     const meshes = new Set();
     if (!this.net) for (const side of Object.values(this.sides)) for (const m of side?.meshes || []) meshes.add(m);
     const boards = new Set();
@@ -585,11 +621,11 @@ export class Pcba3dView {
   _hover(e) {
     if (e.buttons || this.viewer.cubeAt(e.clientX, e.clientY)) { this._setHovered(null); return; }
     const hit = this.pickClient(e.clientX, e.clientY);
-    this._setHovered(hit?.ref ? hit : null, e);
+    this._setHovered(hit?.ref || hit?.own ? hit : null, e);
   }
 
   _setHovered(hit, e) {
-    const ref = hit ? hit.ref : null;
+    const ref = hit?.ref || null;
     if (ref !== this.hovered) {
       this.hovered = ref;
       this._updateHelpers();
@@ -605,6 +641,7 @@ export class Pcba3dView {
 
   dispose() {
     this.disposed = true;
+    this._dropXray();
     this._dropFaces();
     this.gerber?.dispose();
     for (const m of Object.values(this.materials)) m.dispose();

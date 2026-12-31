@@ -5,7 +5,9 @@ import { arr, obj, bbox, assetUrl } from './util.js';
 // KiCad's default layer colours, for the per-layer view (dark background, like pcbnew).
 const LAYER_COLOR = {
   'F.Cu': [0.78, 0.20, 0.20], 'B.Cu': [0.30, 0.50, 0.77], 'In1.Cu': [0.50, 0.78, 0.50], 'In2.Cu': [0.81, 0.49, 0.17],
-  'In3.Cu': [0.96, 0.46, 0.66], 'In4.Cu': [0.58, 0.42, 0.95],
+  'In3.Cu': [0.96, 0.46, 0.66], 'In4.Cu': [0.58, 0.42, 0.95], 'In5.Cu': [0.25, 0.80, 0.80], 'In6.Cu': [0.85, 0.82, 0.25],
+  'In7.Cu': [0.56, 0.80, 0.18], 'In8.Cu': [0.80, 0.30, 0.80], 'In9.Cu': [0.10, 0.72, 0.52], 'In10.Cu': [0.90, 0.80, 0.62],
+  'In11.Cu': [0.93, 0.64, 0.55], 'In12.Cu': [0.60, 0.80, 1.0],
   'F.Mask': [0.85, 0.39, 1.0], 'B.Mask': [0.01, 1.0, 0.93], 'F.Paste': [0.71, 0.63, 0.63], 'B.Paste': [0.0, 0.76, 0.76],
   'F.SilkS': [0.95, 0.93, 0.63], 'B.SilkS': [0.91, 0.70, 0.65], 'F.Silkscreen': [0.95, 0.93, 0.63], 'B.Silkscreen': [0.91, 0.70, 0.65],
   'F.Fab': [0.69, 0.69, 0.69], 'B.Fab': [0.35, 0.36, 0.52], 'F.CrtYd': [1.0, 0.15, 0.89], 'B.CrtYd': [0.15, 0.91, 1.0],
@@ -46,7 +48,15 @@ export function boardStyle(board) {
 }
 
 export function layerColor(layer) {
-  return LAYER_COLOR[layer.id] || KIND_COLOR[layer.kind] || [0.6, 0.6, 0.6];
+  const inner = /^In(\d+)\.Cu$/.exec(layer.id); // more than 12 inner layers: the colours again from the first
+  return LAYER_COLOR[layer.id] || (inner && LAYER_COLOR[`In${((+inner[1] - 1) % 12) + 1}.Cu`]) || KIND_COLOR[layer.kind] || [0.6, 0.6, 0.6];
+}
+
+/** A layer's colour as bright as its hue allows (CSS): a selected net on its layers. */
+export function brightColor(layer) {
+  const c = layerColor(layer);
+  const m = Math.max(...c, 0.01);
+  return cssColor(c.map((v) => Math.min(1, v / m)));
 }
 
 export function cssColor(c, a = 1) {
@@ -92,6 +102,26 @@ export function sortLayers(layers) {
   return [...layers].sort((a, b) => layerRank(a) - layerRank(b) || natural.compare(b.id, a.id));
 }
 
+/** Paint order seen from a side of the board: from below the stack turns over, the bottom's layers come last.
+ * `layers` as sortLayers() gives them; outline and drills stay on top. */
+export function paintOrder(layers, side) {
+  if (side !== 'bottom') return [...layers];
+  const stack = (l) => ['top', 'inner', 'bottom'].includes(l.side);
+  return [...layers.filter(stack).reverse(), ...layers.filter((l) => !stack(l))];
+}
+
+/** Layers that become part of the board, not drawings about it (fab, courtyard, comments, adhesive, User.N). */
+export function isPhysical(l) {
+  return ['copper', 'mask', 'paste', 'silk', 'outline', 'drill'].includes(l?.kind);
+}
+
+/** How opaque a layer is drawn in the Layers view: opaque as a sheet of colour, X-ray as film on a light table:
+ * the more of the `coppers` are on show, the thinner each, so that the deepest one still shows through the pours. */
+export function layerAlpha(l, look, coppers = 2) {
+  if (look !== 'xray') return 1;
+  return { copper: Math.max(0.3, 1 - 0.1 ** (1 / Math.max(coppers, 1))), mask: 0.3, paste: 0.45, silk: 0.8, fab: 0.7, courtyard: 0.7, user: 0.7, adhesive: 0.45 }[l.kind] ?? 1;
+}
+
 /** Documentation layers (fab, Dwgs/Cmts/Eco/User.N, Margin): drawn anywhere on the page, framed by their own extents. */
 export function isDocLayer(l) {
   return l?.kind === 'fab' || l?.kind === 'user';
@@ -113,8 +143,9 @@ export function defaultOn(l) {
 }
 
 /**
- * The layers of one realistic face, in paint order: substrate (outline), copper, mask, silk, drills.
- * Returns {outline, copper, mask, silk, drills[]} (entries may be null).
+ * The layers of one realistic face, in paint order: substrate (outline), copper, mask, silk, paste, drills.
+ * Returns {outline, copper, mask, silk, paste, drills[]} (entries may be null). Blind and buried vias (a drill
+ * layer with a `span`) are no holes one can see through.
  */
 export function faceLayers(layers, side) {
   const on = (kind) => layers.find((l) => l.kind === kind && l.side === side) || null;
@@ -123,7 +154,8 @@ export function faceLayers(layers, side) {
     copper: on('copper'),
     mask: on('mask'),
     silk: on('silk'),
-    drills: layers.filter((l) => l.kind === 'drill'),
+    paste: on('paste'),
+    drills: layers.filter((l) => l.kind === 'drill' && !l.span),
   };
 }
 

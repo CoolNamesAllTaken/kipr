@@ -9,7 +9,8 @@ import { maskShown, setMaskShown, onMask } from './mask.js';
 import { versionOf } from './version.js';
 import { selection, select, selectionKey, takeMove, onSelection } from './selection.js';
 import { loadFound, foundEntry } from './found.js';
-import { layerList } from './board.js';
+import { layerList, brightColor } from './board.js';
+import { xrayShown, setXray, onXray } from './xray.js';
 import { createCopper, paintCopper, plainName } from './copper.js';
 import { NET_COLORS, netBounds, boardHit, netId } from './layoutsel.js';
 
@@ -25,7 +26,7 @@ export function createPcba3dView(project, container, ctx) {
   const baseUrl = new URL('./', document.baseURI).href;
   const serveHint = () => placeholder('The 3D view needs a web server here: run ', el('code', {}, 'python3 serve.py'), ' in this folder and open the address it prints.');
   const options = {
-    version: versionOf(project), mask: maskShown(),
+    version: versionOf(project), mask: maskShown(), xray: xrayShown(),
     onSelect: (ref, { frame }) => select(ref ? { kind: 'part', id: ref } : null, { bring: frame }),
     onBoard: (at) => { boardClick(at); },
   };
@@ -37,7 +38,8 @@ export function createPcba3dView(project, container, ctx) {
     handle = h;
     h?.setVersion?.(versionOf(project)); // picked while the module was loading
     stops = [syncToggle(host, 'markers', { get: boxesShown, set: setBoxesShown, on: onBoxes }), syncToggle(host, 'mask', { get: maskShown, set: setMaskShown, on: onMask }),
-      onSelection(() => { applySelection(); })];
+      onSelection(() => { applySelection(); }), onXray((on) => { h?.setXray?.(on); noteNet(); })];
+    h?.setXray?.(xrayShown());
     markReady(host, h);
     // the parts are there once the models are
     Promise.all([loadFound(project), h?.ready]).then(([f]) => { found = f; applySelection(); });
@@ -67,6 +69,7 @@ export function createPcba3dView(project, container, ctx) {
   let found = null;
   let token = 0;
   let shownNet = null; // the key of the net on the board
+  let netNow = null; // {id, nets: {base, head}}: its copper on every layer, once read
   const outer = (side) => copper.layers.find((l) => l.side === side) || null;
 
   async function applySelection() {
@@ -76,22 +79,28 @@ export function createPcba3dView(project, container, ctx) {
     const move = takeMove();
     const entry = foundEntry(found, sel);
     if (sel?.kind !== 'net') {
-      if (shownNet) { handle.setNet(null); shownNet = null; ctx.setNote?.(null); }
+      if (shownNet) { handle.setNet(null); shownNet = null; netNow = null; ctx.setNote?.(null); }
       if (sel && entry && Object.values(entry.sides).some((s) => s?.boards.length)) handle.focus(sel.id, { frame: move });
       else handle.clearSelection();
       return;
     }
     const id = entry?.id ?? sel.id;
-    const nets = Object.fromEntries(await Promise.all(['base', 'head'].map(async (s) => [s, await copper.net(id, s)])));
+    // first what is on the board's faces, then the inner layers (the note, the zoom, the X-ray)
+    const read = async (among) => Object.fromEntries(await Promise.all(['base', 'head'].map(async (s) => [s, await copper.net(id, s, among)])));
+    let nets = await read(copper.layers.filter((l) => l.side !== 'inner'));
     if (destroyed || mine !== token) return;
     const on = (s, face) => nets[s].find((n) => n.layer === outer(face))?.items || [];
     const draw = (s, face) => (on(s, face).length ? (g) => paintCopper(g, on(s, face), NET_COLORS.near, { zoneAlpha: 0.7 }) : null);
     if (shownNet !== selectionKey(sel)) {
       const faces = (s) => ({ top: draw(s, 'top'), bottom: draw(s, 'bottom') });
-      handle.setNet({ id, base: faces('base'), head: faces('head') });
+      const layers = async (s) => (await copper.net(id, s)).map(({ layer, items }) => ({ id: layer.id, color: brightColor(layer), items }));
+      handle.setNet({ id, base: faces('base'), head: faces('head'), layers });
       shownNet = selectionKey(sel);
     }
-    noteNet(id, nets, on);
+    nets = await read();
+    if (destroyed || mine !== token) return;
+    netNow = { id, nets };
+    noteNet();
     const v = versionOf(project);
     const shown = v === 'both' ? ['head', 'base'] : [v];
     const outside = ['top', 'bottom'].filter((f) => shown.some((s) => on(s, f).length));
@@ -99,15 +108,17 @@ export function createPcba3dView(project, container, ctx) {
     if (move && b) handle.focusNet(b, outside.length === 1 ? outside[0] : null);
   }
 
-  /** Only the outer layers can be seen on the 3D board: say so when the net has copper elsewhere. */
-  function noteNet(id, nets, on) {
+  /** Only the outer layers can be seen on the 3D board: say so when the net has copper elsewhere (the X-ray shows it). */
+  function noteNet() {
+    if (!netNow) return;
+    const { id, nets } = netNow;
     const v = versionOf(project);
     const shown = v === 'both' ? ['head', 'base'] : [v];
     const all = shown.flatMap((s) => nets[s]);
     const inner = new Set(all.filter((n) => n.layer.side === 'inner').map((n) => n.layer.id));
-    const outside = shown.some((s) => on(s, 'top').length || on(s, 'bottom').length);
+    const outside = all.some((n) => n.layer.side !== 'inner');
     ctx.setNote?.(!all.length ? `${plainName(id)} has no copper on the board.`
-      : inner.size ? `${outside ? 'Also on' : 'Only on'} inner layer${inner.size === 1 ? '' : 's'} ${[...inner].join(', ')}: see Layout.` : null);
+      : inner.size && !xrayShown() ? `${outside ? 'Also on' : 'Only on'} inner layer${inner.size === 1 ? '' : 's'} ${[...inner].join(', ')}.` : null);
   }
 
   /** A click on the board: the net of the copper there. */
@@ -128,6 +139,7 @@ export function createPcba3dView(project, container, ctx) {
     setVersion(v) { handle?.setVersion?.(v); applySelection(); },
     onKey(e) {
       if (e.key === 'b') { toggleBoxes(); return true; }
+      if (e.key === 'x' && selection()?.kind === 'net') { setXray(!xrayShown()); return true; }
       return false;
     },
   };

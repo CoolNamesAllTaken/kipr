@@ -398,11 +398,11 @@ export function createCopper(layers, read) {
   return {
     layers: copper,
     layer,
-    /** [{layer, items}] of a net on a side, only the layers that have some. */
-    async net(name, side) {
+    /** [{layer, items}] of a net on a side, only the layers that have some; `among`: the layers to read (all). */
+    async net(name, side, among = copper) {
       const key = plainName(name);
       const out = [];
-      for (const l of copper) {
+      for (const l of among) {
         const items = (await layer(l, side)).nets.get(key);
         if (items) out.push({ layer: l, items });
       }
