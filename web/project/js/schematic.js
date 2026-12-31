@@ -11,6 +11,10 @@ import { boxesShown, toggleBoxes } from './boxes.js';
 import { smartOn, toggleSmart, onSmart, sheetCounts, onlyMoved } from './smart.js';
 import { showCompare, compareSliders, setCompareSliders, preferredMode, setPreferredMode } from './compare.js';
 import { sameSize, stepItem, sheetNote } from './viewstate.js';
+import { onlyVersion, versionOf } from './version.js';
+import { selection, select, takeMove, askMove, onSelection, placeNow, setPlace } from './selection.js';
+import { loadFound, foundEntry, placesOf } from './found.js';
+import { sheetHit } from './sheetsel.js';
 
 // Sheets and their ink diff are rendered at least this sharp (px/mm): the diff's changed areas are found
 // at this resolution, and a zoom-in starts from a readable picture.
@@ -35,9 +39,11 @@ export function createSchematicView(project, container, ctx) {
   }
   let sheet = pickSheet(sheets, ctx.route.item);
   let sheetView = null;
+  let found = null; // the project's parts and nets, once read
+  let destroyed = false;
   // the compare modes are the project's: a sheet only in head or base of a modified project keeps the
   // chosen mode (its missing side is empty), so stepping through sheets never switches mode
-  const bothSides = project.status !== 'added' && project.status !== 'removed';
+  const bothSides = !onlyVersion(project);
 
   const sheetNav = el('nav', { class: 'side-list', 'aria-label': 'Sheets' });
   const mainBox = el('div', { class: 'diff-main' });
@@ -47,9 +53,11 @@ export function createSchematicView(project, container, ctx) {
   function renderNav() {
     clear(sheetNav);
     const smart = smartOn();
+    const places = selectedPlaces();
     for (const s of sheets) {
       const k = sheetCounts(s, smart);
       const n = k.changed + k.minor;
+      const here = places.filter((p) => p.sheet === s.id).length;
       const quiet = smart && s.status === 'modified' && !k.changed && k.moved > 0;
       sheetNav.append(el('button', {
         class: `side-item${s === sheet ? ' active' : ''}${s.status === 'unchanged' || quiet ? ' dim' : ''}`,
@@ -59,9 +67,38 @@ export function createSchematicView(project, container, ctx) {
       el('span', { class: 'side-name', title: s.id }, s.title || s.id),
       el('span', { class: 'side-meta' }, s.page ? el('span', { class: 'muted' }, `p.${s.page}`) : null,
         quiet ? el('span', { class: 'badge quiet-moved', title: `${k.moved} item${k.moved === 1 ? '' : 's'} moved, same connections` }, 'moved') : badge('status', s.status),
-        n ? el('span', { class: 'count', title: k.moved ? `${n} change${n === 1 ? '' : 's'}, ${k.moved} moved` : null }, String(n)) : null)));
+        n ? el('span', { class: 'count', title: k.moved ? `${n} change${n === 1 ? '' : 's'}, ${k.moved} moved` : null }, String(n)) : null,
+        here ? el('span', { class: 'count here', title: `The selected part or net is in ${here} place${here === 1 ? '' : 's'} on this sheet` }, `${here} place${here === 1 ? '' : 's'}`) : null)));
     }
   }
+  /** The selection's places in the version on show. */
+  function selectedPlaces() {
+    const entry = foundEntry(found, selection());
+    return entry ? placesOf(entry, versionOf(project)) : [];
+  }
+
+  /** Show the selection: marked on the open sheet; when it is to be brought into view, on the sheet it is on. */
+  function applySelection() {
+    if (!found || destroyed) return;
+    if (!sheetView?.ready) { renderNav(); return; } // it comes back here once it is drawn
+    const move = takeMove();
+    const places = selectedPlaces();
+    let i = placeNow();
+    if (move && places.length) {
+      if (i === null || i >= places.length) {
+        const here = places.findIndex((p) => p.sheet === sheet.id); // the open sheet first
+        i = here < 0 ? 0 : here;
+        setPlace(i, { quiet: true });
+      }
+      const s = sheets.find((x) => x.id === places[i].sheet);
+      if (s && s !== sheet) { askMove(); switchSheet(s); return; } // the new sheet comes back here when it is drawn
+    }
+    renderNav();
+    sheetView?.showSelection(foundEntry(found, selection()), places[i ?? 0] || null, move);
+  }
+  const stopSelection = onSelection(() => applySelection());
+  loadFound(project).then((f) => { found = f; applySelection(); });
+
   const stopSmart = onSmart(() => renderNav());
 
   function openSheet(s, params) {
@@ -69,7 +106,18 @@ export function createSchematicView(project, container, ctx) {
     renderNav();
     sheetView?.destroy();
     clear(mainBox); clear(changeBox);
-    sheetView = createSheetView(project, s, mainBox, changeBox, ctx, params, bothSides);
+    sheetView = createSheetView(project, s, mainBox, changeBox, ctx, params, bothSides, onSheet);
+  }
+  const onSheet = { ready: () => applySelection(), click: (at) => pickAt(at) };
+
+  /** A click on a sheet: the net of the wire, pin or label there, or the part. */
+  function pickAt({ side, x, y, slack }) {
+    const v = versionOf(project);
+    const from = side === 'base' || side === 'head' ? side : v === 'both' ? 'head' : v;
+    const hit = found && (sheetHit(found, sheet.id, from, x, y, slack) || (from === 'head' && v === 'both' && side !== 'head' ? sheetHit(found, sheet.id, 'base', x, y, slack) : null));
+    if (!hit) { select(null); return; }
+    const at = placesOf(foundEntry(found, hit), v).findIndex((p) => p.sheet === sheet.id && p.box.x === hit.box.x && p.box.y === hit.box.y);
+    select({ kind: hit.kind, id: hit.id }, { bring: false, at: at < 0 ? null : at });
   }
 
   /**
@@ -85,10 +133,12 @@ export function createSchematicView(project, container, ctx) {
   }
 
   renderNav();
-  sheetView = createSheetView(project, sheet, mainBox, changeBox, ctx, ctx.route.params, bothSides);
+  sheetView = createSheetView(project, sheet, mainBox, changeBox, ctx, ctx.route.params, bothSides, onSheet);
 
   return {
-    destroy() { stopSmart(); sheetView?.destroy(); },
+    destroy() { destroyed = true; stopSmart(); stopSelection(); sheetView?.destroy(); },
+    /** Compare, or base / head alone (version.js): the sheet, zoom and selection stay. */
+    setVersion() { sheetView?.setVersion(); applySelection(); },
     // back / forward, or a link to this view: another sheet opens with the URL's state
     onParams(params, item) {
       const slid = setCompareSliders({ swipe: view2dNow()?.parseSlider(params.sw), opacity: view2dNow()?.parseSlider(params.op) });
@@ -103,15 +153,18 @@ export function createSchematicView(project, container, ctx) {
   };
 }
 
-function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSides = true) {
+function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSides, onSheet) {
   const hasBase = !!assetUrl(sheet.base);
   const hasHead = !!assetUrl(sheet.head);
-  const modes = bothSides || (hasBase && hasHead) ? MODES : [['single', hasHead ? 'Head (added)' : 'Base (removed)'], ['diff', 'Diff']];
   if (!hasBase && !hasHead) {
     mainBox.append(el('div', { class: 'empty' }, 'No SVG export for this sheet.'));
   }
-  let mode = modes.some(([m]) => m === params.mode) ? params.mode : modes.some(([m]) => m === preferredMode()) ? preferredMode() : modes[0][0];
+  // compareMode: how base and head are compared; mode: what is on show, 'single' while only one version is
+  let version = versionOf(project);
+  let compareMode = MODES.some(([m]) => m === params.mode) ? params.mode : preferredMode();
+  let mode = version === 'both' ? compareMode : 'single';
   let destroyed = false;
+  let ready = false; // drawn once
   let stage = null; // createKiprStage(): view2d stage in KiCad terms
   let cmp = null;
   let v2 = null;
@@ -121,7 +174,8 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
 
   const readout = el('span', { class: 'readout' });
   const zoomLbl = el('span', { class: 'readout zoom' });
-  const modeBar = createModeBar(modes, mode, (m) => { setMode(m); writeRoute(); });
+  const modeBar = createModeBar(MODES, compareMode, (m) => { setMode(m); writeRoute(); });
+  modeBar.el.hidden = version !== 'both';
   const extra = el('div', { class: 'toolbar-extra' });
   const title = el('div', { class: 'view-title' },
     el('strong', {}, sheet.title || sheet.id), el('span', { class: 'muted' }, sheet.file || ''), badge('status', sheet.status));
@@ -135,28 +189,29 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
   noteEl.hidden = true;
   const noteElBox = el('div', { class: 'view-note' }, noteEl);
   mainBox.append(title, toolbar, noteElBox, stageWrap, legendBox);
-  const stopFill = fillViewport(stageWrap, { until: mainBox, watch: [title, toolbar, legendBox] });
+  const stopFill = fillViewport(stageWrap, { until: mainBox, watch: [title, toolbar, legendBox, ctx.head] });
 
   // the URL holds the sheet's view: compare mode, change, zoom region, sliders (zoom / sliders once settled)
   function viewParams() {
     const sl = compareSliders();
     const v = view2dNow();
-    if (!v) return { mode }; // not loaded yet: the URL keeps the rest
+    const m = bothSides ? compareMode : null;
+    if (!v) return { mode: m }; // not loaded yet: the URL keeps the rest
     const z = v.formatRegion(stage?.region());
-    const out = { mode, z, sw: v.formatSlider(sl.swipe, mode === 'swipe'), op: v.formatSlider(sl.opacity, mode === 'onion') };
+    const out = { mode: m, z, sw: v.formatSlider(sl.swipe, mode === 'swipe'), op: v.formatSlider(sl.opacity, mode === 'onion') };
     if (z) out.at = null;
     return out;
   }
   function writeRoute(extra = {}) { writeView.cancel(); ctx.setRoute({ item: sheet.id, params: { ...viewParams(), ...extra } }, true); }
   const writeView = debounce(() => { if (!destroyed && stage) ctx.setRoute({ params: viewParams() }, true); }, 200);
   function updateNote() {
-    const t = sheetNote(sheet, mode, { hasBase, hasHead, bothSides });
+    const t = sheetNote(sheet, mode, { hasBase, hasHead, bothSides, version });
     noteEl.hidden = !t;
     noteEl.textContent = t || '';
   }
 
   // --- change list: contract changes; if there are none, the pixel diff's regions
-  const toItem = (c) => ({ ...describeChange(c), kind: c.kind, status: null, box: bbox(c.bbox_mm), sides: bbox(c.base_bbox_mm) || bbox(c.head_bbox_mm) ? { base: bbox(c.base_bbox_mm), head: bbox(c.head_bbox_mm) } : null });
+  const toItem = (c) => ({ ...describeChange(c), kind: c.kind, what: c.what, status: null, box: bbox(c.bbox_mm), sides: bbox(c.base_bbox_mm) || bbox(c.head_bbox_mm) ? { base: bbox(c.base_bbox_mm), head: bbox(c.head_bbox_mm) } : null });
   // minor changes (fields that don't name the part, sim flags, hidden-field edits; kipr.project.classify)
   // are folded into one collapsed bucket and get no box on the sheet; so are moved items in smart mode
   // (a faint outline instead)
@@ -199,9 +254,16 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
     if (!stage) return;
     stage.highlight(null);
     if (!allSheetChanges.length && regions?.length) showRegionItems();
-    else stage.setMarks([...movedItems.filter((c) => c.box).map((c) => ({ box: c.box, cls: 'moved' })), ...contractChanges.filter((c) => c.box).map((c) => ({ box: c.box }))]);
+    else setChangeMarks();
     stage.setQuiet(mode === 'diff' ? quietArea() : null);
     showDiffRegions();
+  }
+  function setChangeMarks() {
+    if (mode === 'single') { // the changes where they are in that version, none for what it doesn't have
+      const absent = version === 'base' ? 'added' : 'removed';
+      stage.setMarks([...movedItems.map((c) => [c, 'moved']), ...contractChanges.map((c) => [c, undefined])]
+        .filter(([c]) => c.box && c.what !== absent).map(([c, cls]) => ({ box: c.sides?.[version] || c.box, cls })));
+    } else stage.setMarks([...movedItems.filter((c) => c.box).map((c) => ({ box: c.box, cls: 'moved' })), ...contractChanges.filter((c) => c.box).map((c) => ({ box: c.box }))]);
   }
   /** Moved items' boxes (each rerouted wire, a symbol's old and new place), minus the changes over them: the ink diff's wash. */
   function quietArea() {
@@ -232,8 +294,8 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
 
   function setMode(m) {
     mode = m;
-    if (m !== 'single') setPreferredMode(m); // the mode on show is the one the next view opens in
-    modeBar.select(m);
+    if (m !== 'single') { compareMode = m; setPreferredMode(m); } // the mode on show is the one the next view opens in
+    modeBar.select(compareMode);
     updateNote();
     if (!stage) return;
     cmp?.destroy();
@@ -242,7 +304,17 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
     if (m === 'diff') { legendBox.append(...legend()); showDiffRegions(); }
     stage.setQuiet(m === 'diff' ? quietArea() : null);
     cmp = showCompare(stage, m, m === 'diff' ? { diff: content.diff } : { base: content.base, head: content.head }, extra,
-      { single: hasHead ? 'head' : 'base', onSlide: () => writeView() });
+      { single: version === 'base' ? 'base' : 'head', onSlide: () => writeView() });
+    if (allSheetChanges.length || !regions?.length) setChangeMarks();
+  }
+
+  /** Mark the selected part or net on this sheet; `place`: the one of its places the reader is at; `move`: zoom there. */
+  function showSelection(entry, place, move) {
+    const on = (side) => ((version === 'both' || side === version) && entry?.sides[side]?.places.filter((p) => p.sheet === sheet.id)) || [];
+    const base = on('base'); const head = on('head');
+    const here = place?.sheet === sheet.id ? place : null;
+    if (entry?.kind === 'net') { stage.setFocus(null); stage.setWires({ base, head, now: here?.box }); } else { stage.setWires(null); stage.setFocus({ base: base.map((p) => p.box), head: head.map((p) => p.box) }); }
+    if (move && here) stage.zoomTo(grow(here.box, Math.max(12, Math.max(here.box.w, here.box.h) * 0.4)));
   }
 
   function onRender(e) {
@@ -280,6 +352,12 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
       stage = createKiprStage(v2, stageWrap, { box: worldBox(), readout, zoomLabel: zoomLbl, boxes: boxesShown(), minRender: SHEET_R });
       stage.onTransform(() => writeView());
       stage.stage.on('render', onRender);
+      stage.stage.on('click', (e) => {
+        if (stage.measuring) return;
+        const side = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;
+        const [x, y] = stage.frame.kicad(e.x, e.y);
+        onSheet.click({ side, x, y, slack: 4 * stage.stage.mmPerPx() });
+      });
       content = makeContent();
       applyChanges();
       setMode(mode); // lays out the panes and fits
@@ -293,20 +371,29 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
       else if (at) showAt(at);
       if (z && (Number.isInteger(ci) || at)) stage.showRegion(z); // the region was saved after that zoom
       writeRoute();
+      ready = true;
+      onSheet.ready();
     }).catch((e) => { if (!destroyed) clear(stageWrap).append(el('div', { class: 'empty' }, e.message)); });
 
   // "at=x,y[,w,h]" (links from the ERC/DRC tab, e.g. a grid finding): zoom there and outline it
   function showAt(box) { stage.zoomTo(box); stage.highlight(box); }
 
   return {
-    get mode() { return mode; },
+    get mode() { return compareMode; },
+    get ready() { return ready; },
+    showSelection,
+    setVersion() {
+      version = versionOf(project);
+      modeBar.el.hidden = version !== 'both';
+      setMode(version === 'both' ? compareMode : 'single');
+      writeRoute();
+    },
     get box() { return stage ? worldBox() : null; },
     region() { return stage?.region() || null; },
     destroy() { destroyed = true; writeView.cancel(); stopFill(); boxes.stop(); smartBtn.stop(); cmp?.destroy(); stage?.destroy(); },
     onParams(p, slid = false) {
       writeView.cancel();
-      if (p.mode && p.mode !== mode && modes.some(([m]) => m === p.mode)) setMode(p.mode);
-      else if (slid && stage && mode !== 'diff') setMode(mode); // new slider values from the URL
+      if (p.mode && p.mode !== compareMode && MODES.some(([m]) => m === p.mode)) { if (mode === 'single') compareMode = p.mode; else setMode(p.mode); } else if (slid && stage && mode !== 'diff') setMode(mode); // new slider values from the URL
       const ci = Number.parseInt(p.c, 10);
       const reselect = Number.isInteger(ci) && ci !== changes.current && ci < changes.items.length;
       if (reselect) changes.select(ci);
@@ -322,8 +409,9 @@ function createSheetView(project, sheet, mainBox, changeBox, ctx, params, bothSi
       if (e.key === 'b') { toggleBoxes(); return true; }
       if (e.key === 's') { toggleSmart(); return true; }
       if (e.key === 'm') {
-        const i = modes.findIndex(([m]) => m === mode);
-        setMode(modes[(i + 1) % modes.length][0]);
+        if (mode === 'single') return true; // one version: nothing to compare
+        const i = MODES.findIndex(([m]) => m === mode);
+        setMode(MODES[(i + 1) % MODES.length][0]);
         writeRoute();
         return true;
       }

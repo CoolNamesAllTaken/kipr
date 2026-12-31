@@ -70,16 +70,31 @@ def board(side: str) -> dict:
         [(ux + 2.7, 84.365), (129.2, 84.0)],
         [(131.0, 80.0), (134.0, 80.0), (134.0, 88.0), (130.8, 88.0)],
     ]
+    nets_top = ["/VBUS", "/SDA", "/SCL", "/+3V3"]
     if head:
         tracks_top.append([(130.8, 88.0), (135.2, 92.0)])
+        nets_top.append("/+3V3")
     else:
         tracks_top.append([(ux + 2.7, 85.635), (126.0, 86.0), (129.2, 88.0)])
+        nets_top.append("/OLD")
     tracks_bottom = [[(106.0, 90.54), (106.0, 100.0), (139.2, 100.0)], [(140.8, 100.0), (150.0, 100.0), (150.0, 90.0)]]
     vias = [(150.0, 90.0)] + ([(126.0, 95.0)] if head else [])
     zone_bottom = [(145.0, 74.0), (157.0, 74.0), (157.0, 84.0), (145.0, 84.0)] if head else None
     npth = [(104.0, 74.0, 3.2), (156.0, 74.0, 3.2), (104.0, 106.0, 3.2), (156.0, 106.0, 3.2)]
     return {"side": side, "comps": comps, "tracks": {"top": tracks_top, "bottom": tracks_bottom}, "vias": vias,
-            "zone": {"bottom": zone_bottom}, "npth": npth}
+            "zone": {"bottom": zone_bottom}, "npth": npth, "nets": {"top": nets_top, "bottom": ["GND", "/LED"]},
+            "via_nets": ["/LED", "GND"], "zone_net": "GND"}
+
+
+def pad_net(b: dict, ref: str, i: int) -> str:
+    """The net of a part's pad: the track that ends on it, else KiCad's name for an unconnected pin."""
+    c = next(c for c in b["comps"] if c["ref"] == ref)
+    x, y = c["pads"][i][:2]
+    for side in ("top", "bottom"):
+        for t, net in zip(b["tracks"][side], b["nets"][side]):
+            if any(math.hypot(x - q[0], y - q[1]) < 0.3 for q in (t[0], t[-1])):
+                return net
+    return f"unconnected-({ref}-Pad{i + 1})"
 
 
 # ─── gerber / excellon writers ─────────────────────────────────────────────────────────────────
@@ -129,6 +144,11 @@ class Gerber:
         for p in pts[1:] + [pts[0]]:
             self.body.append(f"G01{self.xy(*p)}D01*")
         self.body.append("G37*")
+
+    def attrs(self, *names):
+        """Object attributes as KiCad writes them (Gerber X2): attrs("N,GND"), attrs("P,R1,1", "N,GND"), attrs() clears."""
+        self.body.append("%TD*%")
+        self.body += [f"%TO.{n}*%" for n in names]
 
     def text(self):
         return "\n".join(self.lines + self.body + ["M02*"]) + "\n"
@@ -229,7 +249,9 @@ def layer_gerber(b: dict, layer: str) -> str:
             if kind == "Paste" and c.get("tht"):
                 continue
             grow = 0.1 if kind == "Mask" else 0.0
-            for (x, y, w, h) in c["pads"]:
+            for i, (x, y, w, h) in enumerate(c["pads"]):
+                if kind == "Cu":
+                    g.attrs(f"P,{c['ref']},{i + 1}", f"N,{pad_net(b, c['ref'], i)}")
                 if c.get("tht"):
                     g.flash("C", x, y, w + 2 * grow)
                 else:
@@ -237,13 +259,17 @@ def layer_gerber(b: dict, layer: str) -> str:
         if kind == "SilkS" and c["side"] == side:
             g.rect_outline(*c["body"], 0.15)
     if kind == "Cu":
-        for t in b["tracks"][side]:
+        for t, net in zip(b["tracks"][side], b["nets"][side]):
+            g.attrs(f"N,{net}")
             g.path(t, 0.25)
-        for (x, y) in b["vias"]:
+        for (x, y), net in zip(b["vias"], b["via_nets"]):
+            g.attrs(f"N,{net}")
             g.flash("C", x, y, 0.8)
         z = b["zone"].get(side)
         if z:
+            g.attrs(f"N,{b['zone_net']}")
             g.region(z)
+        g.attrs()
     if kind == "Mask":
         for (x, y) in b["vias"]:
             pass  # tented vias
@@ -350,6 +376,42 @@ def sheets(side: str) -> dict:
 
 # ─── project records ───────────────────────────────────────────────────────────────────────────
 
+# The nets of the sheets' wires, in the order sheets() draws them (base, head).
+WIRE_NETS = {"root": ["/SDA", "/SCL", "Net-(C3-Pad1)", "/+3V3"], "power": ["/VBUS", "/+3V3"], "connectors": ["/VBUS"], "mounting": ["GND"],
+             "sensors": ["/SDA"], "legacy": ["/OLD"]}
+
+
+def write_find(out, slug, sides, meta, with_board=True):
+    """The part and net index (docs/CONTRACT-project.md, "Find"), read back from the sheets' own drawing."""
+    import re
+    paths = {"base": None, "head": None}
+    for s in sides:
+        drawn = sheets(s)
+        ids = [sid for sid, *_ in meta if sid.split("/")[-1] in drawn]
+        parts, nets = {}, {}
+        b = board(s)
+        for c in b["comps"] if with_board else []:
+            for i in range(len(c["pads"])):
+                nets.setdefault(pad_net(b, c["ref"], i), {"pins": [], "at": []})["pins"].append(f"{c['ref']}.{i + 1}")
+        for n, sid in enumerate(ids):
+            svg, key = drawn[sid.split("/")[-1]], sid.split("/")[-1]
+            boxes = re.findall(r'<rect x="([\d.]+)" y="([\d.]+)" width="10" height="4"', svg)
+            refs = re.findall(r'fill="#006464"[^>]*>([^<]+)</text>', svg)
+            for i, (x, y) in enumerate(boxes):
+                part = parts.setdefault(refs[2 * i], {"value": refs[2 * i + 1], "footprint": "", "at": []})
+                part["at"].append([n, float(x), float(y), 10, 4])
+            for i, pts in enumerate(re.findall(r'<polyline points="([^"]+)"', svg)):
+                p = [tuple(float(v) for v in q.split(",")) for q in pts.split()]
+                xs, ys = [q[0] for q in p], [q[1] for q in p]
+                place = {"s": n, "box": [min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)],
+                         "wires": [v for q, r in zip(p, p[1:]) for v in (*q, *r)], "pins": [*p[0], *p[-1]]}
+                nets.setdefault(WIRE_NETS[key][i], {"pins": [], "at": []})["at"].append(place)
+        paths[s] = f"p/{slug}/find/{s}.json"
+        (out / paths[s]).parent.mkdir(parents=True, exist_ok=True)
+        (out / paths[s]).write_text(json.dumps({"sheets": ids, "parts": parts, "nets": nets}))
+    return paths
+
+
 def write_sheets(out, slug, sides, meta):
     result = []
     content = {s: sheets(s) for s in sides}
@@ -419,12 +481,13 @@ def demo_board(out: Path) -> dict:
     pcb["minor_groups"] = [{"what": "model_format", "detail": "3D model format .wrl -> .step", "count": 2, "refs": ["C1", "J1"]}]
     comps = []
     for ref, st, what in (("U1", "moved", ["position"]), ("R2", "changed", ["value"]), ("C2", "added", []),
-                          ("R1", "unchanged", []), ("C1", "minor", ["model_format"]), ("J1", "minor", ["model_format"])):
+                          ("R1", "unchanged", []), ("R10", "unchanged", []), ("C1", "minor", ["model_format"]), ("J1", "minor", ["model_format"])):
         def pos(side):
             if st == "added" and side == "base":
                 return None
             c = next((c for c in board(side)["comps"] if c["ref"] == ref), None)
-            return c and {"x": c["x"], "y": c["y"], "rot": c["rot"], "side": c["side"], "footprint": c["fp"], "value": c["value"], "model": None}
+            return c and {"x": c["x"], "y": c["y"], "rot": c["rot"], "side": c["side"], "footprint": c["fp"], "value": c["value"], "model": None,
+                          "bbox_mm": list(c["body"])}
         c = {"ref": ref, "status": "changed" if st == "minor" else st, "base": pos("base"), "head": pos("head"), "what": what}
         if st == "minor":
             c["minor"] = True
@@ -433,6 +496,7 @@ def demo_board(out: Path) -> dict:
         comps.append(c)
     return {
         "slug": slug, "name": "demo_board", "path": "boards/demo_board", "status": "modified",
+        "find": write_find(out, slug, ["base", "head"], [(s["id"],) for s in sch["sheets"]]),
         "summary": {"sheets_changed": 4, "sheets_moved": 1, "sch_moved": 5, "layers_changed": 6, "components": {"added": 1, "removed": 0, "moved": 1, "changed": 1, "minor": 2},
                     "nets_changed": 3, "erc": {"new": 1, "fixed": 1}, "drc": {"new": 2, "fixed": 1},
                     "grid": {"count": 2, "points": 5},
@@ -614,7 +678,7 @@ def sensor_breakout(out: Path) -> dict:
     return {"slug": slug, "name": "sensor_breakout", "path": "boards/sensor_breakout", "status": "added",
             "summary": {"sheets_changed": 1, "layers_changed": 10, "components": {"added": 7, "removed": 0, "moved": 0, "changed": 0},
                         "nets_changed": 5, "erc": {"new": 0, "fixed": 0}, "drc": {"new": 0, "fixed": 0}},
-            "schematic": sch, "pcb": pcb, "pcba3d": None,
+            "schematic": sch, "pcb": pcb, "pcba3d": None, "find": write_find(out, slug, ["head"], [("root/sensors",)]),
             "bom": {"rows": [{"key": "U5", "refs": ["U5"], "status": "added", "base": None, "head": {"value": "BME280", "footprint": "Package_LGA:Bosch_LGA-8", "fields": {}}, "what": []}]},
             "netlist": {"changes": []}, "checks": {"erc": None, "drc": None}, "errors": []}
 
@@ -625,7 +689,7 @@ def old_adapter(out: Path) -> dict:
     return {"slug": slug, "name": "old_adapter", "path": "boards/old_adapter", "status": "removed",
             "summary": {"sheets_changed": 1, "layers_changed": 0, "components": {"added": 0, "removed": 1, "moved": 0, "changed": 0},
                         "nets_changed": 0, "erc": {"new": 0, "fixed": 0}, "drc": {"new": 0, "fixed": 0}},
-            "schematic": sch, "pcb": None, "pcba3d": None, "bom": None, "netlist": None, "checks": {"erc": None, "drc": None}, "errors": []}
+            "schematic": sch, "pcb": None, "pcba3d": None, "find": write_find(out, slug, ["base"], [("root/legacy",)], with_board=False), "bom": None, "netlist": None, "checks": {"erc": None, "drc": None}, "errors": []}
 
 
 def demo_panel(out: Path) -> dict:

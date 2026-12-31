@@ -36,6 +36,8 @@ node "$here/screens.mjs" --site "$mock" --shots "$shots/http" $quick
 echo "== view state kept across layers / sheets (mode, slider, zoom, boxes; back / forward, reload, tabs)"
 node "$here/persist.mjs" --site "$mock" --shots "$shots/persist"
 node "$here/persist.mjs" --site "$mock" --mode file
+echo "== one version, parts and nets, soldermask"
+node "$here/select.mjs" --site "$mock" --shots "$shots/select"
 echo "== stage fills the window (1920x1080, 2560x1440, 390x844)"
 node "$here/stage_height.mjs" --site "$mock" --shots "$shots/stage"
 echo "== screenshots (file://, like an unzipped artifact)"
@@ -45,6 +47,7 @@ echo "== one file, from disk without network: every view, kept state, and each c
 node "$here/screens.mjs" --site "$mock" --shots "$shots/single" --mode single --quick
 node "$here/persist.mjs" --site "$mock" --mode single
 node "$here/single.mjs" --site "$mock" --shots "$shots/single-used"
+node "$here/select.mjs" --site "$mock" --mode single
 echo "== xss"
 node "$here/xss_check.mjs" --site "$mock" --mode both
 if [ -n "$real" ]; then

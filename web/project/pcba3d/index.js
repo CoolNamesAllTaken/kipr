@@ -4,6 +4,12 @@
 //   const h = await mountPcba3d(el, project, baseUrl, { baseLabel, headLabel });
 //   h.setMode('side' | 'overlay' | 'highlight'); h.focus('U3'); await h.ready; h.dispose();
 //   h.setPaste(true); await h.setFill(0.3);   // fab board only: paste solids, filled + capped holes
+//   h.setVersion('both' | 'base' | 'head');   // compare as the mode says, or one version alone
+//   h.setMask(false);                         // the board without its solder mask
+//   h.setNet({id, base: {top, bottom}, head: {…}, box, face});  // a net's copper: draw(ctx) in mm, y up
+//
+// options: baseLabel, headLabel, mode, chips, version, mask; onSelect(ref | null): a part was picked here;
+// onBoard({side, face, x, y}): the board was clicked (mm, y up).
 //
 // `project` is one Project of OUT/project-review.json (docs/CONTRACT-project.md); this reads
 // project.pcba3d, project.pcb.board (for units and a fallback origin) and project.errors.
@@ -120,12 +126,13 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   const board = project?.pcb?.board || null;
 
   /* ── DOM ── */
-  const root = h('div', { class: 'kp3d', 'data-mode': options.mode && MODES.includes(options.mode) ? options.mode : 'side' });
+  const versionFrom = (v) => (v === 'base' || v === 'head' ? v : 'both');
+  const root = h('div', { class: 'kp3d', 'data-mode': options.mode && MODES.includes(options.mode) ? options.mode : 'side', 'data-version': versionFrom(options.version) });
   const modeButtons = MODES.map((m) => h('button', { type: 'button', 'data-mode': m, onclick: () => api.setMode(m) }, MODE_LABELS[m]));
   const viewButtons = [['top', 'Top'], ['bottom', 'Bottom'], ['iso', 'Iso'], [null, 'Fit']].map(([v, label]) =>
     h('button', { type: 'button', title: v ? `${label} view` : 'Fit the board', onclick: () => view.fit(v || 'iso') }, label));
-  const toggle = (key, label) => h('label', {}, h('input', {
-    type: 'checkbox', checked: true, 'data-toggle': key,
+  const toggle = (key, label, on = true, title = null) => h('label', { title }, h('input', {
+    type: 'checkbox', checked: on, 'data-toggle': key,
     onchange: (e) => view.setVisible(key, e.target.checked),
   }), label);
   const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Explode',
@@ -150,9 +157,10 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     FILL_ICON(), fillSelect);
   const boardNote = h('div', { class: 'kp3d-board-note', hidden: true });
   const toolbar = h('div', { class: 'kp3d-toolbar' },
-    h('div', { class: 'kp3d-seg', role: 'group', 'aria-label': 'Mode' }, modeButtons),
+    h('div', { class: 'kp3d-seg kp3d-modes', role: 'group', 'aria-label': 'Mode' }, modeButtons),
     h('div', { class: 'kp3d-seg', role: 'group', 'aria-label': 'View' }, viewButtons),
-    toggle('components', 'Components'), toggle('board', 'Board'), sourceSeg, toggle('silk', 'Silk'), pasteButton, fillGroup,
+    toggle('components', 'Components'), toggle('board', 'Board'), sourceSeg,
+    toggle('mask', 'Soldermask', options.mask !== false, 'Show the soldermask; without it: laminate and bare copper'), toggle('silk', 'Silk'), pasteButton, fillGroup,
     toggle('markers', 'Markers'),
     h('label', { title: 'Lift components off the board' }, 'Explode', explode));
 
@@ -201,11 +209,24 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
 
   /* ── View ── */
   let selected = null;
+  const boardState = { fab: null };
   const view = new Pcba3dView(stage, {
     onError: (e) => { errors.push(e); statusLine(); },
     onHover: (hit) => showTip(hit),
-    onPick: (ref) => { if (ref) api.focus(ref, { frame: false }); else select(null); },
+    onPick: (hit) => {
+      if (hit?.ref) pick(hit.ref, false);
+      else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+      else pick(null, false);
+    },
+    onPaint: (busy) => {
+      root.dataset.painting = busy ? '1' : '0';
+      if (boardState.loading) return;
+      boardNote.hidden = !busy;
+      if (busy) boardNote.textContent = 'Painting the board…';
+    },
   });
+  view.show.mask = options.mask !== false;
+  view.version = root.dataset.version;
   stage.insertBefore(view.canvas, stage.firstChild);
 
   function themeBackground() {
@@ -223,13 +244,14 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   let meshless = new Set();
   function renderList() {
     const q = search.value.trim().toLowerCase();
-    const shown = components.filter((c) => tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint]
+    const version = root.dataset.version;
+    const shown = components.filter((c) => (version === 'both' || c[version]) && tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint]
       .some((v) => v && String(v).toLowerCase().includes(q))));
     rowByRef = new Map();
     rows.replaceChildren(...shown.map((c) => {
       const li = h('li', {
         role: 'option', 'data-ref': c.ref, 'aria-selected': String(c.ref === selected), title: `${c.ref}: ${c.status}`,
-        onclick: () => api.focus(c.ref),
+        onclick: () => pick(c.ref, true),
         onmouseenter: () => view.highlight(c.ref),
         onmouseleave: () => view.highlight(null),
       }, h('span', { class: `kp3d-dot ${c.status}` }), h('span', { class: 'ref' }, c.ref),
@@ -243,6 +265,13 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     if (!shown.length) rows.append(h('li', { class: 'kp3d-empty' }, components.length ? 'No components match the filter.' : 'No components listed.'));
   }
   renderList();
+
+  /** A part was picked here (null: none): the project viewer's selection when it is there, else this module's own. */
+  function pick(ref, frame) {
+    if (options.onSelect) options.onSelect(ref, { frame });
+    else if (ref) api.focus(ref, { frame });
+    else select(null);
+  }
 
   function select(ref) {
     selected = ref;
@@ -348,7 +377,6 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   }
 
   let pendingFocus = null;
-  const boardState = { fab: null };
   let disposed = false;
   const ready = (async () => {
     const [b, hd] = await Promise.all([loadSide('base'), loadSide('head')]);
@@ -474,6 +502,26 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       return true;
     },
     capture() { return view.capture(); },
+    /** 'both': compared as the mode says; 'base' / 'head': that version alone. */
+    setVersion(v) {
+      root.dataset.version = versionFrom(v);
+      view.setVersion(root.dataset.version);
+      renderList();
+    },
+    /** Show / hide the solder mask of either board (fab or GLB). */
+    setMask(on) {
+      const cb = toolbar.querySelector('[data-toggle="mask"]');
+      cb.checked = !!on;
+      view.setVisible('mask', !!on);
+    },
+    /**
+     * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
+     * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up)}
+     */
+    setNet(net) { if (net) select(null); view.setNet(net); },
+    /** Frame a net: {minX, minY, maxX, maxY} (mm, y up); `face`: 'top' / 'bottom' when all of it is there. */
+    focusNet(box, face = null) { view.focusNet(box, face); },
+    clearSelection() { select(null); view.setNet(null); },
     /** Show / hide the fab board's paste solids (remembered). Resolves once they are built. */
     async setPaste(on) {
       pasteOn = !!on;

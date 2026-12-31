@@ -24,6 +24,11 @@ and as reusable GitHub Actions workflows.
 |---|---|
 | ![Layout diff](docs/img/project-layout.png) | ![3D PCBA overlay](docs/img/project-3d.png) |
 
+Every view shows base and head compared or one of them alone, and finds parts and nets: the pick is highlighted on the
+board, in 3D and on its schematic sheet.
+
+![A net highlighted on the board](docs/img/project-net.png)
+
 The screenshots show the public test fixtures: KiCad's pic_programmer demo with scripted edits
 (`tests/project/fixtures/`).
 

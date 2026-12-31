@@ -9,6 +9,10 @@ import { createPcba3dView } from './pcba3d.js';
 import { boxesFromParams, boxesParam, onBoxes } from './boxes.js';
 import { smartFromParams, smartParam, onSmart, sheetsChanged, smartOn } from './smart.js';
 import { mergeParams, rememberRoute, routeFor } from './viewstate.js';
+import { onlyVersion, versionOf, cycleVersion, versionFromParams, versionParam, onVersion } from './version.js';
+import { selection, select, selectionKey, askMove, selectionFromParams, selectionParams, onSelection } from './selection.js';
+import { maskFromParams, maskParam, onMask } from './mask.js';
+import { createVersionBar, createFinder, createSelectionBar } from './finder.js';
 import { createBomView, createNetlistView, createChecksView } from './tables.js';
 
 const $ = (sel) => document.querySelector(sel);
@@ -17,7 +21,8 @@ const VIEWS = { schematic: createSchematicView, layout: createLayoutView, pcba3d
 
 // tabRoutes: the last route of each project tab ("slug|tab" -> {item, params}), so tab, project and
 // sidebar links come back to the layer / sheet, compare mode and zoom that were on show (viewstate.js)
-const state = { review: null, projects: [], filter: '', route: parseHash(''), project: null, view: null, viewKey: null, tabRoutes: new Map() };
+// movedTo: the selection each tab last brought into view, so a tab opened later goes to a newer one
+const state = { review: null, projects: [], filter: '', route: parseHash(''), project: null, view: null, viewKey: null, tabRoutes: new Map(), movedTo: new Map(), selectedIn: null, head: null, finder: null };
 
 /** Link to a project tab: back to how it was left, else its default. */
 function tabHash(slug, tab) {
@@ -38,6 +43,9 @@ async function boot() {
   initTheme();
   onBoxes(() => { if (state.route.slug) setRoute({ params: { ...state.route.params } }); }); // keep boxes=0 in the URL
   onSmart(() => { if (state.route.slug) setRoute({ params: { ...state.route.params } }); refreshCounts(); });
+  onMask(() => writeShared());
+  onSelection(() => { writeShared(); if (state.viewKey) state.movedTo.set(state.viewKey, selectionKey()); });
+  onVersion(() => { writeShared(); showVersion(); });
   try {
     state.review = await fetchJson('project-review.json');
   } catch (e) {
@@ -187,13 +195,17 @@ function renderList() {
  * merged into the current ones (null removes a key), so a view only names what it changed. replace=false
  * adds a history entry (a new layer or sheet), so back / forward step through them.
  */
+function writeShared() { if (state.route.slug && state.project) setRoute({ params: {} }); }
+
+/** What every view's URL carries besides its own state: hidden change boxes, the raw schematic diff, the version, the selection, the soldermask. */
+const sharedParams = () => ({ boxes: boxesParam(), smart: smartParam(), ver: versionParam(), mask: maskParam(), ...selectionParams() });
+
 function setRoute(partial, replace = true) {
   const cur = state.route;
   const next = {
     slug: cur.slug, tab: cur.tab,
     item: 'item' in partial ? partial.item : cur.item,
-    // hidden change boxes and the raw schematic diff ride along in every view's URL (boxes.js, smart.js)
-    params: mergeParams(partial.params ? mergeParams(cur.params, partial.params) : cur.params, { boxes: boxesParam(), smart: smartParam() }),
+    params: mergeParams(partial.params ? mergeParams(cur.params, partial.params) : cur.params, sharedParams()),
   };
   state.route = next;
   rememberRoute(state.tabRoutes, next);
@@ -218,9 +230,15 @@ function route() {
   // the view on show goes to its onParams(params, item), which keeps the compare mode, zoom etc.
   const key = p ? `${p.slug}|${r.tab}` : null;
   const same = p && key === state.viewKey && state.view;
+  const first = !state.viewKey; // the page just opened, or it came from the overview
+  if (!same) closeView();
   state.route = r;
   if (p) rememberRoute(state.tabRoutes, r);
   boxesFromParams(r.params);
+  versionFromParams(r.params);
+  maskFromParams(r.params);
+  if (!selectionFromParams(r.params) && p && state.selectedIn && state.selectedIn !== p.slug) select(null); // another project's parts
+  if (p) state.selectedIn = p.slug;
   const smartWas = smartOn();
   smartFromParams(r.params);
   if (smartOn() !== smartWas) refreshCounts();
@@ -228,16 +246,36 @@ function route() {
     state.view.onParams?.(r.params, r.item);
     return;
   }
-  state.view?.destroy?.();
-  state.view = null;
   state.viewKey = key;
   state.project = p;
+  // a tab opened with a selection it has not shown yet goes to it, unless the link says what to show
+  if (p && selection()) {
+    if (state.movedTo.get(key) !== selectionKey() && !(first && (r.params.z || r.params.at))) askMove();
+    state.movedTo.set(key, selectionKey());
+  }
   renderList();
   document.querySelector('.item-link.active')?.scrollIntoView({ block: 'nearest' });
   if (p) renderProject(p, r);
   else renderOverview(r.slug);
-  // hidden boxes (remembered from an earlier visit) go into the URL too, so a copied link keeps them
-  if (p && ((r.params.boxes || null) !== boxesParam() || (r.params.smart || null) !== smartParam())) setRoute({ params: { ...state.route.params } });
+  // hidden boxes (remembered from an earlier visit), the version and the selection go into the URL too, so a copied link keeps them
+  if (p && Object.entries(sharedParams()).some(([k, v]) => (r.params[k] || null) !== v)) setRoute({ params: {} });
+}
+
+function closeView() {
+  state.view?.destroy?.();
+  state.view = null;
+  for (const c of state.head || []) c.stop();
+  state.head = null;
+}
+
+/** Another version was picked: a view with a stage changes in place, a table is made again. */
+function showVersion() {
+  const p = state.project;
+  if (!p || !state.view) return;
+  if (state.view.setVersion) { state.view.setVersion(versionOf(p)); return; }
+  const box = document.querySelector('.view-box');
+  state.view.destroy?.();
+  state.view = VIEWS[state.route.tab](p, clear(box), { route: state.route, setRoute });
 }
 
 // --- overview -----------------------------------------------------------------------------------------
@@ -315,9 +353,15 @@ function renderProject(p, r) {
     }, label, count ? el('span', { class: 'tab-count' }, String(count)) : null));
   });
   const box = el('div', { class: `view-box tab-${r.tab}` });
-  main.append(tabBar, box);
+  const version = createVersionBar(p);
+  const finder = createFinder(p);
+  const bar = createSelectionBar(p, { tabs: tabs.map(([t]) => t), tab: () => state.route.tab, go: (t) => { location.hash = tabHash(p.slug, t); } });
+  const head = el('div', { class: 'view-head' }, el('div', { class: 'tabs-row' }, tabBar, el('div', { class: 'view-tools' }, version.el, finder.el)), bar.el);
+  state.head = [version, finder, bar];
+  state.finder = finder;
+  main.append(head, box);
   const make = VIEWS[r.tab];
-  state.view = make(p, box, { route: r, setRoute });
+  state.view = make(p, box, { route: r, setRoute, head, setNote: bar.setNote });
 }
 
 /** "▦ 4 × pic_programmer · kikit.json · 8 fiducials, 4 tooling holes, 112 mousebites": what a panel holds. */
@@ -387,6 +431,7 @@ const SHORTCUTS = [
   ['↑ / ↓', 'layer above / below in the layer list (layout; stops at the ends)'],
   ['[ / ]', 'previous / next layer (layout: that one layer, base vs head, in any compare mode) or sheet (schematic); the mode, slider and zoom stay'],
   ['n / p', 'next / previous change (zooms to it)'],
+  ['c', 'compare base and head / show only base / show only head (every tab)'],
   ['m', 'cycle compare mode (side by side, diff, onion, swipe)'],
   ['v', 'cycle board view (top, bottom, layers)'],
   ['f', 'fit to view (double-click also works)'],
@@ -394,8 +439,8 @@ const SHORTCUTS = [
   ['b', 'show / hide the boxes around changes (schematic, layout; Markers in 3D)'],
   ['s', 'schematic: smart diff (items that only moved, same connections, stay quiet) / raw diff'],
   ['t', 'toggle dark / light theme'],
-  ['/', 'focus the filter'],
-  ['Esc', 'clear highlight / close this help'],
+  ['/', 'find a part or net (BOM, netlist: focus the filter; overview: filter projects)'],
+  ['Esc', 'clear the selected part or net and the highlight / close this help'],
   ['?', 'this help'],
 ];
 
@@ -413,13 +458,15 @@ function toggleHelp(force) {
 }
 
 function onKey(e) {
-  // a ticked layer checkbox keeps focus: ↑ / ↓ still step layers from there
+  // a ticked checkbox (a layer, Soldermask) keeps focus: the keys still work from there
   const field = e.target.closest?.('input, textarea, select');
-  if ((field && !(field.type === 'checkbox' && e.key.startsWith('Arrow'))) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if ((field && field.type !== 'checkbox') || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && $('#help') && !$('#help').hidden) { toggleHelp(false); return; }
   if (e.key === '?') { toggleHelp(); return; }
+  if (e.key === 'Escape' && selection()) select(null);
   if (state.view?.onKey?.(e)) { e.preventDefault(); return; }
   if (e.key === 't') { toggleTheme(); return; }
+  if (e.key === 'c' && state.project && !onlyVersion(state.project)) { cycleVersion(); return; }
   if (/^[1-6]$/.test(e.key) && state.project) {
     const t = TABS[+e.key - 1][0];
     if (tabsOf(state.project).some(([x]) => x === t)) location.hash = tabHash(state.project.slug, t);
@@ -432,7 +479,7 @@ function onKey(e) {
     if (next) location.hash = tabHash(next.slug, state.route.tab);
   } else if (e.key === '/') {
     e.preventDefault();
-    $('#sidebar input')?.focus();
+    if (state.project) state.finder?.focus(); else $('#sidebar input')?.focus();
   }
 }
 

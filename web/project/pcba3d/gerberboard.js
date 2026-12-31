@@ -1,12 +1,13 @@
 // The board built from the fab outputs rather than taken from the GLB: Edge.Cuts outline
 // extruded to the stackup's thickness, drilled and plated from the drill files, and both faces
 // painted with the gerbers as the board will come back from the fab (mask colour, finish on
-// exposed copper, silkscreen, see-through holes). The same frame carries a copper-diff picture
-// of each face for the overlay modes: removed copper red, added green, unchanged dim, with the
-// outline and holes in it, so rerouting and outline changes can be seen in 3D.
+// exposed copper, silkscreen, see-through holes). facePictures() paints the same faces for the view's
+// other states, all in that frame: without the solder mask, with the changed copper, outline and holes on
+// top for the overlay modes (removed red, added green; the board under it stays as it looks), and with a
+// net's copper on the dimmed board.
 //
 // The board itself is boarddd/board (web/vendor/boarddd: readFabFiles, buildGerberBoard,
-// paintCopperDiff, outlineGhost, buildPaste), drawn by boarddd/gerber from the same vendored copy.
+// paintFaces, outlineGhost, buildPaste), drawn by boarddd/gerber from the same vendored copy.
 // What stays here is kipr's: which of the contract's layers make the board, the stackup's colours
 // and thickness, and the file:// WASM pack. Options: filled and capped holes up to a drill size
 // (boarddd fillFab) and the solder paste as solids, built on demand.
@@ -14,7 +15,7 @@
 import * as gerber from '../vendor/boarddd/src/gerber/index.js';
 import * as wasmGlue from '../vendor/boarddd/third_party/wasm-gerber-renderer/core/wasm/wasm_gerber_processor.js';
 import {
-  readFabFiles, faceBounds, buildGerberBoard, paintCopperDiff, buildPaste, canvasTexture, outlineGhost, outlinesDiffer, MAX_FACE_PX,
+  readFabFiles, faceBounds, buildGerberBoard, paintFaces, buildPaste, canvasTexture, outlineGhost, outlinesDiffer, MAX_FACE_PX,
 } from '../vendor/boarddd/src/board/index.js';
 import { drillSizes } from '../vendor/boarddd/src/geom/index.js';
 
@@ -25,6 +26,10 @@ const WASM_URL = new URL(`../${OFFLINE_WASM_KEY}`, import.meta.url);
 export const FAB_KINDS = new Set(['copper', 'mask', 'silk', 'paste', 'outline', 'drill']);   // the layers a board is built from
 // boarddd/board takes the gerber implementation explicitly: the same module, so the bundle has one copy.
 const GERBER = gerber;
+// The changed copper over the board: brighter than any solder mask, with a dark edge, so green shows on green.
+const CHANGE_STYLE = { removed: { color: [1, 0.25, 0.22], alpha: 1 }, added: { color: [0.24, 0.95, 0.4], alpha: 1 } };
+const CHANGE_EDGE = '#0b0f14';
+const NET_DIM = 'rgba(8, 10, 14, 0.68)';
 
 function basename(path) {
   return String(path).split('/').pop();
@@ -75,8 +80,9 @@ function palette(info) {
  * Resolves to null when the project has no fab outputs, else
  *   {bounds, sides: {base, head}, outlineChanged, ghost: THREE.Group | null, fillUpTo,
  *    drillSizes: [{diameter, count, vias}] (both sides' plated round holes, per side the larger count),
- *    diffTextures(): Promise<{top, bottom}>, paste(): Promise<boolean> (adds each side's paste solids
- *    to its group as side.paste; false when no side has paste), dispose()}
+ *    facePictures(side, {mask, changes, net}): Promise<{top, bottom}> (textures, the caller's to dispose),
+ *    paste(): Promise<boolean> (adds each side's paste solids to its group as side.paste; false when no
+ *    side has paste), dispose()}
  * where a side is boarddd's buildGerberBoard() result ({group, body, barrels, outline, materials,
  * textures, holes, thickness, fab, painted, ...}) plus `approximate`.
  */
@@ -128,19 +134,67 @@ export async function buildGerberBoards(project, assets, { onStatus = () => {}, 
     return run;
   };
 
-  // Copper diff pictures, on demand (only the overlay modes use them).
-  const owned = [];
-  let diffPromise = null;
-  const diffTextures = () => {
-    diffPromise ??= exclusive(async () => {
-      onStatus('Diffing the copper…');
-      const painted = (sides.head || sides.base).painted;
-      const c = await paintCopperDiff(GERBER, renderer, { base: fab.base || null, head: fab.head || null }, painted, { maxTextureSize });
-      const out = { top: canvasTexture(c.top), bottom: canvasTexture(c.bottom) };
-      owned.push(out.top, out.bottom);
+  // The faces without the solder mask: laminate, bare copper, silkscreen. On demand, kept.
+  const bare = {};
+  const bareFaces = (side) => {
+    const s = sides[side];
+    bare[side] ??= exclusive(() => {
+      const grouped = { ...s.fab.grouped, top: { ...s.fab.grouped.top, mask: null }, bottom: { ...s.fab.grouped.bottom, mask: null } };
+      return paintFaces(GERBER, renderer, { ...s.fab, grouped }, { bounds, maxTextureSize, palette: palette(boardInfo(project, side)) });
+    });
+    return bare[side];
+  };
+
+  // What changed on each face between base and head: outer copper, outline and holes; transparent elsewhere.
+  let changesPromise = null;
+  const changePictures = () => {
+    changesPromise ??= exclusive(async () => {
+      onStatus('Comparing the copper…');
+      const { size, view } = (sides.head || sides.base).painted;
+      const pick = (f, face) => (f ? [f.grouped[face]?.copper?.source, f.edge, ...f.drills.map((d) => gerber.holesToGerber(d.holes))].filter(Boolean) : null);
+      const out = {};
+      for (const face of ['top', 'bottom']) {
+        await gerber.renderLayerDiff(renderer, { base: pick(fab.base, face), head: pick(fab.head, face) },
+          { width: size.width, height: size.height, view, background: null, showUnchanged: false, style: CHANGE_STYLE });
+        out[face] = gerber.copyScaled(renderer.canvas, maxTextureSize);
+      }
       return out;
     });
-    return diffPromise;
+    return changesPromise;
+  };
+
+  /**
+   * Both faces of a side for a state of the view, as textures:
+   *   mask     false: without the solder mask
+   *   changes  the changed copper on top (overlay modes)
+   *   net      {top, bottom}: draw(ctx) on a 2D context in mm (y up), on the dimmed board; null: no net
+   */
+  const facePictures = async (side, { mask = true, changes = false, net = null } = {}) => {
+    const s = sides[side];
+    const [board, changed] = await Promise.all([mask ? s.painted : bareFaces(side), changes ? changePictures() : null]);
+    const out = {};
+    for (const face of ['top', 'bottom']) {
+      const c = document.createElement('canvas');
+      c.width = board[face].width; c.height = board[face].height;
+      const g = c.getContext('2d');
+      g.drawImage(board[face], 0, 0);
+      if (changed) {
+        g.save();
+        g.shadowColor = CHANGE_EDGE;
+        g.shadowBlur = Math.max(2, 0.12 * (c.width / (bounds.maxX - bounds.minX)));   // 0.12 mm
+        for (let i = 0; i < 2; i++) g.drawImage(changed[face], 0, 0, c.width, c.height);
+        g.restore();
+      }
+      if (net) {
+        g.fillStyle = NET_DIM;
+        g.fillRect(0, 0, c.width, c.height);
+        const sx = c.width / (bounds.maxX - bounds.minX), sy = c.height / (bounds.maxY - bounds.minY);
+        g.setTransform(sx, 0, 0, -sy, -bounds.minX * sx, bounds.maxY * sy);
+        net[face]?.(g);
+      }
+      out[face] = canvasTexture(c);
+    }
+    return out;
   };
 
   // Paste solids, on demand (traced from a raster of each face's paste layer).
@@ -170,12 +224,11 @@ export async function buildGerberBoards(project, assets, { onStatus = () => {}, 
   }
 
   return {
-    bounds, sides, outlineChanged, ghost, diffTextures, paste, fillUpTo: Number(fillUpTo) > 0 ? Number(fillUpTo) : null,
+    bounds, sides, outlineChanged, ghost, facePictures, paste, fillUpTo: Number(fillUpTo) > 0 ? Number(fillUpTo) : null,
     drillSizes: [...sizes.values()].sort((a, b) => a.diameter - b.diameter),
     dispose() {
       for (const s of Object.values(sides)) { s.paste?.dispose(); s.dispose(); }
       ghost?.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
-      for (const t of owned) t.dispose();
       renderer.dispose?.();
     },
   };

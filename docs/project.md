@@ -129,6 +129,16 @@ tab and tool works as from `serve.py`. The PR comment links to it first. A revie
 of a file are nearly the same, so they are packed together with zstd, whose window reaches from one to the other. The file holds the
 boards themselves: whoever has it can read them.
 
+### One version, parts and nets
+
+Beside the tabs, *Compare / Base / Head* shows both versions (each view's own
+compare modes) or just one, in every tab. *Find part or net* (key `/`) searches references, values, footprints and net
+names; the pick is outlined or drawn on the board (2D and 3D) with the rest dimmed, and "Show in schematic / layout /
+3D" goes to it there, through each place a net has on the sheets. A click on copper, a part, a wire or a symbol
+selects it too. The version, the selection and the soldermask choice are in the address, so a copied link keeps them.
+
+![The net VCC on the board: this side amber, other layers blue, the rest dimmed](img/project-net.png)
+
 ### Smart schematic diff
 
 Moving a block of a sheet without touching its connections would light up the whole area. kipr
@@ -140,7 +150,8 @@ diff and lists them in one collapsed "moved" group; the sheet list and counts le
 nothing else. A moved symbol whose value or connections changed stays a change. The report and PR
 comment use the smart diff (moved items collapsed and counted).
 
-The 3D view's board from the gerbers has two options in its toolbar, remembered per browser: solder
+The 3D view shows the board with its soldermask in every mode; *Soldermask* takes it off (laminate and bare copper).
+The board from the gerbers has two more options in the toolbar, remembered per browser: solder
 paste as solids (on by default) and filled and capped holes (VIPPO): every plated hole, via or pad,
 up to a chosen drill size has no opening and the pad copper over both ends. Details in
 [web/project/pcba3d/README.md](../web/project/pcba3d/README.md).

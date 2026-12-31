@@ -9,7 +9,10 @@ import { mountPcba3d } from './pcba3d/index.js';
 const h = await mountPcba3d(el, project, baseUrl, { baseLabel: 'Base · abc123', headLabel: 'Head · def456', mode: 'side' });
 await h.ready;            // GLBs loaded (never rejects; problems are shown in the viewer and in h.errors)
 h.setMode('overlay');     // 'side' | 'overlay' | 'highlight'
-h.focus('U3');            // select in the list and both views, frame it
+h.setVersion('head');     // 'both' (compared as the mode says) | 'base' | 'head' (that one alone)
+h.setMask(false);         // the board without its soldermask
+h.focus('U3');            // select in the list and both views, frame it (on its side of the board)
+h.setNet({ id, base: { top, bottom }, head: { top, bottom } });   // a net's copper: draw(ctx) in mm, y up; null: none
 h.dispose();              // (alias: destroy) frees the WebGL context and empties el
 ```
 
@@ -17,7 +20,9 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
 - `project`: one Project from `OUT/project-review.json`. The module reads `pcba3d`, `pcb.board`
   (including `board.base`/`board.head` if present), `project.errors` and `project.status`.
 - `baseUrl`: the OUT directory's URL. Relative paths in the contract are resolved against it.
-- Options: `{baseLabel, headLabel, mode, fabBoard}`. `fabBoard: false` keeps the GLB's own board.
+- Options: `{baseLabel, headLabel, mode, fabBoard, version, mask, onSelect, onBoard}`. `fabBoard: false` keeps the GLB's
+  own board. `onSelect(ref | null, {frame})` is called when a part is picked here (the host then calls `focus`), and
+  `onBoard({side, face, x, y})` when the board is clicked (mm, y up: the gerbers' frame).
   The handle also has `setBoardSource('gerber' | 'glb')`.
 - The module takes its styles from the host's `--bg --panel --text --muted --border --accent --add --del`,
   with fallbacks, and follows `data-theme` on `<html>`. It loads `pcba3d.css` itself. It needs
@@ -36,6 +41,10 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
   - *Overlay*: base in translucent red, head in translucent green, unchanged parts in neutral grey.
   - *Changes*: the head in its own colours, with changed parts tinted by status and ghosts
     where removed and moved parts used to be.
+  In both, the board under the parts looks as it does side by side, with the changed copper on top.
+- **One version** (`setVersion`): the base or the head alone, as it is, without the compare modes.
+- **Selection**: the part is coloured and boxed; a part without a 3D model gets a box over its footprint. Framing it
+  turns the board over when it is on the other side. A selected net is drawn on the dimmed faces and the parts turn faint.
 - **Change markers**: a box in the status colour around every changed part, so a moved 0402 is
   easy to find.
 - **Change list**: filter chips per status, plus a text filter on ref, value and footprint. Click
@@ -43,7 +52,7 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
   ref, status and base→head for value, footprint, side, position, rotation, model and DNP.
 - **View**: top, bottom and iso presets, fit, and a view cube (click a face). The trackball has
   no poles, so the board turns over freely.
-- **Toggles**: components, board (substrate, mask and copper), silk, and markers. An explode
+- **Toggles**: components, board (substrate, mask and copper), soldermask, silk, and markers. An explode
   slider lifts parts and layers off the board.
 - **Loading**: per-side progress bars. If one GLB is missing or broken, the other side still
   works and the error is shown. A project that is added or removed shows one side only.
@@ -78,10 +87,11 @@ failure, which is reported in the status line.
   copper, mask in the stackup's colour, finish on exposed copper, clipped silkscreen, and
   see-through holes. It uses one raster frame (the union of both sides' outlines) at
   24 px/mm, capped at 4096 px, with planar UVs over the same bounds.
-- **Copper diff**: in *Overlay* and *Changes* the head board's faces show
-  `diff.renderLayerDiff()`: removed copper red, added green, unchanged dim copper. That face's
-  copper, the Edge.Cuts outline and the holes (`holesToGerber`) are rendered in the face
-  raster's own `view`, so the two pictures share UVs. It is rendered on first use.
+- **Other states of the faces** (`facePictures()`, painted when first needed): without the soldermask (the same
+  raster without the mask layer: laminate, bare copper, silkscreen); in *Overlay* and *Changes* the head's face with the
+  changed copper on top, removed red and added green with a dark edge, from `diff.renderLayerDiff()` over that face's
+  copper, the Edge.Cuts outline and the holes (`holesToGerber`); with a selected net, that net over the dimmed face. All are
+  in the face raster's own frame, so they share UVs.
 - **Outline changes**: when the base outline differs from the head's, it is drawn as a red edge
   on both faces in the overlaid modes. The copper diff also shows the outline's removed and
   added strokes.
