@@ -378,10 +378,11 @@ class Connectivity:
     Wires connect at their ends and where an end, pin, label or junction lies on them (crossing wires
     don't). Labels, hierarchical labels and power symbols of the same name join their groups. Every
     group has anchors: real pins ("R1.2"), power symbols ("power:GND"), labels ("label:X", "global:X",
-    "hier:X") and sheet pins ("sheetpin:<sheet>/<pin>"). Buses are not followed.
+    "hier:X") and sheet pins ("sheetpin:<sheet>/<pin>"). Buses are not followed. `join_names=False` keeps
+    groups of the same name apart: only what touches is one group.
     """
 
-    def __init__(self, sheet: Sheet):
+    def __init__(self, sheet: Sheet, join_names: bool = True):
         parent: dict = {}
 
         def find(a):
@@ -406,7 +407,7 @@ class Connectivity:
             at_anchor.setdefault(key, set()).add(name)
             node = ("p", key)
             find(node)
-            if join:
+            if join and join_names:
                 if name in named:
                     union(node, named[name])
                 else:

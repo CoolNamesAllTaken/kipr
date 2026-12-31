@@ -31,13 +31,16 @@ p/<slug>/3d/{base,head}.glb                  board + component models (optional:
 p/<slug>/bom/{base,head}.csv                 kicad-cli BOM, grouped by Value/Footprint/MPN/DNP
 p/<slug>/netlist/{base,head}.net             kicad-cli netlist (kicadsexpr)
 p/<slug>/checks/{erc,drc}.{base,head}.json   raw kicad-cli ERC/DRC reports (--severity-all)
+p/<slug>/find/{base,head}.json               part and net index of the viewer's search (see Find)
 ```
 
 ### Geometry of the exported files
 
 - **Gerbers and drill files** are plotted in absolute KiCad coordinates without the aux/drill
   origin, so gerber `(x, y)` = `(kicad_x, -kicad_y)`. `pcb.board.gerber_origin_mm` states the KiCad
-  coordinates of gerber `(0, 0)` and is always `[0, 0]` today.
+  coordinates of gerber `(0, 0)` and is always `[0, 0]` today. They carry KiCad's Gerber X2 object
+  attributes: the net (`%TO.N`) and the part and pin (`%TO.P`) of every pad, track, via and zone, which is
+  where the viewer reads a net's copper from (special characters as `\uXXXX`).
 - **PCB SVGs** are plotted in page mode (`--page-size-mode 0 --exclude-drawing-sheet`): the
   `viewBox` is in mm and equals KiCad board coordinates (e.g. `viewBox="0 0 297.0022 210.0072"`
   for an A4 page; an Edge.Cuts corner at (87.9, 51.8) is at `M87.9000 51.8000`).
@@ -101,12 +104,13 @@ Like the old kiri workflow, paths under `.history/`, `*-backups/` and `panelized
   "pcba3d": Pcba3d | null,
   "bom": Bom | null,
   "netlist": Netlist | null,
+  "find": {"base": "p/<slug>/find/base.json", "head": "…"} | null,   // part and net index, null on a side without one (see Find)
   "checks": {"erc": CheckDelta | null, "drc": CheckDelta | null, "grid": Grid | null, "impedance": Impedance | null},
   "fonts": {"faces": ["Poppins"], "missing": ["Poppins"],   // faces this project uses / kicad-cli didn't have
             "warning": "Font 'Poppins' is not available in CI; …"} | null,   // null: no outline fonts (or no exports)
   "info": {"base": {"title": "…", "rev": "E", "date": "…", "company": "…", "comment1": "…"}, "head": {…}},  // title blocks
   "errors": ["kicad-cli glb failed for head: …"],   // non-fatal problems, shown in the UI
-  "timings_s": {"checkout": 0.4, "parse": 7.9, "diff": 0.03, "export_wait": 71.0, "assemble": 5.0, "total": 84.4},
+  "timings_s": {"checkout": 0.4, "parse": 7.9, "diff": 0.03, "export_wait": 71.0, "find": 0.1, "assemble": 5.0, "total": 84.4},
   "exports": {"gerbers": {"base": {"ok": true, "cached": false, "seconds": 4.3}, "head": {…}}, …}
 }
 ```
@@ -373,6 +377,28 @@ Nodes are `REF.PIN`. A net only in base and a net only in head are paired as a r
 their pin sets overlap with Jaccard >= 0.5 (`renamed_from` set; `status` is `renamed` when the
 pins are identical, else `modified`). Auto-named nets (`Net-(…)`, `unconnected-(…)`) that only
 changed name are not reported.
+
+### Find
+
+`p/<slug>/find/<side>.json`: every part and net of one side with where it is on the sheets, for the viewer's
+"Find part or net" (`kipr/project/find.py`). Kept out of `project-review.json` because only the viewer needs it.
+
+```jsonc
+{"sheets": ["root", "root/power"],       // sheet ids (see Schematic); "s" below is an index into them
+ "parts": {"R5": {"value": "10k", "footprint": "R:R_0402",
+                  "at": [[1, x, y, w, h]]}},      // one entry per placed unit: sheet, symbol box (sheet mm)
+ "nets": {"/VBUS": {"pins": ["U3.4", "C1.1"],
+                    "at": [{"s": 1, "box": [x, y, w, h],     // a place: one connected piece of drawing
+                            "wires": [x1, y1, x2, y2, …],    // its wire segments
+                            "pins": [x, y, …],               // pins and sheet pins it touches
+                            "boxes": [[x, y, w, h], …]}]}}}  // its labels and power symbols
+```
+
+A net has a place for every piece of wiring whose parts touch: pieces joined only by labels, power symbols or
+sheet pins are places of their own (GND has many). They are in sheet order, on a sheet the one with the most
+pins first. `wires`, `pins` and `boxes` are left out when empty. Nets are named by kicad-cli's netlist (by the
+board's pads without one); a net only the board has is listed with `at: []`, as are all nets of a board without a
+schematic. Buses are not followed.
 
 ### CheckDelta
 
