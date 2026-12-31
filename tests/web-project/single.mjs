@@ -245,6 +245,7 @@ for (const p of review.projects || []) {
   for (const [t, has] of [['bom', p.bom], ['netlist', p.netlist], ['checks', p.checks]]) {
     if (!has || !part('tables')) continue;
     await visit(t, `${h}/${t}`);
+    while (await single.locator('.findings:not([open]) > summary').count()) await single.locator('.findings:not([open]) > summary').first().click(); // the folded tables too
     const all = single.locator('.seg-btn[data-st="all"]').first();
     if (await all.count()) { await all.click(); used.push(`${p.slug} ${t}: status filter`); }
     // the first table that has rows ("3 of 5" beside its filter); one without a violation has nothing to filter
