@@ -1,7 +1,7 @@
 """Render the sticky PR comment (markdown) from a component-review site dir.
 
 Inputs are OUT/manifest.json and (optional) OUT/review.json, see CONTRACT.md. All text from
-them is escaped (no raw HTML, @-mentions or remote images); image URLs are only built for
+them is escaped (common.py: no markup, links, mentions or issue references); image URLs are only built for
 files that actually exist in the (sanitized) site dir.
 
 Usage:
@@ -19,11 +19,12 @@ from pathlib import Path
 
 from .common import (KLC_NOT_CHECKED, MARKER, SEVERITY_RANK, check_repo, klc_not_checked, check_sha, finding_line_no, findings_of, generator_of, item_review, load_site,
                      reencode_explanation, reencoded_file_notes, reencoded_summary,
-                     md_block, md_code, md_inline, overall_verdict, parse_pr_number, safe_http_url,
+                     prose, code, plain, fitting, overall_verdict, parse_pr_number, safe_http_url,
                      safe_repo_path, safe_site_file, safe_slug, verdict_of)
 from .ping import sha_marker
 
 MAX_COMMENT = 60000          # GitHub's hard limit is 65536 characters
+MAX_PART = 6000              # each of the sections that are not cut to what is left (escaping makes a text longer)
 IMG_WIDTH = 240
 VERDICT_ICON = {"pass": "✅", "warn": "⚠️", "fail": "❌", None: "⚪"}
 VERDICT_TEXT = {"pass": "pass", "warn": "warn", "fail": "fail", None: "—"}
@@ -92,7 +93,7 @@ def top_findings_cell(fs: list[dict]) -> str:
         n = sum(1 for f in fs if f.get("severity") == sev)
         if n:
             counts.append(f"{n} {word}{'s' if n > 1 else ''}")
-    tops = [f"{SEVERITY_ICON.get(f.get('severity'), '')} {md_inline(f.get('message'), 90)}" for f in serious[:2]]
+    tops = [f"{SEVERITY_ICON.get(f.get('severity'), '')} {prose(f.get('message'), 90)}" for f in serious[:2]]
     return "<br>".join([", ".join(counts)] + tops)
 
 
@@ -101,9 +102,9 @@ def details_block(ctx: Ctx, item: dict, review, inlined: set[str]) -> str:
     ir = item_review(review, item.get("id"))
     v = verdict_of(ir)
     status = item.get("status")
-    kind = md_inline(item.get("kind"), 20)
-    summary = (f"{VERDICT_ICON[v]} <b>{md_inline(item_label(item), 120)}</b> "
-               f"<sub>{kind} · {md_inline(status, 20)}"
+    kind = plain(item.get("kind"), 20)
+    summary = (f"{VERDICT_ICON[v]} <b>{plain(item_label(item), 120)}</b> "
+               f"<sub>{kind} · {plain(status, 20)}"
                + (f" · ⚠️ {KLC_NOT_CHECKED}" if klc_not_checked(ir) else "") + "</sub>")
     lines = [f"<details><summary>{summary}</summary>", ""]
 
@@ -113,7 +114,7 @@ def details_block(ctx: Ctx, item: dict, review, inlined: set[str]) -> str:
     path = safe_repo_path(item.get("path"))
     if path and status != "deleted":
         rng = ((item.get("line_range") or {}).get("head") or [None])
-        links.append(f"[{md_code(path)}]({ctx.blob(path, rng[0] if isinstance(rng, list) and rng else None)})")
+        links.append(f"[{code(path)}]({ctx.blob(path, rng[0] if isinstance(rng, list) and rng else None)})")
     ds = item.get("datasheet") or {}
     ds_url = safe_http_url(ds.get("url")) if isinstance(ds, dict) else None
     if ds_url:
@@ -139,7 +140,7 @@ def details_block(ctx: Ctx, item: dict, review, inlined: set[str]) -> str:
         lines += ["_No rendered images for this item._", ""]
 
     if ir.get("summary"):
-        lines += [f"**Review ({VERDICT_TEXT[v]}):** {md_block(ir.get('summary'), 800)}", ""]
+        lines += [f"**Review ({VERDICT_TEXT[v]}):** {prose(ir.get('summary'), 800)}", ""]
     fs = findings_of(ir)
     for f in fs[:25]:
         lines += finding_line(ctx, f, " 💬" if finding_key(f) in inlined else "", item)
@@ -149,10 +150,10 @@ def details_block(ctx: Ctx, item: dict, review, inlined: set[str]) -> str:
     failed = [c for c in checks if isinstance(c, dict) and c.get("result") == "fail"]
     if failed:
         lines.append("")
-        lines.append("Failed checks: " + "; ".join(md_inline(c.get("name"), 80) for c in failed[:10]))
+        lines.append("Failed checks: " + "; ".join(plain(c.get("name"), 80) for c in failed[:10]))
     warns = item.get("warnings") if isinstance(item.get("warnings"), list) else []
     if warns:
-        lines += ["", "<sub>Render warnings: " + "; ".join(md_inline(w, 150) for w in warns[:5]) + "</sub>"]
+        lines += ["", "<sub>Render warnings: " + "; ".join(prose(w, 150) for w in warns[:5]) + "</sub>"]
     lines += ["", "</details>", ""]
     return "\n".join(lines)
 
@@ -164,17 +165,17 @@ def reencoded_section(ctx: Ctx, manifest: dict) -> list[str]:
     if not items and not notes:
         return []
     title = reencoded_summary(manifest) or "Library files re-saved by a newer KiCad"
-    lines = ["", f"<details><summary>♻️ {md_inline(title, 120)}</summary>", ""]
-    lines += [f"- {md_inline(n, 300)}" for n in notes[:20]]
+    lines = ["", f"<details><summary>♻️ {plain(title, 120)}</summary>", ""]
+    lines += fitting([f"- {prose(n, 300)}" for n in notes], MAX_PART // 2, "- … {n} more")
     if notes:
         lines.append("")
-    for i in items[:50]:
+    parts = []
+    for i in items:
         slug = safe_slug(i.get("slug"))
-        name = md_inline(item_label(i), 100)
+        name = plain(item_label(i), 100)
         comp = f"[{name}]({ctx.viewer}#{slug})" if slug else name
-        lines.append(f"- {comp} <sub>{md_inline(i.get('kind'), 20)}</sub>: {md_inline(reencode_explanation(i), 200)}")
-    if len(items) > 50:
-        lines.append(f"- … {len(items) - 50} more in the viewer")
+        parts.append(f"- {comp} <sub>{plain(i.get('kind'), 20)}</sub>: {prose(reencode_explanation(i), 200)}")
+    lines += fitting(parts, MAX_PART, "- … {n} more in the viewer")
     ref = all(isinstance(i.get("reencode"), dict) and i["reencode"].get("method") == "reference-upgrade"
               for i in items)
     lines += ["", ("Each of these is identical to KiCad's own upgrade of the base version. " if items and ref else
@@ -199,13 +200,13 @@ def finding_line(ctx: "Ctx", f: dict, tag: str = "", item: dict | None = None) -
     if fpath and exact:
         where = f" ([L{fline}]({ctx.blob(fpath, fline)}))"
     elif fpath and item and item.get("status") != "deleted":   # no line: link the item's start
-        where = f" ([{md_code(fpath.rsplit('/', 1)[-1], 100)}]({ctx.blob(fpath, fline)}))"
+        where = f" ([{code(fpath.rsplit('/', 1)[-1], 100)}]({ctx.blob(fpath, fline)}))"
     elif fpath:
-        where = f" ({md_code(fpath, 100)})"
-    msg = md_block(f.get("message"), 600).replace("\n", " ")
-    out = [f"- {SEVERITY_ICON[sev]} **{sev}** · {md_inline(f.get('category'), 30)}{where}{tag} — {msg}"]
+        where = f" ({code(fpath, 100)})"
+    msg = prose(f.get("message"), 600)
+    out = [f"- {SEVERITY_ICON[sev]} **{sev}** · {plain(f.get('category'), 30)}{where}{tag} — {msg}"]
     if f.get("suggestion"):
-        out.append(f"  - _Suggestion:_ {md_block(f.get('suggestion'), 400).replace(chr(10), ' ')}")
+        out.append(f"  - _Suggestion:_ {prose(f.get('suggestion'), 400)}")
     return out
 
 
@@ -213,12 +214,7 @@ def pr_level_section(ctx: "Ctx", review) -> list[str]:
     fs = pr_findings_of(review)
     if not fs:
         return []
-    lines = ["", "### PR-level findings", ""]
-    for f in fs[:20]:
-        lines += finding_line(ctx, f)
-    if len(fs) > 20:
-        lines.append(f"- … {len(fs) - 20} more in the viewer")
-    return lines
+    return ["", "### PR-level findings", ""] + fitting(["\n".join(finding_line(ctx, f)) for f in fs], MAX_PART, "- … {n} more in the viewer")
 
 
 def sort_key(item: dict, review):
@@ -238,7 +234,7 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
     kinds = {}
     for i in items:
         kinds[i.get("kind")] = kinds.get(i.get("kind"), 0) + 1
-    what = ", ".join(f"{c} {md_inline(k, 20)}{'s' if c > 1 else ''}" for k, c in sorted(kinds.items(), key=str))
+    what = ", ".join(f"{c} {plain(k, 20)}{'s' if c > 1 else ''}" for k, c in sorted(kinds.items(), key=str)[:5])
     links = [f"**[🔎 Open the interactive viewer]({ctx.viewer})**"]
     if report_url:
         links.append(f"[📄 HTML report (single file, no JS)]({report_url})")
@@ -247,29 +243,30 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
     if run_url:
         links.append(f"[workflow run]({run_url})")
     head += [" · ".join(links), "",
-             f"{n} changed component{'s' if n != 1 else ''} ({what or 'none'}) at {md_code(ctx.head_sha[:10])}. "
+             f"{n} changed component{'s' if n != 1 else ''} ({what or 'none'}) at {code(ctx.head_sha[:10])}. "
              f"Overall verdict: **{VERDICT_TEXT[ov] if ov else 'not reviewed'}**."
-             + (f" Not counted: {md_inline(reencoded_summary(manifest), 120)}." if manifest.get("reencoded_items") else "")
+             + (f" Not counted: {plain(reencoded_summary(manifest), 120)}." if manifest.get("reencoded_items") else "")
              + (f" {n_inline} finding{'s' if n_inline != 1 else ''} posted as inline review comments." if n_inline else ""),
              ""]
     if note:
-        head += [f"> {md_inline(note, 300)}", ""]
+        head += [f"> {plain(note, 300)}", ""]
     if review and review.get("summary_markdown"):
-        head += [md_block(review.get("summary_markdown"), 3000), ""]
+        text = prose(review.get("summary_markdown"), 3000)
+        head += [text if len(text) <= MAX_PART else prose(review.get("summary_markdown"), 400), ""]
 
     table = ["| | Component | Kind | Change | Verdict | Findings |", "|---|---|---|---|---|---|"]
     table_len = 0
     for n_rows, i in enumerate(items):
-        if table_len > MAX_COMMENT // 2:
+        if table_len > MAX_COMMENT * 2 // 5:
             table.append(f"| | _… {len(items) - n_rows} more: see the viewer_ | | | | |")
             break
         slug = safe_slug(i.get("slug"))
         ir = item_review(review, i.get("id"))
         v = verdict_of(ir)
-        name = md_inline(item_label(i), 100)
+        name = plain(item_label(i), 100)
         comp = f"[{name}]({ctx.viewer}#{slug})" if slug else name
-        table.append(f"| {VERDICT_ICON[v]} | {comp} | {md_inline(i.get('kind'), 20)} | "
-                     f"{STATUS_TEXT.get(i.get('status'), md_inline(i.get('status'), 20))} | "
+        table.append(f"| {VERDICT_ICON[v]} | {comp} | {plain(i.get('kind'), 20)} | "
+                     f"{STATUS_TEXT.get(i.get('status'), plain(i.get('status'), 20))} | "
                      f"{VERDICT_TEXT[v]}{f'<br>⚠️ {KLC_NOT_CHECKED}' if klc_not_checked(ir) else ''} | "
                      f"{top_findings_cell(findings_of(ir))} |")
         table_len += len(table[-1])
@@ -277,7 +274,7 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
         table = ["_No footprint or symbol changes were found in this PR._"]
     table += reencoded_section(ctx, manifest)
 
-    generator = md_inline(generator_of(review), 60)
+    generator = plain(generator_of(review), 60)
     foot = [""]
     foot.append("<sub>Generated by the component-review workflow"
                 + (f" ({generator})" if generator else "")

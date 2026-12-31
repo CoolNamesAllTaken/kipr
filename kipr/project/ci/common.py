@@ -1,46 +1,21 @@
 """Shared helpers for the project-review CI tools.
 
 In the privileged publish job, project-review.json comes from a pull-request run and is
-UNTRUSTED: every value is type-checked here and every string is escaped (kipr.library.ci.common's
-md_* helpers: no raw HTML, @-mentions or remote images) before it reaches markdown or the API.
+UNTRUSTED: every value is type-checked here and every string is escaped (code() and plain() of
+kipr.library.ci.common: no markup, links, mentions or issue references) before it reaches markdown or the API.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from kipr.library.ci.common import (SHA_RE, GitHub, check_repo, check_sha, load_json, log, md_inline,  # noqa: F401
+from kipr.library.ci.common import (SHA_RE, GitHub, check_repo, check_sha, code, load_json, log, plain,  # noqa: F401
                                     parse_pr_number, safe_http_url, safe_repo_path, truncate, write_outputs)
 
 MARKER = "<!-- kipr-project-review -->"
 CHECK_KINDS = ("erc", "drc")
 STATUSES = ("added", "removed", "modified", "unchanged")
 SEVERITY_ICON = {"error": "🔴", "warning": "🟠"}
-
-
-# what markdown or GitHub gives a meaning to: written as character references it stays a character
-_MARKUP = re.compile(r"[&<>\\`*~\[\]|#@]|(?<!\w)_|_(?!\w)|:(?=/)|(?<=mailto):|(?<=xmpp):", re.I)  # an _ within a word is only that
-
-
-def _characters(v, maxlen: int) -> str:
-    s = truncate(re.sub(r"\s+", " ", str(v if v is not None else "")).strip(), maxlen)
-    s = _MARKUP.sub(lambda m: f"&#{ord(m.group())};", s)
-    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;&#8203;", s)  # GitHub makes a link of an e-mail address, also in <code>,
-    return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # and of a bare www.
-
-
-def code(v, maxlen: int = 120) -> str:
-    """A name or a text of the design as <code>: one line, no markup, no links, and GitHub looks for neither
-    mentions nor issue numbers inside (a markdown code span would keep `<` and `|`)."""
-    s = _characters(v, maxlen)
-    return f"<code>{s}</code>" if s else ""
-
-
-def plain(v, maxlen: int = 200) -> str:
-    """Untrusted words in the running text: as code(), with a zero-width space after @ and # and in GH-1, for
-    GitHub resolves mentions and issue numbers in the finished page, where a character reference is the character."""
-    s = _characters(v, maxlen).replace("&#64;&#8203;", "&#64;").replace("&#64;", "&#64;&#8203;").replace("&#35;", "&#35;&#8203;")
-    return re.sub(r"\bGH-(?=\d)", "GH-&#8203;", s, flags=re.I)
 
 
 def d(v) -> dict:

@@ -112,44 +112,82 @@ def safe_http_url(value) -> str | None:
 
 # --------------------------------------------------------------------------- markdown escaping
 
-_WS_RE = re.compile(r"\s+")
-_MENTION_RE = re.compile(r"@(?=[A-Za-z0-9])")
+# Every text of a pull request's files that goes into a comment, for the library review and the project review
+# (kipr.project.ci), passes through code(), plain() or prose(). GitHub works in two steps: markdown, then links for
+# mentions, issues, commits and math in the finished page, where a character reference is the character again.
 
-
-def _escape_common(s: str) -> str:
-    s = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    s = _MENTION_RE.sub("&#64;", s)          # no @-mentions / team pings
-    s = s.replace("![", "!&#91;")             # no remote images from untrusted text
-    return s
+# what markdown gives a meaning to: written as character references it stays a character
+_MARKUP = re.compile(r"[&<>\\`*~\[\]|#@]|(?<!\w)_|_(?!\w)|:(?=/)|(?<=mailto):|(?<=xmpp):", re.I)  # an _ within a word is only that
+ZWSP = "&#8203;"  # a zero-width space: what stands on both sides of it is not read as one
 
 
 def truncate(s: str, n: int) -> str:
     return s if len(s) <= n else s[: max(0, n - 1)].rstrip() + "…"
 
 
-def md_inline(value, maxlen: int = 200) -> str:
-    """One line of untrusted text, safe inside a markdown table cell."""
-    if value is None:
-        return ""
-    s = _WS_RE.sub(" ", str(value)).strip()
-    s = truncate(s, maxlen)
-    s = _escape_common(s)
-    return s.replace("|", "\\|")
+def _one_line(v) -> str:
+    return re.sub(r"\s+", " ", str(v if v is not None else "")).strip()
 
 
-def md_block(value, maxlen: int = 2000) -> str:
-    """Multi-line untrusted markdown: keeps formatting, drops raw HTML, mentions and images."""
-    if value is None:
-        return ""
-    s = str(value).replace("\r\n", "\n").replace("\r", "\n").strip()
-    s = truncate(s, maxlen)
-    return _escape_common(s)
+def _characters(s: str) -> str:
+    s = _MARKUP.sub(lambda m: f"&#{ord(m.group())};", s)
+    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;" + ZWSP, s)  # GitHub makes a link of an e-mail address, also in <code>,
+    return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # and of a bare www.
 
 
-def md_code(value, maxlen: int = 120) -> str:
-    """Inline code span for identifiers (names, paths)."""
-    s = truncate(_WS_RE.sub(" ", str(value or "")).strip(), maxlen).replace("`", "'")
-    return f"`{s}`" if s else ""
+def code(v, maxlen: int = 120) -> str:
+    """A name or a text of the design as <code>: one line, no markup, no links, and GitHub looks for neither
+    mentions nor issue numbers inside (a markdown code span would keep `<` and `|`)."""
+    s = _characters(truncate(_one_line(v), maxlen))
+    return f"<code>{s}</code>" if s else ""
+
+
+def _words(s: str) -> str:
+    # commit hashes first, while there are no character references with digits in them
+    s = re.sub(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])", lambda m: "\0".join(re.findall(".{1,6}", m.group())), s, flags=re.I)
+    s = _characters(s).replace("$", "<span>$</span>").replace("&#64;" + ZWSP, "&#64;")
+    s = s.replace("&#64;", "&#64;" + ZWSP).replace("&#35;", "&#35;" + ZWSP)
+    s = re.sub(r"\b(GH-)(?=\d)", "\\1\0", s, flags=re.I)
+    s = re.sub(r"/(issues?|pulls?|discussions)/(?=\d)", "/\\1/\0", s, flags=re.I)
+    return s.replace("\0", ZWSP)
+
+
+def plain(v, maxlen: int = 200) -> str:
+    """Untrusted words in the running text, on one line, safe in a table cell and in a link's text: as code(), with
+    a zero-width space where GitHub would make a mention, an issue or a commit of them, and every $ by itself (two make a
+    formula)."""
+    return _words(truncate(_one_line(str(v if v is not None else "").replace("\0", "")), maxlen))
+
+
+def fitting(lines: list[str], room: int, more: str) -> list[str]:
+    """The first lines that fit in `room` characters together; `more` ("- {n} more …") says how many are left out."""
+    out, used = [], 0
+    for i, line in enumerate(lines):
+        used += len(line) + 1
+        if used > room:
+            return out + [more.format(n=len(lines) - i)]
+        out.append(line)
+    return out
+
+
+# the markdown that kipr's own checks write into a finding: `code`, **bold** and the link to a KLC rule
+_OURS = re.compile(r"`([^`]+)`|\*\*([^*`]+)\*\*|\[([A-Z]\d+\.\d+)\]\((https://klc\.kicad\.org/[A-Za-z0-9./_-]*)\)")
+
+
+def prose(v, maxlen: int = 2000) -> str:
+    """The message of a finding: our own markdown keeps its look, everything around and inside it is plain() or
+    code(). One paragraph, its line breaks as <br>, so that no line can begin a heading, a list or a table."""
+    s = truncate(str(v if v is not None else "").replace("\0", "").strip(), maxlen)
+    out = []
+    for line in (_one_line(x) for x in s.splitlines()):
+        done, at = "", 0
+        for m in _OURS.finditer(line):
+            span, bold, rule, url = m.groups()
+            done += _words(line[at:m.start()]) + (code(span, maxlen) if span else f"<b>{_words(bold)}</b>" if bold else f"[{rule}]({url})")
+            at = m.end()
+        if done or line:
+            out.append(done + _words(line[at:]))
+    return "<br>".join(out)
 
 
 # --------------------------------------------------------------------------- data loading

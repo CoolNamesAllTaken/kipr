@@ -66,7 +66,7 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
     if kicad:
         foot.append(f"KiCad {kicad}")
     if sha:
-        foot.append(f"kipr project review for {plain(sha[:12], 12)}")
+        foot.append(f"kipr project review for {sha[:12] if SHA_RE.fullmatch(sha) else plain(sha[:12], 12)}")  # GitHub links the commit
     if foot:
         lines += ["", f"<sub>{' · '.join(foot)}</sub>"]
     if sha and marker and SHA_RE.fullmatch(sha):
