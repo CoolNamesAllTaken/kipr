@@ -124,6 +124,19 @@ class ScreenshotTests(unittest.TestCase):
     def test_rendered_file(self):
         self.check(rendered_site(), "rendered-file", "--mode", "file")
 
+    def test_missing_file_is_a_problem(self):
+        """A picture the page can't load turns the check red."""
+        site = _tmp / "mock-broken"
+        shutil.copytree(mock_site(), site)
+        gone = sorted(site.glob("items/*/head_F.Cu.svg"))[0]
+        gone.unlink()
+        r = run_tool("screenshot.py", "--site", str(site), "--shots", str(shots_dir("mock-broken")), "--no-3d")
+        self.assertEqual(r.returncode, 1, r.stdout[-4000:] + r.stderr[-4000:])
+        problems = [line for line in r.stdout.splitlines() if line.startswith("PROBLEM")]
+        self.assertTrue(problems and all("404" in p for p in problems), problems)
+        self.assertTrue(any("HTTP 404: http://127.0.0.1" in p and p.endswith(f"{gone.parent.name}/{gone.name}")
+                            for p in problems), problems)
+
     def test_stage_fills_window(self):
         r = run_tool("stage_height.py", "--site", str(mock_site()), "--shots", str(shots_dir("stage-height")))
         self.assertEqual(r.returncode, 0, r.stdout[-4000:] + r.stderr[-4000:])

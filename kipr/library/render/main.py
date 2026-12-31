@@ -21,7 +21,7 @@ import tempfile
 import time
 import traceback
 
-from kipr.common import git as gitmod
+from kipr.common import git as gitmod, slimstep
 from boarddd.io.kicad.sexpr import dumps, parse
 
 from .. import layout as layoutmod
@@ -31,6 +31,7 @@ from boarddd.render import symbol as symmod
 
 MODEL_EXTS = (".step", ".stp", ".wrl", ".STEP", ".STP", ".WRL")
 URL_RE = re.compile(r"https?://[^\s\"'<>)]+")
+SLIM_ABOVE = 1024 * 1024  # bytes: STEP models above this are stored small in OUT (kipr.common.slimstep)
 NOT_LOCAL_VARS = re.compile(r"^\$\{(KICAD\d*_3DMODEL_DIR|KISYS3DMOD|KICAD\d*_3RD_PARTY)\}")
 
 
@@ -680,6 +681,8 @@ class Renderer:
         self._model_n += 1
         dst = os.path.join(d, f"model_{self._model_n}{ext or '.step'}")
         shutil.copyfile(local, dst)
+        if ext != ".wrl" and os.path.getsize(dst) > SLIM_ABOVE:
+            slimstep.slim(dst, films=False)
         seen[h] = rel(dst)
         return seen[h]
 
