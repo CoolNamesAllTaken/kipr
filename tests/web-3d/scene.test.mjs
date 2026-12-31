@@ -56,6 +56,25 @@ for (const [slug, method] of [['demo', 'name'], ['big', 'name'], ['unnamed', 'po
   });
 }
 
+test('renumbered parts: the base model is matched under the base\'s references', async () => {
+  const project = structuredClone(review(MOCK).projects.find((p) => p.slug === 'demo'));
+  const parts = project.pcba3d.components;
+  const [a, b, c] = parts.filter((x) => x.base?.model && x.head?.model && x.status === 'unchanged');
+  const was = { [a.ref]: a.base, [b.ref]: b.base, [c.ref]: c.base };
+  // the base file calls them as before; head swapped the first two and renumbered the third
+  const [refA, refB, refC] = [a.ref, b.ref, c.ref];
+  a.ref = refB; a.base = { ...a.base, ref: refA }; b.ref = refA; b.base = { ...b.base, ref: refB }; c.ref = 'X99'; c.base = { ...c.base, ref: refC };
+  const s = await side(MOCK, project, 'base');
+  assert.equal(s.report.method, 'name');
+  for (const [now, before] of [[refB, refA], [refA, refB], ['X99', refC]]) {
+    const e = s.comps.get(now);
+    const p = e.objects[0].getWorldPosition(e.box.min.clone());
+    assert.ok(Math.hypot(p.x - was[before].x, p.y + was[before].y) < 0.01, `${before}, now ${now}: at ${p.x},${p.y}, not ${was[before].x},${-was[before].y}`);
+    assert.equal(e.component.ref, now);
+    assert.ok(e.meshes.every((m) => m.userData.ref === now));
+  }
+});
+
 test('mock newboard: no base side at all', async () => {
   const project = review(MOCK).projects.find((p) => p.slug === 'newboard');
   assert.equal(project.pcba3d.base, null);

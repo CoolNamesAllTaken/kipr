@@ -503,13 +503,13 @@ export function createLayoutView(project, container, ctx) {
       return;
     }
     if (net) { net = null; ctx.setNote?.(null); await setMode(mode); if (destroyed || token !== selectToken) return; }
-    const at = (s) => (shownSides().includes(s) && entry?.sides[s]?.board) || null;
-    const boxes = { base: at('base')?.box, head: at('head')?.box };
-    const place = at('head') || at('base');
+    const at = (s) => (shownSides().includes(s) && entry?.sides[s]?.boards) || []; // a reference used twice: both
+    const boxes = (s) => at(s).map((b) => b.box).filter(Boolean);
+    const faces = [...at('head'), ...at('base')].map((b) => b.side);
     // a part on the other side of the board: turn it over
-    if (move && place && !solo && view !== 'layers' && view !== place.side) { setView(place.side); pushRoute(); }
-    stage.setFocus(entry && place ? { base: boxes.base ? [boxes.base] : [], head: boxes.head ? [boxes.head] : [], label: entry.id } : null);
-    const all = union([boxes.base, boxes.head]);
+    if (move && faces.length && !solo && view !== 'layers' && !faces.includes(view)) { setView(faces[0]); pushRoute(); }
+    stage.setFocus(faces.length ? { base: boxes('base'), head: boxes('head'), label: entry.id } : null);
+    const all = union([...boxes('base'), ...boxes('head')]);
     if (move && all) stage.zoomTo(grow(all, Math.max(2, Math.max(all.w, all.h) * 0.6)));
   }
   const stopSelection = onSelection(() => { applySelection(); });

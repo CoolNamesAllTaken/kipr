@@ -77,7 +77,7 @@ export function createPcba3dView(project, container, ctx) {
     const entry = foundEntry(found, sel);
     if (sel?.kind !== 'net') {
       if (shownNet) { handle.setNet(null); shownNet = null; ctx.setNote?.(null); }
-      if (sel && entry && Object.values(entry.sides).some((s) => s?.board)) handle.focus(sel.id, { frame: move });
+      if (sel && entry && Object.values(entry.sides).some((s) => s?.boards.length)) handle.focus(sel.id, { frame: move });
       else handle.clearSelection();
       return;
     }

@@ -1,12 +1,14 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,3d]                                   (OUT: make_mock.py --site)
+//                   [--only version,find,names,3d]                             (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
 //   other side of the board turned up, "only in head" said; a net is drawn and the rest dimmed, in every compare
 //   mode; a click on copper, a part, a wire, a symbol; on to the right sheet, through a net's places, and back.
+// names: base and head of one drawing with other names: a renumbered part and a renamed net are each version's own in
+//   the search, the outline, the line and the copper, in 2D and 3D; a reference used twice; a net no pad is on.
 // 3d: Overlay and Changes keep the board's soldermask; Soldermask off shows bare copper (mask=0 in the URL); a
 //   part (also one without a 3D model) is framed on its side of the board, a net is drawn on it, a click finds it.
 import fs from 'node:fs';
@@ -112,6 +114,12 @@ await part('version', async () => {
   await page.locator('.item-link', { hasText: 'demo_board' }).click();
   await settle(page);
   same(await pressed(), 'Base', 'back at a board with both: the choice is still there');
+  await page.locator('.item-link', { hasText: 'sensor_breakout' }).click();
+  await settle(page);
+  same([await pressed(), q().get('ver')], ['Head', null], 'an added board: its address does not name a version it does not have');
+  await open('#/p/sensor_breakout/layout?ver=base');
+  same([await pressed(), q().get('ver')], ['Head', null], 'an added board: nor after a link that does');
+  await open(`${P}/layout?ver=base`);
   await version('both');
   same([await panes(), q().get('ver'), q().get('mode')], [['base', 'head'], null, 'side'], 'compare again, in the mode it was');
 });
@@ -208,13 +216,99 @@ await part('find', async () => {
   same(await bar(), null, 'another project: nothing selected');
 });
 
-await part('3d', async () => {
-  const ready = async () => {
-    await page.waitForFunction(() => document.querySelector('.pcba3d-host')?.dataset.ready !== undefined, null, { timeout: 120000 });
-    await page.waitForTimeout(300);
-    await page.waitForFunction(() => document.querySelector('.kp3d')?.dataset.painting !== '1', null, { timeout: 60000 });
-    await page.waitForTimeout(700);
+const ready = async () => {
+  await page.waitForFunction(() => document.querySelector('.pcba3d-host')?.dataset.ready !== undefined, null, { timeout: 120000 });
+  await page.waitForTimeout(300);
+  await page.waitForFunction(() => document.querySelector('.kp3d')?.dataset.painting !== '1', null, { timeout: 60000 });
+  await page.waitForTimeout(700);
+};
+
+await part('names', async () => {
+  const N = '#/p/renumbered';
+  /** Per pane the outlined boxes' middles, KiCad mm. */
+  const at = () => page.locator('.bd2-pane').evaluateAll((ps) => ps.map((p) => [...p.querySelectorAll('.focus-box')].map((r) => {
+    const n = (k) => Number(r.getAttribute(k));
+    return [Math.round(n('x') + n('width') / 2), Math.round(-(n('y') + n('height') / 2))];
+  })));
+  await open(`${N}/layout?view=top&mode=side&ver=base`);
+  await find('r1'); // in base at (130, 80), 10k; head calls that one R2, and its R1 is at (130, 84), 22k
+  same(await at(), [[[130, 80]]], 'R1 in base: the part the base calls R1');
+  check(/Part R1 R2 in head 10k/.test(await bar()), `R1 in base: its own value, and its name in head: ${await bar()}`);
+  await version('head');
+  same(await at(), [[[130, 84]]], 'R1 in head: the part head calls R1');
+  check(/Part R1 R2 in base 22k/.test(await bar()), `R1 in head: ${await bar()}`);
+  await version('both');
+  same(await at(), [[[130, 80]], [[130, 84]]], 'R1 compared: each version its own');
+  await version('base');
+  await find('c1');
+  same(await at(), [[[130, 88]]], 'C1 is found in base, where it has that name');
+  await clickAt(130, 88);
+  same(q().get('part'), 'C1', 'a click in base selects it by the name it has there');
+  await version('head');
+  check(/C1 is called C7 in head\./.test(await bar()), `C1 in head: what it is called: ${await bar()}`);
+  await shot('names-renumbered');
+
+  await version('both');
+  await find('/data');
+  await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
+  await settle(page);
+  same([await drawn(AMBER), await drawn(AMBER, 1) > 100], [0, true], 'a renamed net: its new name in head only');
+  await find('/sda');
+  same([await drawn(AMBER) > 100, await drawn(AMBER, 1)], [true, 0], 'a renamed net: its old name in base only, though the layer is unchanged');
+  await version('base');
+  check(await drawn(AMBER) > 100 && !/no copper/.test(await bar()), `/SDA in base: ${await bar()}`);
+
+  await version('both');
+  await find('d1');
+  same(await at(), [[[112, 76], [145, 78]], [[112, 76], [145, 78]]], 'D1 on two footprints: both outlined');
+  check(/Part D1 LED .* 2 on the board/.test(await bar()), `D1: said to be there twice: ${await bar()}`);
+  await find('d1·1');
+  same(await at(), [[[145, 78]], [[145, 78]]], 'D1·1: that one alone');
+  await page.keyboard.press('Escape');
+  await clickAt(145, 78); // zoomed in there: between its pads
+  same(q().get('part'), 'D1·1', 'a click selects the one that is there');
+  await find('/guard');
+  check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await drawn(AMBER) > 100, `a net no pad is on is found and drawn: ${await bar()}`);
+  await tab('checks');
+  await page.keyboard.press('/');
+  same(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Filter projects', 'ERC/DRC: / goes to the project filter');
+  await tab('layout');
+  await page.keyboard.press('/');
+  same(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Find part or net', 'layout: / goes to the search');
+  await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+
+  if (!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) { console.log(`select (${a.browser}): no WebGL2 here, 3D not tried`); return; }
+  /** Middle of the amber part on the canvas (the board from above, the same frame each time), shares of its size. */
+  const amber = async () => {
+    const png = (await page.locator('.kp3d-stage canvas').screenshot({ timeout: 60000 })).toString('base64');
+    return page.evaluate(async (b64) => {
+      const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], { type: 'image/png' }));
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let n = 0; let sx = 0; let sy = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] > 190 && d[i + 1] > 110 && d[i + 1] < 200 && d[i + 2] < 60) { n++; sx += (i / 4) % c.width; sy += Math.floor(i / 4 / c.width); }
+      return n ? { n, x: +(sx / n / c.width).toFixed(3), y: +(sy / n / c.height).toFixed(3) } : { n };
+    }, png);
   };
+  const above = async (v, ref) => { await open(`${N}/pcba3d?ver=${v}&part=${ref}`); await ready(); await page.locator('.kp3d-toolbar button', { hasText: /^Top$/ }).click(); await page.waitForTimeout(500); return amber(); };
+  const [b1, b2, h1, h2] = [await above('base', 'R1'), await above('base', 'R2'), await above('head', 'R1'), await above('head', 'R2')];
+  await shot('names-3d');
+  const near = (p, o) => p.n > 20 && o.n > 20 && Math.abs(p.x - o.x) < 0.01 && Math.abs(p.y - o.y) < 0.01;
+  check(near(b1, h2) && near(b2, h1), `3D: base's R1 is where head has R2, and the other way round ${JSON.stringify({ b1, b2, h1, h2 })}`);
+  const [bc, hc] = [await above('base', 'C1'), await above('head', 'C7')];
+  check(near(bc, hc), `3D: C1 in base is the part head calls C7 ${JSON.stringify({ bc, hc })}`);
+  check(b2.y - b1.y > 0.03, `3D: R1 is above R2 in base ${JSON.stringify({ b1, b2 })}`);
+
+  const mask = page.locator('input[data-toggle="mask"]');
+  same(await mask.isEnabled(), true, '3D: Soldermask can be switched on the board from the gerbers');
+  await page.locator('.kp3d-board-source button', { hasText: 'GLB' }).click();
+  same([await mask.isEnabled(), await page.locator('button[data-toggle="paste"]').isEnabled()], [false, false], '3D: not on the GLB\'s board, which has none (nor paste)');
+  await page.locator('.kp3d-board-source button', { hasText: 'Fab' }).click();
+  same(await mask.isEnabled(), true, '3D: and again on the board from the gerbers');
+});
+
+await part('3d', async () => {
   /** Colours of the board on show, seen from above: shares of green (mask), laminate and amber pixels. */
   const look = async () => {
     const png = (await page.locator('.kp3d-stage canvas').screenshot({ timeout: 60000 })).toString('base64');

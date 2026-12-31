@@ -343,6 +343,15 @@ export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55 } =
 
 // --- a project's copper
 
+/** Whether two copper gerbers are the same but for the header's dates and project revision: objects, nets and parts. */
+export function sameCopper(a, b) {
+  if (a === b) return true;
+  const cut = (t) => { const i = t.search(/%MO(MM|IN)\*%/); return i < 0 ? 0 : i; }; // KiCad's header ends with the unit
+  const [i, j] = [cut(a), cut(b)];
+  const head = (t) => t.replace(/%TF[^%]*%|G04[^*]*\*/g, '').replace(/\s+/g, '');
+  return a.length - i === b.length - j && head(a.slice(0, i)) === head(b.slice(0, j)) && a.slice(i) === b.slice(j);
+}
+
 /**
  * The copper of a project's layers, parsed when first asked for and kept.
  *   layers      the contract's pcb.layers
@@ -353,12 +362,7 @@ export function createCopper(layers, read) {
   const cache = new Map();
   const pathOf = (l, side) => (typeof l[side]?.gerber === 'string' ? l[side].gerber : null);
 
-  /** {items, nets: Map, parts: Map} of one layer on a side; empty when the side has no such layer. */
-  function layer(l, side) {
-    // an unchanged layer is read once for both sides
-    const from = l.status === 'unchanged' && pathOf(l, 'head') ? 'head' : side;
-    const path = pathOf(l, side) && pathOf(l, from);
-    if (!path) return Promise.resolve({ items: [], nets: new Map(), parts: new Map() });
+  function parsed(path) {
     if (!cache.has(path)) {
       const p = Promise.resolve(read(path)).then(async (text) => {
         await new Promise((r) => { setTimeout(r); }); // big boards: let the page draw between layers
@@ -369,6 +373,26 @@ export function createCopper(layers, read) {
       cache.set(path, p);
     }
     return cache.get(path);
+  }
+
+  /** The file to read a side's layer from. "unchanged" means the same drawing: its nets and parts may have
+   * other names. Only when those are the same too, head's file stands for both and is parsed once. */
+  const shared = new Map();
+  function fileOf(l, side) {
+    const [own, head] = [pathOf(l, side), pathOf(l, 'head')];
+    if (side === 'head' || !own || !head || l.status !== 'unchanged') return Promise.resolve(own);
+    if (!shared.has(own)) {
+      const p = Promise.all([read(own), read(head)]).then(([b, h]) => (sameCopper(b, h) ? head : own));
+      p.catch(() => shared.delete(own));
+      shared.set(own, p);
+    }
+    return shared.get(own);
+  }
+
+  /** {items, nets: Map, parts: Map} of one layer on a side; empty when the side has no such layer. */
+  async function layer(l, side) {
+    const path = await fileOf(l, side);
+    return path ? parsed(path) : { items: [], nets: new Map(), parts: new Map() };
   }
 
   return {

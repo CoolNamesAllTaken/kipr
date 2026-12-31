@@ -82,6 +82,7 @@ input[type="search"] { width: 100%; padding: 6px 8px; border: 1px solid var(--bo
 .badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 11px; font-weight: 600; line-height: 18px; border: 1px solid transparent; white-space: nowrap; text-transform: lowercase; }
 .status-added, .status-fixed { background: var(--add-bg); color: var(--add); }
 .status-modified, .status-changed, .status-moved, .status-rotated, .status-renamed { background: var(--chg-bg); color: var(--warn); }
+.badge.as-is { text-transform: none; }
 .badge.quiet-moved { background: none; color: var(--muted); border: 1px dashed var(--border); }
 .smart-toggle { display: inline-flex; align-items: center; gap: 4px; }
 .smart-toggle svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }

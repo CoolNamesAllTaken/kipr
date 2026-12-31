@@ -88,13 +88,17 @@ export async function boardHit({ copper, found, side, layers, world, kicad, slac
     if (hit && hit.kind !== 'zone') return { kind: 'net', id: hit.net };
     zone = zone || hit;
   }
-  let part = null; let area = Infinity;
+  let part = null; let area = Infinity; let copies = Infinity;
   for (const p of found?.parts.values() || []) {
-    const b = p.sides[side]?.board;
-    if (!b?.box || !faces.includes(b.side)) continue;
-    const { x, y, w, h } = b.box;
-    if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h || w * h >= area) continue;
-    part = p; area = w * h;
+    const boards = p.sides[side]?.boards || [];
+    for (const b of boards) {
+      if (!b.box || !faces.includes(b.side)) continue;
+      const { x, y, w, h } = b.box;
+      if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
+      // the smaller part; of a reference used more than once the copy that was clicked, not all of them
+      if (w * h > area || (w * h === area && boards.length >= copies)) continue;
+      part = p; area = w * h; copies = boards.length;
+    }
   }
   if (part) return { kind: 'part', id: part.id };
   return zone ? { kind: 'net', id: zone.net } : null;

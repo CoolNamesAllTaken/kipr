@@ -10,6 +10,8 @@
 
 import { loadGLB, prepareModel, boardKindFromName, disposeObject } from '../vendor/boarddd/src/models/index.js';
 
+import { sideRef, sideDesignator } from './diff.js';
+
 export { fetchBytes } from './assets.js';
 export { boardKindFromName, disposeObject };
 
@@ -25,12 +27,14 @@ export function parseGlb(buffer) {
  *   board       the contract's pcb.board, or null (used for the unit check and as a fallback origin)
  *   frame       pcba3d.frame ({units, up}) if the backend states it; measured otherwise
  * Returns boarddd's prepareModel() result ({root, parts, comps, loose, meshes, report, boardBox,
- * bounds, ...}) with each comps entry's `component` the contract component, and boardMidZ.
+ * bounds, ...}) with each comps entry's `component` the contract component, and boardMidZ. The model names
+ * its parts by this side's references, which another side may have given to other parts: `comps` and the
+ * meshes' userData.ref go by the component's `key` instead (diff.js normalizeComponents).
  */
 export function prepareSide(model, components, sideName, board = null, frame = null) {
   const mine = components.filter((c) => c[sideName]);
   // a panel's copies ("R7·2") export under their designator ("R7"): boarddd matches those names to the nearest copy
-  const placements = mine.map((c) => ({ ref: c.ref, name: typeof c.designator === 'string' ? c.designator : undefined, x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
+  const placements = mine.map((c) => ({ ref: sideRef(c, sideName), name: sideDesignator(c, sideName), x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
   const side = prepareModel(model, placements, {
     boardSize: board?.size_mm || null,
     boardOrigin: board?.origin_mm || null,
@@ -38,8 +42,13 @@ export function prepareSide(model, components, sideName, board = null, frame = n
     up: frame?.up ? String(frame.up).replace('+', '') : null,
   });
   side.root.name = `pcba3d-${sideName}`;
-  const byRef = new Map(mine.map((c) => [c.ref, c]));
-  for (const entry of side.comps.values()) entry.component = byRef.get(entry.ref);
+  const named = new Map(mine.map((c) => [sideRef(c, sideName), c]));
+  side.comps = new Map([...side.comps.values()].map((entry) => {
+    entry.component = named.get(entry.ref);
+    entry.ref = entry.component.key ?? entry.component.ref;
+    for (const o of [...entry.objects, ...entry.meshes]) o.userData.ref = entry.ref;
+    return [entry.ref, entry];
+  }));
   side.boardMidZ = side.boardBox.isEmpty() ? 0 : (side.boardBox.min.z + side.boardBox.max.z) / 2;
   return side;
 }

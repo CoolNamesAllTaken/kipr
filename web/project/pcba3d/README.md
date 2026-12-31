@@ -10,8 +10,8 @@ const h = await mountPcba3d(el, project, baseUrl, { baseLabel: 'Base · abc123',
 await h.ready;            // GLBs loaded (never rejects; problems are shown in the viewer and in h.errors)
 h.setMode('overlay');     // 'side' | 'overlay' | 'highlight'
 h.setVersion('head');     // 'both' (compared as the mode says) | 'base' | 'head' (that one alone)
-h.setMask(false);         // the board without its soldermask
-h.focus('U3');            // select in the list and both views, frame it (on its side of the board)
+h.setMask(false);         // the board from the gerbers without its soldermask
+h.focus('U3');            // select what each version calls U3 in the list and both views, frame it (on its side of the board)
 h.setNet({ id, base: { top, bottom }, head: { top, bottom } });   // a net's copper: draw(ctx) in mm, y up; null: none
 h.dispose();              // (alias: destroy) frees the WebGL context and empties el
 ```
@@ -43,6 +43,9 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
     where removed and moved parts used to be.
   In both, the board under the parts looks as it does side by side, with the changed copper on top.
 - **One version** (`setVersion`): the base or the head alone, as it is, without the compare modes.
+- **References**: each side goes by its own. A part renumbered between base and head is matched to the base's model under
+  the base's reference, and a selected reference marks what each version calls so. Inside the module a part goes by its
+  `key` (`diff.js`), not by a reference.
 - **Selection**: the part is coloured and boxed; a part without a 3D model gets a box over its footprint. Framing it
   turns the board over when it is on the other side. A selected net is drawn on the dimmed faces and the parts turn faint.
 - **Change markers**: a box in the status colour around every changed part, so a moved 0402 is
@@ -52,7 +55,8 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
   ref, status and base→head for value, footprint, side, position, rotation, model and DNP.
 - **View**: top, bottom and iso presets, fit, and a view cube (click a face). The trackball has
   no poles, so the board turns over freely.
-- **Toggles**: components, board (substrate, mask and copper), soldermask, silk, and markers. An explode
+- **Toggles**: components, board (substrate, mask and copper), soldermask (of the board from the gerbers; the GLB's has
+  none), silk, and markers. An explode
   slider lifts parts and layers off the board.
 - **Loading**: per-side progress bars. If one GLB is missing or broken, the other side still
   works and the error is shown. A project that is added or removed shows one side only.

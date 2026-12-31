@@ -198,7 +198,7 @@ function renderList() {
 function writeShared() { if (state.route.slug && state.project) setRoute({ params: {} }); }
 
 /** What every view's URL carries besides its own state: hidden change boxes, the raw schematic diff, the version, the selection, the soldermask. */
-const sharedParams = () => ({ boxes: boxesParam(), smart: smartParam(), ver: versionParam(), mask: maskParam(), ...selectionParams() });
+const sharedParams = () => ({ boxes: boxesParam(), smart: smartParam(), ver: onlyVersion(state.project) ? null : versionParam(), mask: maskParam(), ...selectionParams() });
 
 function setRoute(partial, replace = true) {
   const cur = state.route;
@@ -235,7 +235,7 @@ function route() {
   state.route = r;
   if (p) rememberRoute(state.tabRoutes, r);
   boxesFromParams(r.params);
-  versionFromParams(r.params);
+  if (!onlyVersion(p)) versionFromParams(r.params); // a project with one version has nothing to choose
   maskFromParams(r.params);
   if (!selectionFromParams(r.params) && p && state.selectedIn && state.selectedIn !== p.slug) select(null); // another project's parts
   if (p) state.selectedIn = p.slug;
@@ -439,7 +439,7 @@ const SHORTCUTS = [
   ['b', 'show / hide the boxes around changes (schematic, layout; Markers in 3D)'],
   ['s', 'schematic: smart diff (items that only moved, same connections, stay quiet) / raw diff'],
   ['t', 'toggle dark / light theme'],
-  ['/', 'find a part or net (BOM, netlist: focus the filter; overview: filter projects)'],
+  ['/', 'find a part or net (schematic, layout, 3D); filter the table (BOM, netlist); filter projects (ERC/DRC, overview)'],
   ['Esc', 'clear the selected part or net and the highlight / close this help'],
   ['?', 'this help'],
 ];
@@ -479,7 +479,8 @@ function onKey(e) {
     if (next) location.hash = tabHash(next.slug, state.route.tab);
   } else if (e.key === '/') {
     e.preventDefault();
-    if (state.project) state.finder?.focus(); else $('#sidebar input')?.focus();
+    // the drawings are where a part or net is looked for; from the ERC/DRC tab and the overview / goes to the projects
+    if (state.project && state.route.tab !== 'checks') state.finder?.focus(); else $('#sidebar input')?.focus();
   }
 }
 

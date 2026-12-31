@@ -3,12 +3,14 @@
 
     python3 tests/web-project/make_mock.py --out /tmp/kipr-mock [--site]
 
-Four projects (docs/CONTRACT-project.md):
+Five projects (docs/CONTRACT-project.md):
   demo_board      modified: 5 sheets (modified/added/removed/unchanged), 2-layer PCB with real
                   RS-274X gerbers + Excellon drills + per-layer SVGs, BOM, netlist, ERC/DRC deltas
   sensor_breakout added: head only (1 sheet, PCB)
   old_adapter     removed: base only (schematic only)
   demo_panel      modified panel of demo_board: no schematic, fiducial / mousebite / tab changes, DRC
+  renumbered      the same board in base and head but for names: R1 and R2 swapped, C1 now C7, net /SDA now
+                  /DATA; D1 on two footprints, and a track of a net no pad is on (/GUARD)
 Everything is generated here from a small board model; nothing is copied from any real design.
 --site also copies the viewer in (kipr.project.site) so the OUT can be opened directly.
 """
@@ -84,6 +86,21 @@ def board(side: str) -> dict:
     return {"side": side, "comps": comps, "tracks": {"top": tracks_top, "bottom": tracks_bottom}, "vias": vias,
             "zone": {"bottom": zone_bottom}, "npth": npth, "nets": {"top": nets_top, "bottom": ["GND", "/LED"]},
             "via_nets": ["/LED", "GND"], "zone_net": "GND"}
+
+
+def renumbered_board(side: str) -> dict:
+    """demo_board's base with other names in head; the drawing is the same, so every layer is "unchanged"."""
+    b = board("base")
+    b["comps"] += [r0603("D1", 112.0, 76.0, "LED"), r0603("D1", 145.0, 78.0, "LED")]
+    next(c for c in b["comps"] if c["ref"] == "R2")["value"] = "22k"
+    b["tracks"]["bottom"].append([(110.0, 74.0), (124.0, 74.0)])
+    b["nets"]["bottom"].append("/GUARD")
+    if side == "head":
+        names = {"R1": "R2", "R2": "R1", "C1": "C7"}
+        for c in b["comps"]:
+            c["ref"] = names.get(c["ref"], c["ref"])
+        b["nets"]["top"] = [{"/SDA": "/DATA"}.get(n, n) for n in b["nets"]["top"]]
+    return b
 
 
 def pad_net(b: dict, ref: str, i: int) -> str:
@@ -291,7 +308,7 @@ LAYERS = [
 ]
 
 
-def write_pcb(out: Path, slug: str, sides: list[str], changed: set[str]) -> dict:
+def write_pcb(out: Path, slug: str, sides: list[str], changed: set[str], board=board) -> dict:
     layers = []
     for (lid, kind, side, color) in LAYERS:
         entry = {"id": lid, "kind": kind, "side": side, "status": status_for(sides, lid in changed), "base": None, "head": None}
@@ -692,6 +709,40 @@ def old_adapter(out: Path) -> dict:
             "schematic": sch, "pcb": None, "pcba3d": None, "find": write_find(out, slug, ["base"], [("root/legacy",)], with_board=False), "bom": None, "netlist": None, "checks": {"erc": None, "drc": None}, "errors": []}
 
 
+def renumbered(out: Path) -> dict:
+    slug = "renumbered"
+    pcb = write_pcb(out, slug, ["base", "head"], set(), renumbered_board)
+    both = {s: renumbered_board(s) for s in ("base", "head")}
+    find = {}
+    for s, b in both.items():
+        write_glb(out / "p" / slug / "3d" / f"{s}.glb", b)
+        nets = {n: {"pins": [], "at": []} for k in ("top", "bottom") for n in b["nets"][k]}
+        for c in b["comps"]:
+            for i in range(len(c["pads"])):
+                nets.setdefault(pad_net(b, c["ref"], i), {"pins": [], "at": []})["pins"].append(f"{c['ref']}.{i + 1}")
+        find[s] = f"p/{slug}/find/{s}.json"
+        (out / find[s]).parent.mkdir(parents=True, exist_ok=True)
+        (out / find[s]).write_text(json.dumps({"sheets": [], "parts": {}, "nets": nets}))
+    comps, copies = [], 0
+    for b, h in zip(both["base"]["comps"], both["head"]["comps"]):
+        c = {"ref": h["ref"], "status": "unchanged" if b["ref"] == h["ref"] else "changed", "what": [] if b["ref"] == h["ref"] else ["reference"]}
+        if h["ref"] == "D1":
+            c.update(ref=f"D1·{copies}", designator="D1")
+            copies += 1
+        for s, x in (("base", b), ("head", h)):
+            c[s] = {"x": x["x"], "y": x["y"], "rot": 0, "side": x["side"], "footprint": x["fp"], "value": x["value"], "model": None, "bbox_mm": list(x["body"])}
+        if b["ref"] != h["ref"]:
+            c["base"]["ref"] = b["ref"]
+        comps.append(c)
+    return {"slug": slug, "name": slug, "path": "boards/renumbered", "status": "modified", "kind": "board",
+            "summary": {"sheets_changed": 0, "layers_changed": 0, "components": {"added": 0, "removed": 0, "moved": 0, "changed": 3}, "nets_changed": 1,
+                        "erc": None, "drc": {"new": 0, "fixed": 0}},
+            "schematic": None, "pcb": pcb, "find": find,
+            "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps},
+            "bom": None, "netlist": None, "checks": {"erc": None, "drc": {"base_count": 0, "head_count": 0, "new": [], "fixed": [], "report": {"base": None, "head": None}}},
+            "errors": []}
+
+
 def demo_panel(out: Path) -> dict:
     """A KiKit panel of demo_board (no schematic): fiducial added, a tab and its mousebites moved."""
     slug = "demo_panel"
@@ -729,7 +780,7 @@ def make(out: Path) -> dict:
         "base": {"sha": "1111111aaaaaaa2222222bbbbbbb3333333ccccc", "ref": "main", "short": "1111111"},
         "head": {"sha": "4444444ddddddd5555555eeeeeee6666666fffff", "ref": "feature/sensors", "short": "4444444"},
         "repo": {"url": "https://github.com/example/boards", "blob": "https://github.com/example/boards/blob/{sha}/{path}"},
-        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out)],
+        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out)],
         "fonts": {"faces": [{"face": "Poppins", "status": "missing", "files": ["head:boards/demo_board/demo_board.kicad_pcb"],
                              "substitute": "DejaVu Sans Bold"}],
                   "missing": ["Poppins"], "warning": "Font 'Poppins' is not available in CI; …", "errors": [], "checked": True,

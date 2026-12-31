@@ -15,8 +15,8 @@ import {
 } from '../../web/project/js/viewstate.js';
 import { safeUrl, assetUrl, commitUrl, blobUrl, bbox, parseViewBox, cellText, parseAtParam } from '../../web/project/js/util.js';
 import { matchesQuery, statusCounts, sheetSpotHash, gridGroups, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
-import { parseCopper, plainName, macroValue, hitCopper, itemsBox, groupItems, createCopper } from '../../web/project/js/copper.js';
-import { buildFound, searchFound, foundEntry, onlySide, placesOf, entryDetail, missingText } from '../../web/project/js/found.js';
+import { parseCopper, plainName, macroValue, hitCopper, itemsBox, groupItems, createCopper, sameCopper } from '../../web/project/js/copper.js';
+import { buildFound, searchFound, foundEntry, onlySide, otherName, placesOf, entryDetail, missingText } from '../../web/project/js/found.js';
 import { netPaint, netNote, boardHit, netId } from '../../web/project/js/layoutsel.js';
 import { sheetHit } from '../../web/project/js/sheetsel.js';
 import { onlyVersion, versionOf, setVersion, cycleVersion, versionFromParams, versionParam, onVersion } from '../../web/project/js/version.js';
@@ -635,13 +635,34 @@ const CU = [{ id: 'F.Cu', kind: 'copper', side: 'top', status: 'modified', base:
   { id: 'In1.Cu', kind: 'copper', side: 'inner', status: 'unchanged', base: { gerber: 'b/I' }, head: { gerber: 'h/I' } },
   { id: 'B.Cu', kind: 'copper', side: 'bottom', status: 'added', base: null, head: { gerber: 'h/B' } }, { id: 'F.Mask', kind: 'mask' }];
 
-test('copper: a project reads each layer once, an unchanged one for both sides together', async () => {
-  const read = [];
-  const c = createCopper(CU, async (p) => { read.push(p); return COPPER; });
+// the same export a day and a revision later: only the header's dates differ
+const LATER = COPPER.replace('%TF.FileFunction', '%TF.CreationDate,2026-01-02T00:00:00+00:00*%\n%TF.ProjectId,x,y,B*%\n%TF.FileFunction').replace('G04 comment X1Y1D03*', 'G04 Created by KiCad date 2026-01-02*');
+
+test('copper: every version has its own; a file that is the same in both is parsed once', async () => {
+  const c = createCopper(CU, async (p) => (p.startsWith('h/') ? LATER : COPPER));
   assert.deepEqual((await c.net('GND', 'base')).map((n) => n.layer.id), ['F.Cu', 'In1.Cu']);
   assert.deepEqual((await c.net('/VPP{slash}MCLR', 'head')).map((n) => n.layer.id), ['F.Cu', 'In1.Cu', 'B.Cu']);
-  assert.deepEqual(read.sort(), ['b/F', 'h/B', 'h/F', 'h/I']);
   assert.deepEqual(await c.net('nope', 'head'), []);
+  assert.equal((await c.layer(CU[1], 'base')).items, (await c.layer(CU[1], 'head')).items); // the same objects: parsed once
+  assert.notEqual((await c.layer(CU[0], 'base')).items, (await c.layer(CU[0], 'head')).items);
+});
+
+test('copper: a net renamed on a layer whose drawing is unchanged keeps its old name in base', async () => {
+  const c = createCopper(CU, async (p) => (p.startsWith('h/') ? LATER.replaceAll('TO.N,GND*', 'TO.N,EARTH*') : COPPER));
+  const on = async (net, side) => (await c.net(net, side)).map((n) => n.layer.id).join();
+  assert.equal(await on('GND', 'base'), 'F.Cu,In1.Cu');
+  assert.equal(await on('GND', 'head'), '');
+  assert.equal(await on('EARTH', 'base'), '');
+  assert.equal(await on('EARTH', 'head'), 'F.Cu,In1.Cu,B.Cu');
+});
+
+test('copper: what counts as the same file', () => {
+  assert.equal(sameCopper(COPPER, COPPER), true);
+  assert.equal(sameCopper(COPPER, LATER), true);
+  assert.equal(sameCopper(COPPER, LATER.replace('TO.P,R1,2*', 'TO.P,R7,2*')), false); // a renumbered part
+  assert.equal(sameCopper(COPPER, LATER.replace('X22', 'X23').replace('X25000000Y-25', 'X26000000Y-25')), false);
+  assert.equal(sameCopper(COPPER, COPPER.replace('FSLAX46Y46', 'FSLAX45Y45')), false); // the header's format counts
+  assert.equal(sameCopper('', 'x'), false);
 });
 
 test('layout: a net is painted far layers first, one layer alone, or the ticked ones; notes say what is missing', async () => {
@@ -680,7 +701,7 @@ test('found: parts of the board, the BOM and the schematic; nets named ones firs
   assert.deepEqual([...f.parts.keys()], ['C10', 'R1', 'TP1', 'U1']);
   assert.deepEqual([...f.nets.keys()], ['/VPP{slash}MCLR', 'GND', 'OLD', 'Net-(R1-Pad1)', 'unconnected-(U1-Pad9)']);
   const r1 = f.parts.get('R1');
-  assert.equal(r1.sides.head.board.side, 'bottom');
+  assert.deepEqual(r1.sides.head.boards.map((b) => b.side), ['bottom']);
   assert.deepEqual(r1.sides.head.places.map((p) => p.sheet), ['root/power']); // hostile places dropped
   assert.equal(entryDetail(r1, 'base'), '10k · R_0402');
   assert.equal(entryDetail(f.nets.get('GND')), '3 pins');
@@ -693,6 +714,51 @@ test('found: parts of the board, the BOM and the schematic; nets named ones firs
   assert.equal(netId(f, '/VPP/MCLR'), '/VPP{slash}MCLR');
   assert.equal(foundEntry(f, null), null);
   assert.doesNotThrow(() => buildFound(null, { base: { parts: 'x', nets: [1], sheets: 3 }, head: 'y' }));
+});
+
+// base: R9, and C3 at x 20, C5 at x 30; head calls them R90, and the capacitors the other way round
+const at = (x, value, own = {}) => ({ value, footprint: 'C:C_0402', side: 'top', bbox_mm: [x, 10, 2, 2], ...own });
+const RENUMBERED = { pcba3d: { components: [
+  { ref: 'R90', base: at(10, '1k', { ref: 'R9' }), head: at(10, '1k') },
+  { ref: 'C5', base: at(20, '100n', { ref: 'C3' }), head: at(20, '100n') },
+  { ref: 'C3', base: at(30, '22p', { ref: 'C5' }), head: at(30, '22p') },
+  { ref: 'R1', base: at(40, '0R'), head: at(40, '0R') }] } };
+
+test('found: a renumbered part is under the reference each version gives it', () => {
+  const f = buildFound(RENUMBERED);
+  assert.deepEqual([...f.parts.keys()], ['C3', 'C5', 'R1', 'R9', 'R90']);
+  const where = (ref, side) => f.parts.get(ref).sides[side]?.boards.map((b) => b.box.x);
+  assert.deepEqual([where('C3', 'base'), where('C3', 'head')], [[20], [30]]);
+  assert.deepEqual([where('R9', 'base'), where('R9', 'head'), where('R90', 'base'), where('R90', 'head')], [[10], undefined, undefined, [10]]);
+  assert.equal(entryDetail(f.parts.get('C3'), 'base'), '100n · C_0402');
+  assert.equal(entryDetail(f.parts.get('C3'), 'head'), '22p · C_0402');
+  assert.deepEqual(otherName(f.parts.get('C3'), 'base'), { name: 'C5', side: 'head' });
+  assert.deepEqual(otherName(f.parts.get('R90')), { name: 'R9', side: 'base' });
+  assert.equal(otherName(f.parts.get('R1')), null);
+  const say = (id, v) => missingText(foundEntry(f, { kind: 'part', id }), { kind: 'part', id }, 'layout', v);
+  assert.equal(say('R9', 'base'), null);
+  assert.equal(say('R9', 'head'), 'R9 is called R90 in head.');
+  assert.equal(say('R90', 'base'), 'R90 is called R9 in base.');
+});
+
+test('found: a reference used twice is found by itself, with every copy of it', async () => {
+  const copy = (n, x, side = 'top') => ({ ref: `C1·${n}`, designator: 'C1', base: null, head: { ...at(x, '1u'), side } });
+  const sheet = { sheets: ['root'], parts: { C1: { value: '1u', footprint: 'C:C_0402', at: [[0, 1, 1, 2, 2]] } }, nets: {} };
+  const f = buildFound({ pcba3d: { components: [copy(0, 10), copy(1, 20, 'bottom'), { ref: 'C2', base: null, head: at(30, '1u') }] } }, { head: sheet });
+  assert.deepEqual(searchFound(f, 'c1').rows.map((e) => e.id), ['C1', 'C1·0', 'C1·1']);
+  const c1 = f.parts.get('C1');
+  assert.deepEqual(c1.sides.head.boards.map((b) => [b.side, b.box.x]), [['top', 10], ['bottom', 20]]);
+  assert.equal(entryDetail(c1), '1u · C_0402 · 2 on the board');
+  for (const id of ['C1', 'C1·1']) for (const tab of ['layout', 'pcba3d', 'schematic']) assert.equal(missingText(f.parts.get(id), { kind: 'part', id }, tab, 'both'), null, `${id} ${tab}`);
+  const hit = await boardHit({ copper: createCopper([], null), found: f, side: 'head', layers: [], world: [11, -11], kicad: [11, 11] });
+  assert.deepEqual(hit, { kind: 'part', id: 'C1·0' }); // a click means the copy that is there
+});
+
+test('found: a net without a pad is in the list, and nothing false is said about it', () => {
+  const f = buildFound({}, { head: { sheets: [], parts: {}, nets: { GUARD: { pins: [], at: [] } } } });
+  assert.deepEqual(searchFound(f, 'guard').rows.map((e) => e.id), ['GUARD']);
+  assert.equal(entryDetail(f.nets.get('GUARD')), '');
+  assert.equal(missingText(f.nets.get('GUARD'), { kind: 'net', id: 'GUARD' }, 'layout', 'both'), null);
 });
 
 test('found: search by reference, value, footprint and net name, the best match first', () => {

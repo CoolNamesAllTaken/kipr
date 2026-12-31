@@ -39,6 +39,7 @@ export class Pcba3dView {
    * host: element the canvas goes into (sized by the caller).
    * callbacks: onHover({ref, side, x, y} | null), onPick(hit | null): pickClient()'s, a part or a point of
    * the board; onPaint(busy): the board's faces are being painted again
+   * `ref` is a component's `key` everywhere in here (diff.js normalizeComponents), not a side's reference.
    */
   constructor(host, { onHover = () => {}, onPick = () => {}, onError = () => {}, onPaint = () => {} } = {}) {
     this.host = host;
@@ -57,7 +58,7 @@ export class Pcba3dView {
     // in the Changes view, a tint. null = every change (the module's API default).
     this.emphasis = null;
     this.explode = 0;
-    this.selected = null;
+    this.selected = { base: new Set(), head: new Set() };   // the selected parts of each side (diff.js keysOf)
     this.hovered = null;
     this.disposed = false;
     this.pointer = null;
@@ -274,7 +275,7 @@ export class Pcba3dView {
           } else if (changed && this.emphasised(ref)) material = 'tint';
         }
         if (this.net) material = this.materials.faint;
-        else if (ref === this.selected) material = 'selected';
+        else if (this.selected[k].has(ref)) material = 'selected';
         for (const m of entry.meshes) {
           m.visible = visible;
           m.material = material === 'tint' ? this._tint(m, status) : material === 'selected' ? this._tint(m, 'selected') : material || m.userData.orig;
@@ -288,7 +289,7 @@ export class Pcba3dView {
         });
       }
       for (const [kind, list] of Object.entries(side.parts)) {
-        const on = (kind === 'silk' ? show.silk : show.board && (kind !== 'mask' || show.mask)) && !this.usingFabBoard;
+        const on = (kind === 'silk' ? show.silk : show.board) && !this.usingFabBoard;
         for (const p of list) {
           p.traverse((m) => {
             if (!m.isMesh) return;
@@ -443,21 +444,20 @@ export class Pcba3dView {
     return box.set(new THREE.Vector3(b[0], -(b[1] + b[3]), z[0]), new THREE.Vector3(b[0] + b[2], -b[1], z[1]));   // KiCad's y grows down
   }
 
-  /** Box of a component on the sides on show (a moved part: old and new place). */
-  boxOf(ref) {
+  /** Box of parts ({base: Set, head: Set}) on the sides on show (a moved part: old and new place). */
+  boxOf(parts = this.selected) {
     const box = new THREE.Box3();
-    for (const k of this.shown) box.union(this.sideBox(k, ref));
+    for (const k of this.shown) for (const ref of parts[k]) box.union(this.sideBox(k, ref));
     return box;
   }
 
-  /** Select a component and frame it. The viewing direction stays, unless the part is on the board's other face. */
-  focus(ref) {
-    this.select(ref);
-    const box = this.boxOf(ref);
+  /** Select parts ({base: Set, head: Set}) and frame them. The viewing direction stays, unless they are on the board's other face. */
+  focus(parts) {
+    this.select(parts);
+    const box = this.boxOf();
     if (box.isEmpty()) return false;
-    const c = this.statusOf.get(ref);
-    const face = this.shown.map((k) => c?.[k]?.side).filter(Boolean).pop();
-    this._frameSmall(box, face);
+    const faces = new Set(this.shown.flatMap((k) => [...this.selected[k]].map((ref) => this.statusOf.get(ref)?.[k]?.side)).filter(Boolean));
+    this._frameSmall(box, faces.size === 1 ? [...faces][0] : null);
     return true;
   }
 
@@ -488,9 +488,12 @@ export class Pcba3dView {
     this.redraw();
   }
 
-  select(ref) {
-    if ((ref || null) === this.selected) return;
-    this.selected = ref || null;
+  /** parts: {base: Set, head: Set} of keys, null: none. */
+  select(parts) {
+    const next = { base: parts?.base || new Set(), head: parts?.head || new Set() };
+    const same = (k) => next[k].size === this.selected[k].size && [...next[k]].every((ref) => this.selected[k].has(ref));
+    if (same('base') && same('head')) return;
+    this.selected = next;
     this.applyMode();
   }
 
@@ -498,9 +501,9 @@ export class Pcba3dView {
     for (const g of Object.values(this.helpers)) {
       for (const h of g.children.slice()) { g.remove(h); h.geometry?.dispose(); h.material?.dispose(); }
     }
-    // `always`: also a part that is hidden or has no 3D geometry (the selected one)
-    const add = (ref, color, grow, opacity, always = false) => {
-      for (const k of this.shown) {
+    // `on`: the sides to mark it on; `always`: also a part that is hidden or has no 3D geometry (the selected one)
+    const add = (ref, color, grow, opacity, on = this.shown, always = false) => {
+      for (const k of on) {
         const e = this.sides[k]?.comps.get(ref);
         if (!always && !e?.meshes.some((m) => m.visible)) continue;
         const box = this.sideBox(k, ref);
@@ -522,12 +525,14 @@ export class Pcba3dView {
     // drawn only where the base's part is (removed, and the old place of a moved one).
     if (this.show.markers) {
       for (const [ref, c] of this.statusOf) {
-        if (!this.emphasised(ref) || ref === this.selected || ref === this.hovered) continue;
-        add(ref, STATUS_COLORS[c.status], 0.25, 0.8);
+        if (!this.emphasised(ref) || ref === this.hovered) continue;
+        add(ref, STATUS_COLORS[c.status], 0.25, 0.8, this.shown.filter((k) => !this.selected[k].has(ref)));
       }
     }
-    if (this.selected) { add(this.selected, SELECTED_COLOR, 0.15, 1, true); add(this.selected, SELECTED_COLOR, 0.35, 0.6, true); }
-    if (this.hovered && this.hovered !== this.selected) add(this.hovered, 0xff9500, 0.15, 1);
+    for (const k of this.shown) {
+      for (const ref of this.selected[k]) { add(ref, SELECTED_COLOR, 0.15, 1, [k], true); add(ref, SELECTED_COLOR, 0.35, 0.6, [k], true); }
+      if (this.hovered && !this.selected[k].has(this.hovered)) add(this.hovered, 0xff9500, 0.15, 1, [k]);
+    }
   }
 
   /* ─── Drawing ──────────────────────────────────────────────────────────────── */

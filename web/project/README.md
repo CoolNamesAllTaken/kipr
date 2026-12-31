@@ -30,7 +30,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
 - **Find part or net** (key `/`; `finder.js`, `found.js`) and one selection for every tab (`part=R5` / `net=/VBUS`;
   `selection.js`): a searchable list of all parts (reference, value, footprint) and nets, from the backend's index
   (contract "Find") and the board's components. The line under the tabs names the selection, says when it is only in
-  one version or not in the view on show, and leads to it in the schematic, layout and 3D; in the schematic it steps
+  one version or not in the view on show, what the other version calls a renumbered part, and leads to it in the schematic, layout and 3D; in the schematic it steps
   through a net's places. A pick from the list brings it into view, a click on it (copper, part, wire, symbol) does not
   move anything. `Esc` clears it.
 - **Schematic** (`…/schematic/<sheet id>?mode=side|diff|onion|swipe&c=<change>&at=x,y[,w,h]`): sheet list with status and
@@ -89,7 +89,8 @@ change boxes and the measure tool all share one coordinate system: sheet SVG vie
 viewBox = board mm, gerber (x, y) = (kicad_x − gx, gy − kicad_y) with `board.gerber_origin_mm` = (gx, gy).
 
 Keyboard: `1`–`6` tabs, `c` compare / base / head, `/` find a part or net, `j`/`k` project, `[`/`]` previous / next layer (in any compare mode) or sheet; mode and zoom stay, `n`/`p` change, `m` compare mode,
-`v` board view, `f` fit, `r` measure, `t` theme, `Esc` clear, `?` help (`/` is the filter in the BOM, the netlist and the overview). Dark/light follows the
+`v` board view, `f` fit, `r` measure, `t` theme, `Esc` clear, `?` help. `/` is the table's filter in the BOM and the netlist, the
+project filter in the ERC/DRC tab and the overview. (A second `/` can't lead from the search on to the project filter: net names begin with it.) Dark/light follows the
 system until toggled (remembered per browser; `data-theme` on `<html>`, which `pcba3d/` reads too).
 
 Performance: real KiCad sheet SVGs are megabytes and drawing one is the expensive step, so each sheet is

@@ -36135,6 +36135,23 @@ void main() {
     if (what.includes("rotation")) return "rotated";
     return "unchanged";
   }
+  function sideRef(c, side) {
+    return typeof c[side]?.ref === "string" ? c[side].ref : c.ref;
+  }
+  function sideDesignator(c, side) {
+    const own = c[side];
+    if (typeof own?.designator === "string") return own.designator;
+    if (typeof own?.ref === "string") return own.ref;
+    return typeof c.designator === "string" ? c.designator : c.ref;
+  }
+  function keysOf(components, ref) {
+    const out = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
+    if (!ref) return out;
+    for (const c of components) {
+      for (const side of ["base", "head"]) if (c[side] && (sideRef(c, side) === ref || sideDesignator(c, side) === ref)) out[side].add(c.key);
+    }
+    return out;
+  }
   function normalizeComponents(list) {
     const out = (Array.isArray(list) ? list : []).filter((c) => c && c.ref).map((c) => {
       const base = c.base || null, head = c.head || null;
@@ -36144,6 +36161,12 @@ void main() {
       return { ...c, base, head, what, status };
     });
     out.sort((a, b) => CHANGE_ORDER[a.status] - CHANGE_ORDER[b.status] || naturalCompare(a.ref, b.ref));
+    const used = /* @__PURE__ */ new Set();
+    for (const c of out) {
+      c.key = c.ref;
+      for (let n = 2; used.has(c.key); n++) c.key = `${c.ref}#${n}`;
+      used.add(c.key);
+    }
     return out;
   }
   function isChange(c) {
@@ -36329,7 +36352,7 @@ void main() {
   }
   function prepareSide(model, components, sideName, board = null, frame = null) {
     const mine = components.filter((c) => c[sideName]);
-    const placements = mine.map((c) => ({ ref: c.ref, name: typeof c.designator === "string" ? c.designator : void 0, x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
+    const placements = mine.map((c) => ({ ref: sideRef(c, sideName), name: sideDesignator(c, sideName), x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
     const side = prepareModel(model, placements, {
       boardSize: board?.size_mm || null,
       boardOrigin: board?.origin_mm || null,
@@ -36337,8 +36360,13 @@ void main() {
       up: frame?.up ? String(frame.up).replace("+", "") : null
     });
     side.root.name = `pcba3d-${sideName}`;
-    const byRef = new Map(mine.map((c) => [c.ref, c]));
-    for (const entry of side.comps.values()) entry.component = byRef.get(entry.ref);
+    const named = new Map(mine.map((c) => [sideRef(c, sideName), c]));
+    side.comps = new Map([...side.comps.values()].map((entry) => {
+      entry.component = named.get(entry.ref);
+      entry.ref = entry.component.key ?? entry.component.ref;
+      for (const o of [...entry.objects, ...entry.meshes]) o.userData.ref = entry.ref;
+      return [entry.ref, entry];
+    }));
     side.boardMidZ = side.boardBox.isEmpty() ? 0 : (side.boardBox.min.z + side.boardBox.max.z) / 2;
     return side;
   }
@@ -46951,6 +46979,7 @@ ${content}
      * host: element the canvas goes into (sized by the caller).
      * callbacks: onHover({ref, side, x, y} | null), onPick(hit | null): pickClient()'s, a part or a point of
      * the board; onPaint(busy): the board's faces are being painted again
+     * `ref` is a component's `key` everywhere in here (diff.js normalizeComponents), not a side's reference.
      */
     constructor(host, { onHover = () => {
     }, onPick = () => {
@@ -46970,7 +46999,7 @@ ${content}
       this.net = null;
       this.emphasis = null;
       this.explode = 0;
-      this.selected = null;
+      this.selected = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
       this.hovered = null;
       this.disposed = false;
       this.pointer = null;
@@ -47207,7 +47236,7 @@ ${content}
             } else if (changed && this.emphasised(ref)) material = "tint";
           }
           if (this.net) material = this.materials.faint;
-          else if (ref === this.selected) material = "selected";
+          else if (this.selected[k].has(ref)) material = "selected";
           for (const m of entry.meshes) {
             m.visible = visible;
             m.material = material === "tint" ? this._tint(m, status) : material === "selected" ? this._tint(m, "selected") : material || m.userData.orig;
@@ -47221,7 +47250,7 @@ ${content}
           });
         }
         for (const [kind, list] of Object.entries(side.parts)) {
-          const on = (kind === "silk" ? show.silk : show.board && (kind !== "mask" || show.mask)) && !this.usingFabBoard;
+          const on = (kind === "silk" ? show.silk : show.board) && !this.usingFabBoard;
           for (const p of list) {
             p.traverse((m) => {
               if (!m.isMesh) return;
@@ -47369,20 +47398,19 @@ ${content}
       const z = c.side === "bottom" ? [lo - 0.6, lo] : [hi, hi + 0.6];
       return box.set(new Vector3(b[0], -(b[1] + b[3]), z[0]), new Vector3(b[0] + b[2], -b[1], z[1]));
     }
-    /** Box of a component on the sides on show (a moved part: old and new place). */
-    boxOf(ref) {
+    /** Box of parts ({base: Set, head: Set}) on the sides on show (a moved part: old and new place). */
+    boxOf(parts = this.selected) {
       const box = new Box3();
-      for (const k of this.shown) box.union(this.sideBox(k, ref));
+      for (const k of this.shown) for (const ref of parts[k]) box.union(this.sideBox(k, ref));
       return box;
     }
-    /** Select a component and frame it. The viewing direction stays, unless the part is on the board's other face. */
-    focus(ref) {
-      this.select(ref);
-      const box = this.boxOf(ref);
+    /** Select parts ({base: Set, head: Set}) and frame them. The viewing direction stays, unless they are on the board's other face. */
+    focus(parts) {
+      this.select(parts);
+      const box = this.boxOf();
       if (box.isEmpty()) return false;
-      const c = this.statusOf.get(ref);
-      const face2 = this.shown.map((k) => c?.[k]?.side).filter(Boolean).pop();
-      this._frameSmall(box, face2);
+      const faces = new Set(this.shown.flatMap((k) => [...this.selected[k]].map((ref) => this.statusOf.get(ref)?.[k]?.side)).filter(Boolean));
+      this._frameSmall(box, faces.size === 1 ? [...faces][0] : null);
       return true;
     }
     /** Frame a net: box {minX, minY, maxX, maxY} (mm, y up); `face`: turn to 'top' / 'bottom' when it is only there. */
@@ -47408,9 +47436,12 @@ ${content}
       this._updateHelpers();
       this.redraw();
     }
-    select(ref) {
-      if ((ref || null) === this.selected) return;
-      this.selected = ref || null;
+    /** parts: {base: Set, head: Set} of keys, null: none. */
+    select(parts) {
+      const next = { base: parts?.base || /* @__PURE__ */ new Set(), head: parts?.head || /* @__PURE__ */ new Set() };
+      const same = (k) => next[k].size === this.selected[k].size && [...next[k]].every((ref) => this.selected[k].has(ref));
+      if (same("base") && same("head")) return;
+      this.selected = next;
       this.applyMode();
     }
     _updateHelpers() {
@@ -47421,8 +47452,8 @@ ${content}
           h2.material?.dispose();
         }
       }
-      const add = (ref, color, grow2, opacity, always = false) => {
-        for (const k of this.shown) {
+      const add = (ref, color, grow2, opacity, on = this.shown, always = false) => {
+        for (const k of on) {
           const e = this.sides[k]?.comps.get(ref);
           if (!always && !e?.meshes.some((m) => m.visible)) continue;
           const box = this.sideBox(k, ref);
@@ -47441,15 +47472,17 @@ ${content}
       };
       if (this.show.markers) {
         for (const [ref, c] of this.statusOf) {
-          if (!this.emphasised(ref) || ref === this.selected || ref === this.hovered) continue;
-          add(ref, STATUS_COLORS[c.status], 0.25, 0.8);
+          if (!this.emphasised(ref) || ref === this.hovered) continue;
+          add(ref, STATUS_COLORS[c.status], 0.25, 0.8, this.shown.filter((k) => !this.selected[k].has(ref)));
         }
       }
-      if (this.selected) {
-        add(this.selected, SELECTED_COLOR, 0.15, 1, true);
-        add(this.selected, SELECTED_COLOR, 0.35, 0.6, true);
+      for (const k of this.shown) {
+        for (const ref of this.selected[k]) {
+          add(ref, SELECTED_COLOR, 0.15, 1, [k], true);
+          add(ref, SELECTED_COLOR, 0.35, 0.6, [k], true);
+        }
+        if (this.hovered && !this.selected[k].has(this.hovered)) add(this.hovered, 16749824, 0.15, 1, [k]);
       }
-      if (this.hovered && this.hovered !== this.selected) add(this.hovered, 16749824, 0.15, 1);
     }
     /* ─── Drawing ──────────────────────────────────────────────────────────────── */
     /** Draw now (tests time this; normally boarddd draws on demand). */
@@ -47639,7 +47672,7 @@ ${content}
     const base = baseUrl ? new URL(baseUrl, document.baseURI) : new URL(".", document.baseURI);
     const assets = assetLoader(base, project2.slug);
     const components = normalizeComponents(pcba.components);
-    const byRef = new Map(components.map((c) => [c.ref, c]));
+    const byKey = new Map(components.map((c) => [c.key, c]));
     const counts = countByStatus(components);
     const errors = [];
     const board = project2?.pcb?.board || null;
@@ -47703,13 +47736,15 @@ ${content}
       toggle("components", "Components"),
       toggle("board", "Board"),
       sourceSeg,
-      toggle("mask", "Soldermask", options.mask !== false, "Show the soldermask; without it: laminate and bare copper"),
+      toggle("mask", "Soldermask", options.mask !== false, "Show the soldermask (board from the gerbers); without it: laminate and bare copper"),
       toggle("silk", "Silk"),
       pasteButton,
       fillGroup,
       toggle("markers", "Markers"),
       h("label", { title: "Lift components off the board" }, "Explode", explode)
     );
+    const maskBox = toolbar.querySelector('[data-toggle="mask"]');
+    maskBox.disabled = true;
     const bars = {};
     const progress = h(
       "div",
@@ -47765,7 +47800,8 @@ ${content}
     root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h("div", { class: "kp3d-body" }, stage, list), status);
     el2.append(root);
     document.body.append(tip);
-    let selected = null;
+    let selected = keysOf([], null);
+    const isSelected = (key) => (root.dataset.version === "both" ? ["base", "head"] : [root.dataset.version]).some((k) => selected[k].has(key));
     const boardState = { fab: null };
     const view = new Pcba3dView(stage, {
       onError: (e) => {
@@ -47774,7 +47810,7 @@ ${content}
       },
       onHover: (hit) => showTip(hit),
       onPick: (hit) => {
-        if (hit?.ref) pick2(hit.ref, false);
+        if (hit?.ref) pick2(sideRef(byKey.get(hit.ref), hit.side || "head"), false);
         else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
         else pick2(null, false);
       },
@@ -47797,32 +47833,33 @@ ${content}
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     media?.addEventListener?.("change", themeBackground);
-    let rowByRef = /* @__PURE__ */ new Map();
+    let rowByKey = /* @__PURE__ */ new Map();
     let meshless = /* @__PURE__ */ new Set();
     function renderList() {
       const q = search.value.trim().toLowerCase();
       const version = root.dataset.version;
-      const shown = components.filter((c) => (version === "both" || c[version]) && tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint].some((v) => v && String(v).toLowerCase().includes(q))));
-      rowByRef = /* @__PURE__ */ new Map();
+      const nameOf = (c) => sideRef(c, version === "both" ? c.head ? "head" : "base" : version);
+      const shown = components.filter((c) => (version === "both" || c[version]) && tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, sideRef(c, "base"), sideRef(c, "head"), c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint].some((v) => v && String(v).toLowerCase().includes(q))));
+      rowByKey = /* @__PURE__ */ new Map();
       rows.replaceChildren(...shown.map((c) => {
         const li = h(
           "li",
           {
             role: "option",
-            "data-ref": c.ref,
-            "aria-selected": String(c.ref === selected),
-            title: `${c.ref}: ${c.status}`,
-            onclick: () => pick2(c.ref, true),
-            onmouseenter: () => view.highlight(c.ref),
+            "data-ref": nameOf(c),
+            "aria-selected": String(isSelected(c.key)),
+            title: `${nameOf(c)}: ${c.status}`,
+            onclick: () => pick2(nameOf(c), true),
+            onmouseenter: () => view.highlight(c.key),
             onmouseleave: () => view.highlight(null)
           },
           h("span", { class: `kp3d-dot ${c.status}` }),
-          h("span", { class: "ref" }, c.ref),
+          h("span", { class: "ref" }, nameOf(c)),
           h("span", { class: "sum" }, summary(c) || STATUS_LABELS[c.status]),
           tagsOf(c).length > 1 ? h("span", { class: "kp3d-tags" }, tagsOf(c).map((t) => h("span", { class: `kp3d-badge ${t}`, title: STATUS_LABELS[t] }, t))) : null,
-          meshless.has(c.ref) ? h("span", { class: "nomesh", title: "No 3D geometry found for this component" }, "no 3D") : null
+          meshless.has(c.key) ? h("span", { class: "nomesh", title: "No 3D geometry found for this component" }, "no 3D") : null
         );
-        rowByRef.set(c.ref, li);
+        rowByKey.set(c.key, li);
         return li;
       }));
       if (!shown.length) rows.append(h("li", { class: "kp3d-empty" }, components.length ? "No components match the filter." : "No components listed."));
@@ -47834,17 +47871,17 @@ ${content}
       else select(null);
     }
     function select(ref) {
-      selected = ref;
-      for (const [r, li] of rowByRef) li.setAttribute("aria-selected", String(r === ref));
-      rowByRef.get(ref)?.scrollIntoView({ block: "nearest" });
-      view.select(ref);
+      selected = keysOf(components, ref);
+      for (const [key, li] of rowByKey) li.setAttribute("aria-selected", String(isSelected(key)));
+      [...rowByKey].find(([key]) => isSelected(key))?.[1].scrollIntoView({ block: "nearest" });
+      view.select(selected);
     }
     function showTip(hit) {
       if (!hit) {
         tip.hidden = true;
         return;
       }
-      const c = byRef.get(hit.ref);
+      const c = byKey.get(hit.ref);
       const trs = c ? describe(c).map((r) => {
         let cell;
         if (r.changed) cell = h("td", {}, h("span", { class: "old" }, r.base), h("span", { class: "arrow" }, " \u2192 "), r.head);
@@ -47855,7 +47892,7 @@ ${content}
       tip.replaceChildren(h(
         "div",
         {},
-        h("strong", {}, hit.ref),
+        h("strong", {}, c ? sideRef(c, hit.side || "head") : hit.ref),
         " ",
         h("span", { class: `kp3d-badge ${c?.status || ""}` }, c?.status || "unknown"),
         h("span", { class: "kp3d-muted" }, `  ${hit.side}`)
@@ -47911,7 +47948,7 @@ ${content}
         const s = sideState[k];
         if (!s) continue;
         const r = s.report;
-        const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.ref)).length;
+        const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.key)).length;
         const missing = r.expected - r.matched - noModel;
         let t = `${k}: ${r.matched} parts matched to 3D (${r.method}${r.byPosition && r.byName ? `: ${r.byName} by name, ${r.byPosition} by position` : ""})`;
         if (noModel) t += `, ${noModel} without a 3D model`;
@@ -47945,8 +47982,8 @@ ${content}
       progress.querySelector(".msg").textContent = "Building scene\u2026";
       sideState.base = b;
       sideState.head = hd;
-      meshless = new Set(components.filter((c) => ["base", "head"].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.ref))).map((c) => c.ref));
-      view.setSides({ base: b, head: hd }, byRef);
+      meshless = new Set(components.filter((c) => ["base", "head"].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.key))).map((c) => c.key));
+      view.setSides({ base: b, head: hd }, byKey);
       view.setEmphasis(filters);
       view.setMode(root.dataset.mode);
       view.fit("iso");
@@ -47974,6 +48011,7 @@ ${content}
     }
     function fabControls() {
       const off = !boardState.fab || view.boardSource !== "gerber" || boardState.loading;
+      maskBox.disabled = off;
       pasteButton.disabled = off;
       fillSelect.disabled = off;
     }
@@ -48058,16 +48096,17 @@ ${content}
         for (const b of modeButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
         view.setMode(mode);
       },
-      /** Select a component in the list and both views, and frame it. Returns false if unknown. */
+      /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
       focus(ref, { frame = true } = {}) {
-        if (!byRef.has(ref)) return false;
+        const parts = keysOf(components, ref);
+        if (!parts.base.size && !parts.head.size) return false;
         if (!sideState.base && !sideState.head) {
           pendingFocus = ref;
           select(ref);
           return true;
         }
         select(ref);
-        if (frame) view.focus(ref);
+        if (frame) view.focus(parts);
         return true;
       },
       capture() {
@@ -48079,10 +48118,9 @@ ${content}
         view.setVersion(root.dataset.version);
         renderList();
       },
-      /** Show / hide the solder mask of either board (fab or GLB). */
+      /** Show / hide the fab board's solder mask. */
       setMask(on) {
-        const cb = toolbar.querySelector('[data-toggle="mask"]');
-        cb.checked = !!on;
+        maskBox.checked = !!on;
         view.setVisible("mask", !!on);
       },
       /**

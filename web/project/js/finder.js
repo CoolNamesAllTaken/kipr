@@ -3,13 +3,20 @@
 import { el, clear, badge } from './util.js';
 import { VERSIONS, onlyVersion, versionOf, setVersion, onVersion } from './version.js';
 import { selection, select, moveAgain, askMove, onSelection, onPlace, placeNow, setPlace } from './selection.js';
-import { loadFound, searchFound, foundEntry, entryDetail, onlySide, placesOf, missingText } from './found.js';
+import { loadFound, searchFound, foundEntry, entryDetail, onlySide, otherName, placesOf, missingText } from './found.js';
 import { plainName } from './copper.js';
 
 const nameOf = (e) => (e.kind === 'net' ? plainName(e.id) : e.id);
 const onlyBadge = (side) => (side ? badge('status', side === 'head' ? 'added' : 'removed', `Not in ${side === 'head' ? 'base' : 'head'}`) : null);
-/** "only in head", coloured as added; "only in base", as removed. */
-function onlyIn(entry) {
+/** "only in head", coloured as added; "only in base", as removed; a renumbered part: "R9 in base". */
+function onlyIn(entry, version = 'both') {
+  const other = otherName(entry, version);
+  if (other) {
+    const b = badge('status', 'changed', `This part has the reference ${other.name} in ${other.side}`);
+    b.textContent = `${other.name} in ${other.side}`;
+    b.classList.add('as-is');
+    return b;
+  }
   const side = onlySide(entry);
   const b = onlyBadge(side);
   if (b) b.textContent = `only in ${side}`;
@@ -144,7 +151,7 @@ export function createSelectionBar(project, { tabs, tab, go }) {
     const step = (d) => setPlace((now + d + places.length) % places.length);
     bar.append(
       el('span', { class: 'selection-what', title: entry ? `${nameOf(entry)} ${entryDetail(entry, version)}` : null }, el('span', { class: 'muted' }, kind === 'net' ? 'Net' : 'Part'), ' ', el('strong', {}, entry ? nameOf(entry) : plainName(sel.id)),
-        ' ', onlyIn(entry), ' ', el('span', { class: 'muted' }, entry ? entryDetail(entry, version) : '')),
+        ' ', onlyIn(entry, version), ' ', el('span', { class: 'muted' }, entry ? entryDetail(entry, version) : '')),
       ...(text ? [el('span', { class: 'selection-note', role: 'status' }, text)] : []),
       el('span', { class: 'spacer' }),
       ...(here === 'schematic' && places.length > 1 ? [el('span', { class: 'selection-places' },
