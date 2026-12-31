@@ -41,6 +41,23 @@ test('holes: those in the net\'s pads and vias, blind ones only over their span'
     [[1, null, 'F.Cu', 'In1.Cu'], [5, null, 'F.Cu', 'B.Cu'], [4.8, 5.2, 'F.Cu', 'B.Cu']]);
 });
 
+test('holes: a via between the teeth of another net\'s pad is not its own', () => {
+  const comb = { kind: 'pad', x: 10, y: 10, box: [10, 10, 14, 13], ap: { circles: [], lines: [], polys: [[0, 0, 4, 0, 4, 3, 3, 3, 3, 1, 1, 1, 1, 3, 0, 3]] } };
+  const oval = { kind: 'pad', x: 20, y: 20, box: [19, 19.5, 21, 20.5], ap: { circles: [], polys: [], lines: [[-0.5, 0, 0.5, 0, 1]] } };
+  const at = (x, y) => netHoles([{ id: 'F.Cu', items: [comb, oval] }], [{ x, y, diameter: 0.3 }], ['F.Cu', 'B.Cu']).length;
+  assert.deepEqual([at(12, 12), at(10.5, 12), at(12, 10.5)], [0, 1, 1]);
+  assert.deepEqual([at(20.8, 20), at(20.95, 20.45)], [1, 0]);
+});
+
+test('holes: a via without a drill size goes from its first to its last layer', () => {
+  const on = (id, ...items) => ({ id, items });
+  const layers = [on('F.Cu', via(1, 1)), on('In1.Cu', via(1, 1), via(3, 3)), on('In2.Cu', via(3, 3)), on('B.Cu', pad(7, 7))];
+  const spans = (holes) => netHoles(layers, holes, ['F.Cu', 'B.Cu']).map((h) => [h.x, h.r, h.from, h.to]);
+  assert.deepEqual(spans([{ x: 1, y: 1, diameter: 0 }]), [[1, 0.15, 'F.Cu', 'In1.Cu'], [3, 0.15, 'In1.Cu', 'In2.Cu']]);
+  assert.deepEqual(spans([{ x: 1.005, y: 1, diameter: 0.2 }, { x: 3, y: 2.995, diameter: 0.2 }]).length, 2); // the drill file rounds
+  assert.deepEqual(spans([{ x: 1, y: 1, diameter: 0.2, span: ['F.Cu', 'In1.Cu'] }]), [[1, 0.1, 'F.Cu', 'In1.Cu'], [3, 0.15, 'In1.Cu', 'In2.Cu']]);
+});
+
 test('layers: from the top, and where the net only passes through', () => {
   const l = (id, ...items) => ({ id, color: '#fff', items });
   assert.deepEqual(netLayers([l('B.Cu', via(1, 1), track(1, 1, 2, 1)), l('In10.Cu', via(1, 1)), l('In2.Cu', pad(1, 1)), l('F.Cu', via(1, 1)), l('In3.Cu')]).map((x) => [x.id, x.only]),

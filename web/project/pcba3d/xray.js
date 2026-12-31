@@ -43,16 +43,44 @@ export function depth(id) {
 
 /* ─── Holes ────────────────────────────────────────────────────────────────── */
 
+/** Whether a pad's or via's copper covers a point: its shape, not its box (a comb-shaped pad has other nets' vias between its teeth). */
+function covers(it, x, y) {
+  if (x < it.box[0] || x > it.box[2] || y < it.box[1] || y > it.box[3]) return false;
+  const px = x - it.x, py = y - it.y;
+  return it.ap.circles.some(([cx, cy, r]) => Math.hypot(px - cx, py - cy) <= r)
+    || it.ap.lines.some(([x1, y1, x2, y2, w]) => {
+      const dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / l)) : 0;
+      return Math.hypot(px - x1 - t * dx, py - y1 - t * dy) <= w / 2;
+    })
+    || it.ap.polys.some((p) => {
+      let inside = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        if ((p[i + 1] > py) !== (p[j + 1] > py) && px < ((p[j] - p[i]) * (py - p[i + 1])) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+      }
+      return inside;
+    });
+}
+
 /**
- * The holes of a net, [{x, y, x2, y2, r, from, to}]: plated ones in one of its pads or vias.
+ * The holes of a net, [{x, y, x2, y2, r, from, to}]: plated ones in one of its pads or vias. A via that the drill files
+ * give no size (KiCad writes 0 for one without a drill of its own) goes from its first to its last layer.
  *   layers  [{id, items}] the net's copper; holes: [{x, y, diameter, x2?, y2?, span: [first, last] | null}],
  *           span null: through the whole board, between the layers `ends`
  */
 export function netHoles(layers, holes, ends) {
   const at = new Map();   // pads and vias by the mm squares they touch
+  const vias = new Map();   // by place: {x, y, r, from, to}, as far as the copper shows them
+  const place = (x, y) => `${x.toFixed(2)},${y.toFixed(2)}`;
   for (const { id, items } of layers) {
     for (const it of items) {
       if (it.kind !== 'pad' && it.kind !== 'via') continue;
+      if (it.kind === 'via') {
+        const v = vias.get(place(it.x, it.y));
+        const r = Math.max(...it.ap.circles.map((c) => c[2]), 0) / 2;
+        if (!v) vias.set(place(it.x, it.y), { x: it.x, y: it.y, x2: null, y2: null, r, from: id, to: id });
+        else { if (depth(id) < depth(v.from)) v.from = id; if (depth(id) > depth(v.to)) v.to = id; }
+      }
       for (let i = Math.floor(it.box[0]); i <= it.box[2]; i++) {
         for (let j = Math.floor(it.box[1]); j <= it.box[3]; j++) {
           const k = `${i},${j}`;
@@ -66,11 +94,13 @@ export function netHoles(layers, holes, ends) {
   for (const h of holes) {
     const [from, to] = h.span || ends;
     const cx = h.x2 != null ? (h.x + h.x2) / 2 : h.x, cy = h.y2 != null ? (h.y + h.y2) / 2 : h.y;
-    const own = (at.get(`${Math.floor(cx)},${Math.floor(cy)}`) || []).some(([it, d]) => d >= depth(from) && d <= depth(to)
-      && cx >= it.box[0] && cx <= it.box[2] && cy >= it.box[1] && cy <= it.box[3]);
-    if (own) out.push({ x: h.x, y: h.y, x2: h.x2 ?? null, y2: h.y2 ?? null, r: Number(h.diameter ?? h.d) / 2, from, to });
+    const own = (at.get(`${Math.floor(cx)},${Math.floor(cy)}`) || []).filter(([it, d]) => d >= depth(from) && d <= depth(to) && covers(it, cx, cy));
+    const r = Number(h.diameter ?? h.d) / 2;
+    if (!own.length || !(r > 0)) continue;
+    for (const [it] of own) vias.delete(place(it.x, it.y));   // the drill file rounds: by the via it is in, not by its place
+    out.push({ x: h.x, y: h.y, x2: h.x2 ?? null, y2: h.y2 ?? null, r, from, to });
   }
-  return out;
+  return [...out, ...[...vias.values()].filter((v) => v.from !== v.to)];
 }
 
 /** The layers a net has copper on, from the top: [{id, only}], `only`: 'vias' where it just passes through. */

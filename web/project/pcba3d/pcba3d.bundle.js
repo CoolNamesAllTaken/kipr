@@ -44937,11 +44937,37 @@ ${content}
     const n = /^In(\d+)\.Cu$/.exec(id);
     return n ? +n[1] : id === "F.Cu" ? 0 : 1e4;
   }
+  function covers(it, x, y) {
+    if (x < it.box[0] || x > it.box[2] || y < it.box[1] || y > it.box[3]) return false;
+    const px2 = x - it.x, py2 = y - it.y;
+    return it.ap.circles.some(([cx, cy, r]) => Math.hypot(px2 - cx, py2 - cy) <= r) || it.ap.lines.some(([x1, y1, x2, y2, w]) => {
+      const dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, ((px2 - x1) * dx + (py2 - y1) * dy) / l)) : 0;
+      return Math.hypot(px2 - x1 - t * dx, py2 - y1 - t * dy) <= w / 2;
+    }) || it.ap.polys.some((p) => {
+      let inside = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        if (p[i + 1] > py2 !== p[j + 1] > py2 && px2 < (p[j] - p[i]) * (py2 - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+      }
+      return inside;
+    });
+  }
   function netHoles(layers2, holes, ends) {
     const at = /* @__PURE__ */ new Map();
+    const vias = /* @__PURE__ */ new Map();
+    const place = (x, y) => `${x.toFixed(2)},${y.toFixed(2)}`;
     for (const { id, items } of layers2) {
       for (const it of items) {
         if (it.kind !== "pad" && it.kind !== "via") continue;
+        if (it.kind === "via") {
+          const v = vias.get(place(it.x, it.y));
+          const r = Math.max(...it.ap.circles.map((c) => c[2]), 0) / 2;
+          if (!v) vias.set(place(it.x, it.y), { x: it.x, y: it.y, x2: null, y2: null, r, from: id, to: id });
+          else {
+            if (depth(id) < depth(v.from)) v.from = id;
+            if (depth(id) > depth(v.to)) v.to = id;
+          }
+        }
         for (let i = Math.floor(it.box[0]); i <= it.box[2]; i++) {
           for (let j = Math.floor(it.box[1]); j <= it.box[3]; j++) {
             const k = `${i},${j}`;
@@ -44955,10 +44981,13 @@ ${content}
     for (const h2 of holes) {
       const [from, to] = h2.span || ends;
       const cx = h2.x2 != null ? (h2.x + h2.x2) / 2 : h2.x, cy = h2.y2 != null ? (h2.y + h2.y2) / 2 : h2.y;
-      const own = (at.get(`${Math.floor(cx)},${Math.floor(cy)}`) || []).some(([it, d]) => d >= depth(from) && d <= depth(to) && cx >= it.box[0] && cx <= it.box[2] && cy >= it.box[1] && cy <= it.box[3]);
-      if (own) out.push({ x: h2.x, y: h2.y, x2: h2.x2 ?? null, y2: h2.y2 ?? null, r: Number(h2.diameter ?? h2.d) / 2, from, to });
+      const own = (at.get(`${Math.floor(cx)},${Math.floor(cy)}`) || []).filter(([it, d]) => d >= depth(from) && d <= depth(to) && covers(it, cx, cy));
+      const r = Number(h2.diameter ?? h2.d) / 2;
+      if (!own.length || !(r > 0)) continue;
+      for (const [it] of own) vias.delete(place(it.x, it.y));
+      out.push({ x: h2.x, y: h2.y, x2: h2.x2 ?? null, y2: h2.y2 ?? null, r, from, to });
     }
-    return out;
+    return [...out, ...[...vias.values()].filter((v) => v.from !== v.to)];
   }
   function netLayers(layers2) {
     return layers2.filter((l) => l.items.length).sort((a, b) => depth(a.id) - depth(b.id)).map((l) => ({ id: l.id, color: l.color, only: l.items.every((it) => it.kind === "via") ? "vias" : null }));
