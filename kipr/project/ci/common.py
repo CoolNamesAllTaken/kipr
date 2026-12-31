@@ -25,7 +25,8 @@ _MARKUP = re.compile(r"[&<>\\`*~\[\]|#@]|(?<!\w)_|_(?!\w)|:(?=/)|(?<=mailto):|(?
 def _characters(v, maxlen: int) -> str:
     s = truncate(re.sub(r"\s+", " ", str(v if v is not None else "")).strip(), maxlen)
     s = _MARKUP.sub(lambda m: f"&#{ord(m.group())};", s)
-    return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # GitHub makes a link of a bare www.
+    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;&#8203;", s)  # GitHub makes a link of an e-mail address, also in <code>,
+    return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # and of a bare www.
 
 
 def code(v, maxlen: int = 120) -> str:
@@ -38,7 +39,7 @@ def code(v, maxlen: int = 120) -> str:
 def plain(v, maxlen: int = 200) -> str:
     """Untrusted words in the running text: as code(), with a zero-width space after @ and # and in GH-1, for
     GitHub resolves mentions and issue numbers in the finished page, where a character reference is the character."""
-    s = _characters(v, maxlen).replace("&#64;", "&#64;&#8203;").replace("&#35;", "&#35;&#8203;")
+    s = _characters(v, maxlen).replace("&#64;&#8203;", "&#64;").replace("&#64;", "&#64;&#8203;").replace("&#35;", "&#35;&#8203;")
     return re.sub(r"\bGH-(?=\d)", "GH-&#8203;", s, flags=re.I)
 
 

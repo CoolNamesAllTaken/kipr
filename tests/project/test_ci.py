@@ -138,7 +138,7 @@ def test_comment_of_an_older_review(tmp_path):
 
 
 def test_comment_escapes_untrusted_text(tmp_path):
-    evil = EVIL + " [click](https://evil.example) https://evil.example www.evil.example #12 GH-12 **b** _i_ ~~s~~"
+    evil = EVIL + " [click](https://evil.example) https://evil.example www.evil.example a@evil.example #12 GH-12 **b** _i_ ~~s~~"
     v = violation()
     v.update(description=evil, items=[evil], font_dependent=[evil])
     say = {"title": evil, "is": [["", evil, evil + "2"], [evil, evil, None], [evil, None, None]], "note": evil, "lines": [["+", evil]], "fields": [[evil, evil, evil]]}
@@ -153,7 +153,7 @@ def test_comment_escapes_untrusted_text(tmp_path):
     # GitHub looks for mentions and issue numbers in the finished page, but not in <code>
     outside = re.sub(r"<code>.*?</code>", "", body)
     assert "GH-12" not in outside and "GH-&#8203;12" in outside and not re.search(r"&#(64|35);(?!&#8203;)", outside)
-    assert "&#60;script&#62;" in body and "&#64;&#8203;octocat" in body
+    assert "&#60;script&#62;" in body and "&#64;&#8203;octocat" in body and "a&#64;evil" not in body
     rows = [x for x in body.splitlines() if x.startswith("| <code>")]
     assert rows and all(x.count("|") == 4 for x in rows)  # the text's own | does not make a cell
 

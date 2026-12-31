@@ -332,6 +332,7 @@ td summary { cursor: pointer; color: var(--accent); }
 .findings h3.good { color: var(--add); } .findings h3.bad { color: var(--del); } .findings h3 .muted, .findings > summary .muted { font-weight: 400; }
 .findings-new > h3:last-child { margin: 0; }
 .findings > p { margin: 4px 0; }
+.findings .nets { overflow-wrap: anywhere; }
 .findings td:nth-last-child(1) { min-width: 130px; }
 ul.items { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
 table.overview td { vertical-align: middle; }

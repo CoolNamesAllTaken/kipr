@@ -178,7 +178,7 @@ export function createChecksView(project, container, ctx) {
   const where = (f) => {
     if (f.nets.length) {
       const more = f.nets.length > NETS ? ` and ${f.nets.length - NETS} more` : '';
-      return [netLink(f, f.nets[0], 'Show in layout'), el('div', { class: 'small muted path' }, f.nets.length > 1 ? ['nets ', f.nets.slice(0, NETS).flatMap((n, i) => [i ? ', ' : null, netLink(f, n)]), more] : `net ${plainName(f.nets[0])}`)];
+      return [netLink(f, f.nets[0], 'Show in layout'), el('div', { class: 'small muted nets' }, f.nets.length > 1 ? ['nets ', f.nets.slice(0, NETS).flatMap((n, i) => [i ? ', ' : null, netLink(f, n)]), more] : `net ${plainName(f.nets[0])}`)];
     }
     if (!f.where) return '';
     return [f.where.href ? el('a', { href: f.where.href }, f.where.label) : null, el('div', { class: 'small muted path' }, f.where.text)];
