@@ -80,6 +80,8 @@ const drawn = (rgb, i = 0) => page.evaluate(([[r, g, b], n]) => {
   for (let j = 0; j < d.length; j += 4) if (d[j + 3] > 100 && Math.abs(d[j] - r) + Math.abs(d[j + 1] - g) + Math.abs(d[j + 2] - b) < 40) k++;
   return k;
 }, [rgb, i]);
+/** drawn() once it is more than `n`, or what it is after 8 s: a net on the other side first turns the board over. */
+const drawnSoon = async (rgb, i = 0, n = 100) => { let k = 0; for (let t = 0; t < 40 && k <= n; t++) { k = await drawn(rgb, i); if (k <= n) await page.waitForTimeout(200); } return k; };
 const AMBER = [255, 194, 26]; const BLUE = [77, 184, 255];
 
 async function part(name, fn) {
@@ -279,7 +281,7 @@ await part('names', async () => {
   await clickAt(145, 78); // zoomed in there: between its pads
   same(q().get('part'), 'D1·1', 'a click selects the one that is there');
   await find('/guard');
-  check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await drawn(AMBER) > 100, `a net no pad is on is found and drawn: ${await bar()}`);
+  check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await drawnSoon(AMBER) > 100, `a net no pad is on is found and drawn: ${await bar()}`);
   await tab('checks');
   await page.keyboard.press('/');
   same(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Filter projects', 'ERC/DRC: / goes to the project filter');

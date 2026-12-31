@@ -514,7 +514,13 @@ export function createLayoutView(project, container, ctx) {
   }
   function noPaste() {
     const l = faceLayers(layers, face).paste;
-    return l && shownSides().some((s) => gerberOf(l, s) || svgOf(l, s)) ? null : `No solder paste layer on the ${face}.`;
+    return l && shownSides().some((s) => (gerberOf(l, s) || svgOf(l, s)) && !noDeposits.has(gerberOf(l, s))) ? null : `No solder paste on the ${face}.`;
+  }
+  // paste files that draw nothing (a side with through-hole parts only)
+  const noDeposits = new Set();
+  function readPaste() {
+    const files = ['top', 'bottom'].flatMap((f) => ['base', 'head'].map((s) => gerberOf(faceLayers(layers, f).paste, s))).filter(Boolean);
+    for (const f of new Set(files)) fetchText(f).then((t) => { if (v2.isEmptySource(t)) { noDeposits.add(f); if (!destroyed) markView(); } }, () => {});
   }
   /** Real / Layers, the side and the layer on show are as set: draw them. */
   function setView(v) {
@@ -694,6 +700,7 @@ export function createLayoutView(project, container, ctx) {
     setCompareSliders({ swipe: v2.parseSlider(params.sw), opacity: v2.parseSlider(params.op) });
     svgBoxes = new Map(pairs.filter(([, v]) => v));
     renderLayerPanel();
+    readPaste();
     return buildStage();
   }).then(() => {
     if (destroyed || !stage) return;
