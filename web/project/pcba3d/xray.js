@@ -177,6 +177,12 @@ export function buildNetXray(layers, heights, holes) {
   group.name = 'net-xray';
   const solids = [];
   const add = (mesh, layer, order) => { mesh.renderOrder = order; mesh.userData.layer = layer; group.add(mesh); return mesh; };
+  // the board has been drawn: what follows is not hidden by it
+  const fresh = new THREE.Mesh(new THREE.PlaneGeometry(1e-3, 1e-3), new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false }));
+  fresh.frustumCulled = false;
+  fresh.onBeforeRender = (renderer) => renderer.clearDepth();
+  fresh.raycast = () => {};
+  add(fresh, null, 4);
   const sheets = layers.filter((l) => l.items.some((it) => it.kind === 'zone')).length;
   for (const l of layers) {
     const z = heights.z.get(l.id);

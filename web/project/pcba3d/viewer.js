@@ -235,9 +235,10 @@ export class Pcba3dView {
     this.xray = null;
   }
 
-  /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. */
+  /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. It covers itself, so that
+   * one looks through one face only and not at every hole's wall; the copper then starts afresh (xray.js). */
   _glass(k, faces) {
-    this.glass[k] ||= [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: 0x5a636e, transparent: true, opacity: 0.5, depthWrite: false }));
+    this.glass[k] ||= [0, 1, 2].map(() => new THREE.MeshBasicMaterial({ color: 0x5a636e, transparent: true, opacity: 0.55, depthFunc: THREE.LessDepth }));
     faces.forEach((m, i) => { if (this.glass[k][i].map !== m.map) { this.glass[k][i].map = m.map; this.glass[k][i].needsUpdate = true; } });
     return this.glass[k];
   }
@@ -347,6 +348,7 @@ export class Pcba3dView {
       if (s.barrels) s.barrels.visible = !this.xray;
       if (!this.fab[k].visible || !this.holders[k].visible) { this.painting.delete(k); continue; }
       const [top, bottom] = this._faces(k);
+      s.body.renderOrder = this.xray ? 1 : 0;   // after the faint parts, which it would hide
       s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
     }
     // over each other: head's copper, base's where head has none of the net

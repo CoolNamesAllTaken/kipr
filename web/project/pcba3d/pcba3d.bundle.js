@@ -45062,6 +45062,12 @@ ${content}
       group.add(mesh);
       return mesh;
     };
+    const fresh = new Mesh(new PlaneGeometry(1e-3, 1e-3), new MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false }));
+    fresh.frustumCulled = false;
+    fresh.onBeforeRender = (renderer) => renderer.clearDepth();
+    fresh.raycast = () => {
+    };
+    add(fresh, null, 4);
     const sheets = layers2.filter((l) => l.items.some((it) => it.kind === "zone")).length;
     for (const l of layers2) {
       const z = heights.z.get(l.id);
@@ -47539,10 +47545,11 @@ ${content}
       }
       this.xray = null;
     }
-    /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. */
+    /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. It covers itself, so that
+     * one looks through one face only and not at every hole's wall; the copper then starts afresh (xray.js). */
     _glass(k, faces) {
       var _a;
-      (_a = this.glass)[k] || (_a[k] = [0, 1, 2].map(() => new MeshBasicMaterial({ color: 5923694, transparent: true, opacity: 0.5, depthWrite: false })));
+      (_a = this.glass)[k] || (_a[k] = [0, 1, 2].map(() => new MeshBasicMaterial({ color: 5923694, transparent: true, opacity: 0.55, depthFunc: LessDepth })));
       faces.forEach((m, i) => {
         if (this.glass[k][i].map !== m.map) {
           this.glass[k][i].map = m.map;
@@ -47653,6 +47660,7 @@ ${content}
           continue;
         }
         const [top, bottom] = this._faces(k);
+        s.body.renderOrder = this.xray ? 1 : 0;
         s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
       }
       for (const k of ["base", "head"]) if (this.xray?.[k]) this.xray[k].group.visible = !(overlaid && k === "base" && this.xray.head);
