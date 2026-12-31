@@ -58,6 +58,10 @@ Useful options of the end-to-end run (see `kipr library --help`):
 - `--no-3d`, `--no-preview`, `--png-size`, `--repo-name owner/repo` (default
   `$GITHUB_REPOSITORY`, else the github.com `origin` remote), `--report FILE`, `--skip STAGE`.
 
+STEP models over 1 MB are stored small in `OUT` (`boarddd.step.slimfile`: equal geometry once, about 40 % less;
+no face, number, name or colour changes), so that fewer of them meet the 25 MB cap of the published preview.
+The files in the library itself are never touched.
+
 ### When the KLC checker fails
 
 An item only counts as KLC-checked when kicad-library-utils demonstrably checked it: its JUnit

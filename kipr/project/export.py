@@ -20,7 +20,7 @@ from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from kipr.common import fonts
+from kipr.common import fonts, slimstep
 from kipr.common.kicad_cli import KicadCli
 
 CACHE_VERSION = "1"
@@ -144,6 +144,8 @@ class Exporter:
         h = hashlib.sha256()
         h.update(f"{CACHE_VERSION}\0{self.cli.version}\0{job.cmd}\0{job.options}\0{job.target}\0{root_rel}\0"
                  f"{job.isolated_libs}\0".encode())
+        if job.name == "step":
+            h.update(b"slim\0")
         if salt:
             h.update(f"salt\0{salt}\0".encode())
         if self.env_salt:
@@ -192,6 +194,8 @@ class Exporter:
         files = sorted(os.path.relpath(os.path.join(d, f), tmp) for d, _, fs in os.walk(tmp) for f in fs)
         if job.output != "dir":
             ok = (ok or rc in job.ok_codes) and job.output in files
+            if ok and job.name == "step":
+                slimstep.slim(os.path.join(tmp, job.output), films=True)
         elif not files:
             ok = False
         if not ok:
