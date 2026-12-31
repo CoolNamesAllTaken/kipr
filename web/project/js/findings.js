@@ -167,10 +167,10 @@ export function findingsOf(project, version = 'both') {
       });
     }
   }
-  // what got worse was in base too
+  // what got worse was in base too: there it is not a new one
   const inBase = (f) => ['existing', 'fixed'].includes(f.state) || !!f.inBase;
   const keep = { both: () => true, base: inBase, head: (f) => f.state !== 'fixed' }[version];
-  return { list: out.filter(keep), checked, missing, noBase, unlisted };
+  return { list: out.filter(keep).map((f) => (onBase && f.state === 'new' ? { ...f, state: 'existing' } : f)), checked, missing, noBase, unlisted };
 }
 
 /** How many findings a reviewer has to look at: the new and worse ones, those nobody can say it of, and checks without a result in head. */

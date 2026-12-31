@@ -327,7 +327,7 @@ test('findings: a worse one is new, with what base said; a result that head lost
   assert.equal(openCount(p), 3);
   const base = findingsOf(p, 'base').list; // base has its own words
   assert.deepEqual(base.map((f) => [f.check, f.severity, f.text, f.was]).slice(0, 1), [['DRC', 'warning', 'actual 0.15 mm', '']]);
-  assert.equal(base.length, 2);
+  assert.deepEqual(base.map((f) => f.state), ['existing', 'existing']);
   // an older review only has the figures
   const old = (b, h) => impedanceState({ flags: ['violation'], base: { within: false, ...b }, head: { within: false, ...h } });
   assert.equal(old({ worst_deviation_pct: 20 }, { worst_deviation_pct: -30 }), 'new');
