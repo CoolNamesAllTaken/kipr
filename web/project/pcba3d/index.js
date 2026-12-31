@@ -4,6 +4,12 @@
 //   const h = await mountPcba3d(el, project, baseUrl, { baseLabel, headLabel });
 //   h.setMode('side' | 'overlay' | 'highlight'); h.focus('U3'); await h.ready; h.dispose();
 //   h.setPaste(true); await h.setFill(0.3);   // fab board only: paste solids, filled + capped holes
+//   h.setVersion('both' | 'base' | 'head');   // compare as the mode says, or one version alone
+//   h.setMask(false);                         // fab board only: without its solder mask
+//   h.setNet({id, base: {top, bottom}, head: {…}, box, face});  // a net's copper: draw(ctx) in mm, y up
+//
+// options: baseLabel, headLabel, mode, chips, version, mask; onSelect(ref | null): a part was picked here;
+// onBoard({side, face, x, y}): the board was clicked (mm, y up).
 //
 // `project` is one Project of OUT/project-review.json (docs/CONTRACT-project.md); this reads
 // project.pcba3d, project.pcb.board (for units and a fallback origin) and project.errors.
@@ -14,7 +20,7 @@
 // and `ready` resolves when they are in (it never rejects: problems are shown in the viewer
 // and listed in `h.errors`).
 
-import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange, missingModels, STATUSES } from './diff.js';
+import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange, missingModels, keysOf, sideRef, STATUSES } from './diff.js';
 import { parseGlb, prepareSide } from './scene.js';
 import { assetLoader } from './assets.js';
 import { buildGerberBoards } from './gerberboard.js';
@@ -114,18 +120,19 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   const base = baseUrl ? new URL(baseUrl, document.baseURI) : new URL('.', document.baseURI);
   const assets = assetLoader(base, project.slug);
   const components = normalizeComponents(pcba.components);
-  const byRef = new Map(components.map((c) => [c.ref, c]));
+  const byKey = new Map(components.map((c) => [c.key, c]));
   const counts = countByStatus(components);
   const errors = [];
   const board = project?.pcb?.board || null;
 
   /* ── DOM ── */
-  const root = h('div', { class: 'kp3d', 'data-mode': options.mode && MODES.includes(options.mode) ? options.mode : 'side' });
+  const versionFrom = (v) => (v === 'base' || v === 'head' ? v : 'both');
+  const root = h('div', { class: 'kp3d', 'data-mode': options.mode && MODES.includes(options.mode) ? options.mode : 'side', 'data-version': versionFrom(options.version) });
   const modeButtons = MODES.map((m) => h('button', { type: 'button', 'data-mode': m, onclick: () => api.setMode(m) }, MODE_LABELS[m]));
   const viewButtons = [['top', 'Top'], ['bottom', 'Bottom'], ['iso', 'Iso'], [null, 'Fit']].map(([v, label]) =>
     h('button', { type: 'button', title: v ? `${label} view` : 'Fit the board', onclick: () => view.fit(v || 'iso') }, label));
-  const toggle = (key, label) => h('label', {}, h('input', {
-    type: 'checkbox', checked: true, 'data-toggle': key,
+  const toggle = (key, label, on = true, title = null) => h('label', { title }, h('input', {
+    type: 'checkbox', checked: on, 'data-toggle': key,
     onchange: (e) => view.setVisible(key, e.target.checked),
   }), label);
   const explode = h('input', { type: 'range', min: 0, max: 1, step: 0.01, value: 0, 'aria-label': 'Explode',
@@ -150,11 +157,15 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     FILL_ICON(), fillSelect);
   const boardNote = h('div', { class: 'kp3d-board-note', hidden: true });
   const toolbar = h('div', { class: 'kp3d-toolbar' },
-    h('div', { class: 'kp3d-seg', role: 'group', 'aria-label': 'Mode' }, modeButtons),
+    h('div', { class: 'kp3d-seg kp3d-modes', role: 'group', 'aria-label': 'Mode' }, modeButtons),
     h('div', { class: 'kp3d-seg', role: 'group', 'aria-label': 'View' }, viewButtons),
-    toggle('components', 'Components'), toggle('board', 'Board'), sourceSeg, toggle('silk', 'Silk'), pasteButton, fillGroup,
+    toggle('components', 'Components'), toggle('board', 'Board'), sourceSeg,
+    toggle('mask', 'Soldermask', options.mask !== false, 'Show the soldermask (board from the gerbers); without it: laminate and bare copper'), toggle('silk', 'Silk'), pasteButton, fillGroup,
     toggle('markers', 'Markers'),
     h('label', { title: 'Lift components off the board' }, 'Explode', explode));
+
+  const maskBox = toolbar.querySelector('[data-toggle="mask"]');
+  maskBox.disabled = true;   // until the fab board is there
 
   const bars = {};
   const progress = h('div', { class: 'kp3d-progress' },
@@ -200,12 +211,26 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   document.body.append(tip);
 
   /* ── View ── */
-  let selected = null;
+  let selected = keysOf([], null); // the parts the selected reference means on each side (diff.js)
+  const isSelected = (key) => (root.dataset.version === 'both' ? ['base', 'head'] : [root.dataset.version]).some((k) => selected[k].has(key));
+  const boardState = { fab: null };
   const view = new Pcba3dView(stage, {
     onError: (e) => { errors.push(e); statusLine(); },
     onHover: (hit) => showTip(hit),
-    onPick: (ref) => { if (ref) api.focus(ref, { frame: false }); else select(null); },
+    onPick: (hit) => {
+      if (hit?.ref) pick(sideRef(byKey.get(hit.ref), hit.side || 'head'), false);
+      else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+      else pick(null, false);
+    },
+    onPaint: (busy) => {
+      root.dataset.painting = busy ? '1' : '0';
+      if (boardState.loading) return;
+      boardNote.hidden = !busy;
+      if (busy) boardNote.textContent = 'Painting the board…';
+    },
   });
+  view.show.mask = options.mask !== false;
+  view.version = root.dataset.version;
   stage.insertBefore(view.canvas, stage.firstChild);
 
   function themeBackground() {
@@ -219,42 +244,51 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   media?.addEventListener?.('change', themeBackground);
 
   /* ── List ── */
-  let rowByRef = new Map();
+  let rowByKey = new Map();
   let meshless = new Set();
   function renderList() {
     const q = search.value.trim().toLowerCase();
-    const shown = components.filter((c) => tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint]
+    const version = root.dataset.version;
+    const nameOf = (c) => sideRef(c, version === 'both' ? (c.head ? 'head' : 'base') : version);
+    const shown = components.filter((c) => (version === 'both' || c[version]) && tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, sideRef(c, 'base'), sideRef(c, 'head'), c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint]
       .some((v) => v && String(v).toLowerCase().includes(q))));
-    rowByRef = new Map();
+    rowByKey = new Map();
     rows.replaceChildren(...shown.map((c) => {
       const li = h('li', {
-        role: 'option', 'data-ref': c.ref, 'aria-selected': String(c.ref === selected), title: `${c.ref}: ${c.status}`,
-        onclick: () => api.focus(c.ref),
-        onmouseenter: () => view.highlight(c.ref),
+        role: 'option', 'data-ref': nameOf(c), 'aria-selected': String(isSelected(c.key)), title: `${nameOf(c)}: ${c.status}`,
+        onclick: () => pick(nameOf(c), true),
+        onmouseenter: () => view.highlight(c.key),
         onmouseleave: () => view.highlight(null),
-      }, h('span', { class: `kp3d-dot ${c.status}` }), h('span', { class: 'ref' }, c.ref),
+      }, h('span', { class: `kp3d-dot ${c.status}` }), h('span', { class: 'ref' }, nameOf(c)),
       h('span', { class: 'sum' }, summary(c) || STATUS_LABELS[c.status]),
       tagsOf(c).length > 1 ? h('span', { class: 'kp3d-tags' }, tagsOf(c).map((t) =>
         h('span', { class: `kp3d-badge ${t}`, title: STATUS_LABELS[t] }, t))) : null,
-      meshless.has(c.ref) ? h('span', { class: 'nomesh', title: 'No 3D geometry found for this component' }, 'no 3D') : null);
-      rowByRef.set(c.ref, li);
+      meshless.has(c.key) ? h('span', { class: 'nomesh', title: 'No 3D geometry found for this component' }, 'no 3D') : null);
+      rowByKey.set(c.key, li);
       return li;
     }));
     if (!shown.length) rows.append(h('li', { class: 'kp3d-empty' }, components.length ? 'No components match the filter.' : 'No components listed.'));
   }
   renderList();
 
+  /** A part was picked here (null: none): the project viewer's selection when it is there, else this module's own. */
+  function pick(ref, frame) {
+    if (options.onSelect) options.onSelect(ref, { frame });
+    else if (ref) api.focus(ref, { frame });
+    else select(null);
+  }
+
   function select(ref) {
-    selected = ref;
-    for (const [r, li] of rowByRef) li.setAttribute('aria-selected', String(r === ref));
-    rowByRef.get(ref)?.scrollIntoView({ block: 'nearest' });
-    view.select(ref);
+    selected = keysOf(components, ref);
+    for (const [key, li] of rowByKey) li.setAttribute('aria-selected', String(isSelected(key)));
+    [...rowByKey].find(([key]) => isSelected(key))?.[1].scrollIntoView({ block: 'nearest' });
+    view.select(selected);
   }
 
   /* ── Hover card ── */
   function showTip(hit) {
     if (!hit) { tip.hidden = true; return; }
-    const c = byRef.get(hit.ref);
+    const c = byKey.get(hit.ref);
     const trs = c ? describe(c).map((r) => {
       let cell;
       if (r.changed) cell = h('td', {}, h('span', { class: 'old' }, r.base), h('span', { class: 'arrow' }, ' → '), r.head);
@@ -262,7 +296,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       else cell = h('td', {}, r.head ?? r.base);
       return h('tr', { class: r.changed ? 'changed' : '' }, h('td', {}, r.label), cell);
     }) : [];
-    tip.replaceChildren(h('div', {}, h('strong', {}, hit.ref), ' ',
+    tip.replaceChildren(h('div', {}, h('strong', {}, c ? sideRef(c, hit.side || 'head') : hit.ref), ' ',
       h('span', { class: `kp3d-badge ${c?.status || ''}` }, c?.status || 'unknown'),
       h('span', { class: 'kp3d-muted' }, `  ${hit.side}`)), h('table', {}, trs));
     tip.hidden = false;
@@ -322,7 +356,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       if (!s) continue;
       const r = s.report;
       // Footprints with no 3D model (mounting holes, jumpers) have nothing to find in the GLB.
-      const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.ref)).length;
+      const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.key)).length;
       const missing = r.expected - r.matched - noModel;
       let t = `${k}: ${r.matched} parts matched to 3D (${r.method}${r.byPosition && r.byName ? `: ${r.byName} by name, ${r.byPosition} by position` : ''})`;
       if (noModel) t += `, ${noModel} without a 3D model`;
@@ -348,7 +382,6 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   }
 
   let pendingFocus = null;
-  const boardState = { fab: null };
   let disposed = false;
   const ready = (async () => {
     const [b, hd] = await Promise.all([loadSide('base'), loadSide('head')]);
@@ -357,8 +390,8 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     sideState.base = b; sideState.head = hd;
     // A component listed on a side but with no geometry found there.
     meshless = new Set(components.filter((c) =>
-      ['base', 'head'].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.ref))).map((c) => c.ref));
-    view.setSides({ base: b, head: hd }, byRef);
+      ['base', 'head'].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.key))).map((c) => c.key));
+    view.setSides({ base: b, head: hd }, byKey);
     view.setEmphasis(filters);
     view.setMode(root.dataset.mode);
     view.fit('iso');
@@ -383,9 +416,10 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     fabControls();
   }
 
-  /** Paste and fill apply to the fab board: enabled while it is shown. */
+  /** Soldermask, paste and fill apply to the fab board (the GLB's has no soldermask): enabled while it is shown. */
   function fabControls() {
     const off = !boardState.fab || view.boardSource !== 'gerber' || boardState.loading;
+    maskBox.disabled = off;
     pasteButton.disabled = off;
     fillSelect.disabled = off;
   }
@@ -465,15 +499,35 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       view.setMode(mode);
     },
-    /** Select a component in the list and both views, and frame it. Returns false if unknown. */
+    /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
     focus(ref, { frame = true } = {}) {
-      if (!byRef.has(ref)) return false;
+      const parts = keysOf(components, ref);
+      if (!parts.base.size && !parts.head.size) return false;
       if (!sideState.base && !sideState.head) { pendingFocus = ref; select(ref); return true; }
       select(ref);
-      if (frame) view.focus(ref);
+      if (frame) view.focus(parts);
       return true;
     },
     capture() { return view.capture(); },
+    /** 'both': compared as the mode says; 'base' / 'head': that version alone. */
+    setVersion(v) {
+      root.dataset.version = versionFrom(v);
+      view.setVersion(root.dataset.version);
+      renderList();
+    },
+    /** Show / hide the fab board's solder mask. */
+    setMask(on) {
+      maskBox.checked = !!on;
+      view.setVisible('mask', !!on);
+    },
+    /**
+     * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
+     * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up)}
+     */
+    setNet(net) { if (net) select(null); view.setNet(net); },
+    /** Frame a net: {minX, minY, maxX, maxY} (mm, y up); `face`: 'top' / 'bottom' when all of it is there. */
+    focusNet(box, face = null) { view.focusNet(box, face); },
+    clearSelection() { select(null); view.setNet(null); },
     /** Show / hide the fab board's paste solids (remembered). Resolves once they are built. */
     async setPaste(on) {
       pasteOn = !!on;

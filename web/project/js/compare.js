@@ -1,6 +1,6 @@
 // Base/head compare on boarddd/view2d's createCompare: side by side, diff, onion skin, swipe, single.
 // What stays here is kipr's: one onion opacity and swipe position for every view, the mode the next
-// view opens in, and the toolbar sliders.
+// view opens in, the toolbar sliders, and the selected net's copper on top of the dimmed picture.
 import { sliderLabel } from './widgets.js';
 
 // one onion opacity and swipe position for every view: kept across layers, sheets, tabs and projects
@@ -28,9 +28,10 @@ export function setCompareSliders({ opacity, swipe } = {}) {
  * Show `mode` ('side' | 'diff' | 'onion' | 'swipe' | 'single') on a kipr stage (stage2d.js).
  * content: {base, head, diff, underlay} (view2d content, arrays or null); a missing side says so.
  * Appends the onion / swipe slider to `extra`; onSlide() after the user moves one (slider or divider).
+ * `top`: contents (of base / head / diff) that stand out, e.g. a net's copper; all others are dimmed.
  * Returns the view2d compare (destroy() it before the next one).
  */
-export function showCompare(kstage, mode, content, extra, { single = 'head', labels = { base: 'base', head: 'head', diff: 'diff' }, onSlide = null } = {}) {
+export function showCompare(kstage, mode, content, extra, { single = 'head', labels = { base: 'base', head: 'head', diff: 'diff' }, onSlide = null, top = null } = {}) {
   const v2mode = mode === 'single' ? single : mode;
   let slider = null;
   const cmp = kstage.v2.createCompare(kstage.stage, {
@@ -38,6 +39,7 @@ export function showCompare(kstage, mode, content, extra, { single = 'head', lab
     mode: v2mode, opacity: shared.opacity, swipe: shared.swipe, labels,
     onChange: (s) => { shared.swipe = s.swipe; if (slider) slider.value = String(s.swipe); onSlide?.(); },
   });
+  dimUnder(kstage.stage, v2mode, content, top);
   if (mode === 'onion') {
     const l = sliderLabel(labels.base, labels.head, shared.opacity, (v) => { shared.opacity = v; cmp.setOpacity(v); onSlide?.(); }, 'Head opacity');
     slider = l.querySelector('input');
@@ -48,4 +50,18 @@ export function showCompare(kstage, mode, content, extra, { single = 'head', lab
     extra.append(l);
   }
   return cmp;
+}
+
+const asList = (c) => (Array.isArray(c) ? c.filter(Boolean) : c ? [c] : []);
+
+/** Dim every content but those in `top` (a Set): the panes hold them in the order createCompare puts them. */
+function dimUnder(stage, mode, content, top) {
+  if (!top?.size) return;
+  const base = asList(content.base); const head = asList(content.head);
+  const lists = mode === 'side' ? [base, head] : mode === 'diff' ? [[...asList(content.underlay), ...asList(content.diff)]]
+    : mode === 'base' ? [base] : mode === 'head' ? [head] : [[...base, ...head]];
+  stage.panes.forEach((p, i) => {
+    const slots = p.el.querySelectorAll('.bd2-slot');
+    (lists[i] || []).forEach((c, k) => slots[k]?.classList.toggle('dimmed', !top.has(c)));
+  });
 }

@@ -36135,6 +36135,23 @@ void main() {
     if (what.includes("rotation")) return "rotated";
     return "unchanged";
   }
+  function sideRef(c, side) {
+    return typeof c[side]?.ref === "string" ? c[side].ref : c.ref;
+  }
+  function sideDesignator(c, side) {
+    const own = c[side];
+    if (typeof own?.designator === "string") return own.designator;
+    if (typeof own?.ref === "string") return own.ref;
+    return typeof c.designator === "string" ? c.designator : c.ref;
+  }
+  function keysOf(components, ref) {
+    const out = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
+    if (!ref) return out;
+    for (const c of components) {
+      for (const side of ["base", "head"]) if (c[side] && (sideRef(c, side) === ref || sideDesignator(c, side) === ref)) out[side].add(c.key);
+    }
+    return out;
+  }
   function normalizeComponents(list) {
     const out = (Array.isArray(list) ? list : []).filter((c) => c && c.ref).map((c) => {
       const base = c.base || null, head = c.head || null;
@@ -36144,6 +36161,12 @@ void main() {
       return { ...c, base, head, what, status };
     });
     out.sort((a, b) => CHANGE_ORDER[a.status] - CHANGE_ORDER[b.status] || naturalCompare(a.ref, b.ref));
+    const used = /* @__PURE__ */ new Set();
+    for (const c of out) {
+      c.key = c.ref;
+      for (let n = 2; used.has(c.key); n++) c.key = `${c.ref}#${n}`;
+      used.add(c.key);
+    }
     return out;
   }
   function isChange(c) {
@@ -36329,7 +36352,7 @@ void main() {
   }
   function prepareSide(model, components, sideName, board = null, frame = null) {
     const mine = components.filter((c) => c[sideName]);
-    const placements = mine.map((c) => ({ ref: c.ref, name: typeof c.designator === "string" ? c.designator : void 0, x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
+    const placements = mine.map((c) => ({ ref: sideRef(c, sideName), name: sideDesignator(c, sideName), x: c[sideName].x, y: c[sideName].y, side: c[sideName].side }));
     const side = prepareModel(model, placements, {
       boardSize: board?.size_mm || null,
       boardOrigin: board?.origin_mm || null,
@@ -36337,8 +36360,13 @@ void main() {
       up: frame?.up ? String(frame.up).replace("+", "") : null
     });
     side.root.name = `pcba3d-${sideName}`;
-    const byRef = new Map(mine.map((c) => [c.ref, c]));
-    for (const entry of side.comps.values()) entry.component = byRef.get(entry.ref);
+    const named = new Map(mine.map((c) => [sideRef(c, sideName), c]));
+    side.comps = new Map([...side.comps.values()].map((entry) => {
+      entry.component = named.get(entry.ref);
+      entry.ref = entry.component.key ?? entry.component.ref;
+      for (const o of [...entry.objects, ...entry.meshes]) o.userData.ref = entry.ref;
+      return [entry.ref, entry];
+    }));
     side.boardMidZ = side.boardBox.isEmpty() ? 0 : (side.boardBox.min.z + side.boardBox.max.z) / 2;
     return side;
   }
@@ -44377,8 +44405,6 @@ ${content}
   // ../vendor/boarddd/src/board/gerber.js
   var FACE_PX_PER_MM = 24;
   var MAX_FACE_PX = 4096;
-  var DIFF_BACKGROUND = "#2d333b";
-  var DIFF_STYLE2 = { unchanged: { color: [0.72, 0.64, 0.5], alpha: 0.7 } };
   var shared = null;
   function defaultRenderer() {
     shared = shared || createGerberRenderer(document.createElement("canvas"), { contextAttributes: { preserveDrawingBuffer: true } });
@@ -44450,29 +44476,6 @@ ${content}
       }
       out.view = out.view || r.view;
       out[face2] = gerber.copyScaled(r.canvas, maxTextureSize);
-    }
-    return out;
-  }
-  async function paintCopperDiff(gerber, renderer, { base, head }, painted, { maxTextureSize = MAX_FACE_PX } = {}) {
-    gerber = check(gerber, ["renderLayerDiff", "holesToGerber"]);
-    renderer = renderer || await defaultRenderer();
-    const pick2 = (fab, face2) => {
-      if (!fab) return null;
-      const list = [fab.grouped[face2]?.copper?.source, fab.edge].filter(Boolean);
-      for (const d of fab.drills) list.push(gerber.holesToGerber(d.holes));
-      return list.length ? list : null;
-    };
-    const out = {};
-    for (const face2 of ["top", "bottom"]) {
-      await gerber.renderLayerDiff(renderer, { base: pick2(base, face2), head: pick2(head, face2) }, {
-        width: painted.size.width,
-        height: painted.size.height,
-        view: painted.view,
-        background: DIFF_BACKGROUND,
-        showUnchanged: true,
-        style: DIFF_STYLE2
-      });
-      out[face2] = gerber.copyScaled(renderer.canvas || renderer.gl?.canvas, maxTextureSize);
     }
     return out;
   }
@@ -44567,6 +44570,9 @@ ${content}
   var WASM_URL = new URL(`../${OFFLINE_WASM_KEY}`, KIPR_PCBA3D_SCRIPT_URL);
   var FAB_KINDS = /* @__PURE__ */ new Set(["copper", "mask", "silk", "paste", "outline", "drill"]);
   var GERBER = gerber_exports;
+  var CHANGE_STYLE = { removed: { color: [1, 0.25, 0.22], alpha: 1 }, added: { color: [0.24, 0.95, 0.4], alpha: 1 } };
+  var CHANGE_EDGE = "#0b0f14";
+  var NET_DIM = "rgba(8, 10, 14, 0.68)";
   function basename(path) {
     return String(path).split("/").pop();
   }
@@ -44650,18 +44656,61 @@ ${content}
       });
       return run;
     };
-    const owned = [];
-    let diffPromise = null;
-    const diffTextures = () => {
-      diffPromise ?? (diffPromise = exclusive(async () => {
-        onStatus("Diffing the copper\u2026");
-        const painted = (sides.head || sides.base).painted;
-        const c = await paintCopperDiff(GERBER, renderer, { base: fab.base || null, head: fab.head || null }, painted, { maxTextureSize });
-        const out = { top: canvasTexture(c.top), bottom: canvasTexture(c.bottom) };
-        owned.push(out.top, out.bottom);
+    const bare = {};
+    const bareFaces = (side) => {
+      const s = sides[side];
+      bare[side] ?? (bare[side] = exclusive(() => {
+        const grouped = { ...s.fab.grouped, top: { ...s.fab.grouped.top, mask: null }, bottom: { ...s.fab.grouped.bottom, mask: null } };
+        return paintFaces(GERBER, renderer, { ...s.fab, grouped }, { bounds, maxTextureSize, palette: palette(boardInfo(project2, side)) });
+      }));
+      return bare[side];
+    };
+    let changesPromise = null;
+    const changePictures = () => {
+      changesPromise ?? (changesPromise = exclusive(async () => {
+        onStatus("Comparing the copper\u2026");
+        const { size, view } = (sides.head || sides.base).painted;
+        const pick2 = (f, face2) => f ? [f.grouped[face2]?.copper?.source, f.edge, ...f.drills.map((d) => holesToGerber(d.holes))].filter(Boolean) : null;
+        const out = {};
+        for (const face2 of ["top", "bottom"]) {
+          await renderLayerDiff(
+            renderer,
+            { base: pick2(fab.base, face2), head: pick2(fab.head, face2) },
+            { width: size.width, height: size.height, view, background: null, showUnchanged: false, style: CHANGE_STYLE }
+          );
+          out[face2] = copyScaled(renderer.canvas, maxTextureSize);
+        }
         return out;
       }));
-      return diffPromise;
+      return changesPromise;
+    };
+    const facePictures = async (side, { mask = true, changes = false, net = null } = {}) => {
+      const s = sides[side];
+      const [board, changed] = await Promise.all([mask ? s.painted : bareFaces(side), changes ? changePictures() : null]);
+      const out = {};
+      for (const face2 of ["top", "bottom"]) {
+        const c = document.createElement("canvas");
+        c.width = board[face2].width;
+        c.height = board[face2].height;
+        const g = c.getContext("2d");
+        g.drawImage(board[face2], 0, 0);
+        if (changed) {
+          g.save();
+          g.shadowColor = CHANGE_EDGE;
+          g.shadowBlur = Math.max(2, 0.12 * (c.width / (bounds.maxX - bounds.minX)));
+          for (let i = 0; i < 2; i++) g.drawImage(changed[face2], 0, 0, c.width, c.height);
+          g.restore();
+        }
+        if (net) {
+          g.fillStyle = NET_DIM;
+          g.fillRect(0, 0, c.width, c.height);
+          const sx = c.width / (bounds.maxX - bounds.minX), sy = c.height / (bounds.maxY - bounds.minY);
+          g.setTransform(sx, 0, 0, -sy, -bounds.minX * sx, bounds.maxY * sy);
+          net[face2]?.(g);
+        }
+        out[face2] = canvasTexture(c);
+      }
+      return out;
     };
     let pastePromise = null;
     const paste = () => {
@@ -44690,7 +44739,7 @@ ${content}
       sides,
       outlineChanged,
       ghost: ghost2,
-      diffTextures,
+      facePictures,
       paste,
       fillUpTo: Number(fillUpTo) > 0 ? Number(fillUpTo) : null,
       drillSizes: [...sizes.values()].sort((a, b) => a.diameter - b.diameter),
@@ -44703,7 +44752,6 @@ ${content}
           o.geometry?.dispose();
           o.material?.dispose();
         });
-        for (const t of owned) t.dispose();
         renderer.dispose?.();
       }
     };
@@ -46910,6 +46958,8 @@ ${content}
   var MODES = ["side", "overlay", "highlight"];
   var EXPLODE_MM = { component: 10, silk: 3, mask: 2, copper: 1, substrate: 0, loose: 10 };
   var CLICK_SLOP_PX2 = 5;
+  var SELECTED_COLOR = 16756736;
+  var MIN_FRAME_MM = 6;
   var VIEWS2 = VIEWS;
   function ghost(color, opacity) {
     return new MeshStandardMaterial({
@@ -46927,23 +46977,29 @@ ${content}
   var Pcba3dView = class {
     /**
      * host: element the canvas goes into (sized by the caller).
-     * callbacks: onHover({ref, side, x, y} | null), onPick(ref | null)
+     * callbacks: onHover({ref, side, x, y} | null), onPick(hit | null): pickClient()'s, a part or a point of
+     * the board; onPaint(busy): the board's faces are being painted again
+     * `ref` is a component's `key` everywhere in here (diff.js normalizeComponents), not a side's reference.
      */
     constructor(host, { onHover = () => {
     }, onPick = () => {
     }, onError = () => {
+    }, onPaint = () => {
     } } = {}) {
       this.host = host;
       this.onHover = onHover;
       this.onPick = onPick;
       this.onError = onError;
+      this.onPaint = onPaint;
       this.sides = { base: null, head: null };
       this.statusOf = /* @__PURE__ */ new Map();
       this.mode = "side";
-      this.show = { components: true, board: true, silk: true, markers: true, paste: true };
+      this.version = "both";
+      this.show = { components: true, board: true, silk: true, markers: true, paste: true, mask: true };
+      this.net = null;
       this.emphasis = null;
       this.explode = 0;
-      this.selected = null;
+      this.selected = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
       this.hovered = null;
       this.disposed = false;
       this.pointer = null;
@@ -46964,14 +47020,15 @@ ${content}
       }
       this.gerber = null;
       this.boardSource = "gerber";
-      this.diffMaterials = null;
+      this.faces = { base: null, head: null };
+      this.painting = /* @__PURE__ */ new Map();
       this.materials = {
         baseGhost: ghost(STATUS_COLORS.removed, 0.45),
         baseFaint: ghost(STATUS_COLORS.removed, 0.22),
         headGhost: ghost(STATUS_COLORS.added, 0.45),
         neutral: new MeshStandardMaterial({ color: 12106948, roughness: 0.7, metalness: 0 }),
-        board: ghost(8226192, 0.35),
-        silk: ghost(15790320, 0.55)
+        faint: ghost(10134445, 0.14)
+        // every part while a net is selected: its copper is under them
       };
       this.pressed = null;
       this.canvas.addEventListener("pointerdown", (e) => {
@@ -47019,9 +47076,8 @@ ${content}
     setGerberBoards(gerber) {
       if (this.gerber && this.gerber !== gerber) {
         for (const k of ["base", "head"]) this.fab[k].clear();
+        this._dropFaces();
         this.gerber.dispose();
-        for (const m of Object.values(this.diffMaterials || {})) m.dispose();
-        this.diffMaterials = null;
       }
       this.gerber = gerber || null;
       if (gerber) {
@@ -47035,21 +47091,93 @@ ${content}
       this.boardSource = source === "glb" ? "glb" : "gerber";
       this.applyMode();
     }
+    /** The board from the fab outputs is on show. A net can only be drawn on that one. */
     get usingFabBoard() {
-      return !!this.gerber && this.boardSource === "gerber";
+      return !!this.gerber && (this.boardSource === "gerber" || !!this.net);
     }
-    _loadDiff() {
-      if (this.diffMaterials || this._diffLoading || !this.gerber) return;
-      this._diffLoading = true;
-      this.gerber.diffTextures().then((t) => {
-        this.diffMaterials = {
-          top: new MeshStandardMaterial({ map: t.top, roughness: 0.7 }),
-          bottom: new MeshStandardMaterial({ map: t.bottom, roughness: 0.7 })
-        };
-        this.applyMode();
-      }).catch((e) => this.onError(`copper diff: ${e.message || e}`)).finally(() => {
-        this._diffLoading = false;
-      });
+    /** The sides on show, and whether they lie over each other (overlay, highlight). */
+    get shown() {
+      return this.version === "both" ? ["base", "head"] : [this.version];
+    }
+    get overlaid() {
+      return this.version === "both" && this.mode !== "side";
+    }
+    _dropFaces() {
+      for (const k of ["base", "head"]) {
+        for (const m of Object.values(this.faces[k]?.materials || {})) {
+          m.map?.dispose();
+          m.dispose();
+        }
+        this.faces[k] = null;
+      }
+      this.painting.clear();
+    }
+    /**
+     * The materials of a side's faces for the state on show: the board as painted, or that picture without the
+     * solder mask, with the changed copper (overlaid modes) or with the selected net (gerberboard.js
+     * facePictures). Painted on demand; what was on show stays until it is there.
+     */
+    _faces(k) {
+      const s = this.gerber.sides[k];
+      const plain = [s.materials.top, s.materials.bottom];
+      const state = { mask: this.show.mask, changes: this.overlaid, net: this.net?.[k] || null };
+      const key = state.mask && !state.changes && !state.net ? null : `${state.mask}|${state.changes}|${state.net ? this.net.id : ""}`;
+      if (key === null) {
+        this.painting.delete(k);
+        this._reportPaint();
+        return plain;
+      }
+      const have = this.faces[k];
+      const now = have ? [have.materials.top, have.materials.bottom] : plain;
+      if (have?.key === key) {
+        this.painting.delete(k);
+        this._reportPaint();
+        return now;
+      }
+      if (this.painting.get(k) !== key) {
+        const gerber = this.gerber;
+        this.painting.set(k, key);
+        gerber.facePictures(k, state).then((t) => {
+          if (this.disposed || this.gerber !== gerber || this.painting.get(k) !== key) {
+            t.top.dispose();
+            t.bottom.dispose();
+            return;
+          }
+          const old = this.faces[k]?.materials;
+          const material = (map) => new MeshStandardMaterial({ map, roughness: 0.55, metalness: 0.05 });
+          this.faces[k] = { key, materials: { top: material(t.top), bottom: material(t.bottom) } };
+          this.painting.delete(k);
+          this.applyMode();
+          for (const m of Object.values(old || {})) {
+            m.map?.dispose();
+            m.dispose();
+          }
+        }).catch((e) => {
+          if (this.painting.get(k) === key) this.painting.delete(k);
+          this._reportPaint();
+          this.onError(`board faces: ${e.message || e}`);
+        });
+        this._reportPaint();
+      }
+      return now;
+    }
+    _reportPaint() {
+      const busy = this.painting.size > 0;
+      if (busy !== this._paintSaid) {
+        this._paintSaid = busy;
+        this.onPaint(busy);
+      }
+    }
+    /** Show base and head as the mode compares them ('both'), or one version alone. */
+    setVersion(v) {
+      this.version = v === "base" || v === "head" ? v : "both";
+      this.applyMode();
+      this.resize();
+    }
+    /** The selected net ({id, base, head}: draw functions per face), or null; parts are faint meanwhile. */
+    setNet(net) {
+      this.net = net || null;
+      this.applyMode();
     }
     setMode(mode) {
       if (!MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
@@ -47084,7 +47212,9 @@ ${content}
     }
     /** Materials and visibility for the current mode and toggles. */
     applyMode() {
-      const { mode, show } = this;
+      const { show, overlaid } = this;
+      const mode = this.version === "both" ? this.mode : "single";
+      for (const k of ["base", "head"]) this.holders[k].visible = this.shown.includes(k);
       for (const k of ["base", "head"]) {
         const side = this.sides[k];
         if (!side) continue;
@@ -47105,16 +47235,18 @@ ${content}
               material = status === "removed" ? this.materials.baseGhost : this.materials.baseFaint;
             } else if (changed && this.emphasised(ref)) material = "tint";
           }
+          if (this.net) material = this.materials.faint;
+          else if (this.selected[k].has(ref)) material = "selected";
           for (const m of entry.meshes) {
             m.visible = visible;
-            m.material = material === "tint" ? this._tint(m, status) : material || m.userData.orig;
+            m.material = material === "tint" ? this._tint(m, status) : material === "selected" ? this._tint(m, "selected") : material || m.userData.orig;
           }
         }
         for (const o of side.loose) {
           o.traverse((m) => {
             if (!m.isMesh) return;
-            m.visible = show.components && !(isBase && mode !== "side");
-            m.material = mode === "overlay" ? this.materials.neutral : m.userData.orig;
+            m.visible = show.components && !(isBase && overlaid);
+            m.material = this.net ? this.materials.faint : mode === "overlay" ? this.materials.neutral : m.userData.orig;
           });
         }
         for (const [kind, list] of Object.entries(side.parts)) {
@@ -47122,46 +47254,45 @@ ${content}
           for (const p of list) {
             p.traverse((m) => {
               if (!m.isMesh) return;
-              m.visible = on && !(isBase && mode !== "side");
-              if (mode === "overlay") {
-                m.visible = m.visible && kind !== "copper";
-                m.material = kind === "silk" ? this.materials.silk : this.materials.board;
-              } else m.material = m.userData.orig;
+              m.visible = on && !(isBase && overlaid);
+              m.material = m.userData.orig;
             });
           }
         }
       }
       this._applyFab();
       this._updateHelpers();
-      const panes = this.mode === "side" ? [[this.holders.base], [this.holders.head]] : null;
+      const panes = mode === "side" ? [[this.holders.base], [this.holders.head]] : null;
       if (!!panes !== !!this.viewer.panes) this.viewer.setPanes(panes);
       this.redraw();
     }
-    /** The fab board: normal faces side by side; the copper diff on the head's in the overlays. */
+    /** The fab board: its faces as the state on show asks for (_faces); in the overlaid modes the head's only. */
     _applyFab() {
       const g = this.gerber;
-      const overlaid = this.mode !== "side";
+      const { overlaid } = this;
       for (const k of ["base", "head"]) {
         const s = g?.sides[k];
         this.fab[k].visible = !!s && this.usingFabBoard && this.show.board && !(overlaid && k === "base");
         if (!s) continue;
         if (s.paste) s.paste.group.visible = this.show.paste;
-        let faces = [s.materials.top, s.materials.bottom];
-        if (overlaid && k === "head") {
-          if (this.diffMaterials) faces = [this.diffMaterials.top, this.diffMaterials.bottom];
-          else this._loadDiff();
+        if (!this.fab[k].visible || !this.holders[k].visible) {
+          this.painting.delete(k);
+          continue;
         }
-        s.body.material = [faces[0], faces[1], s.materials.walls];
+        const [top, bottom] = this._faces(k);
+        s.body.material = [top, bottom, s.materials.walls];
       }
       if (g?.ghost) g.ghost.visible = overlaid;
+      this._reportPaint();
     }
     /** The mesh's own material with an emissive glow in the status colour (cached per mesh). */
     _tint(mesh, status) {
+      const color = status === "selected" ? SELECTED_COLOR : STATUS_COLORS[status] || 16777215;
       const cache = mesh.userData.tints || (mesh.userData.tints = {});
       if (!cache[status]) {
         const orig = mesh.userData.orig;
         const m = (Array.isArray(orig) ? orig[0] : orig).clone();
-        const c = new Color(STATUS_COLORS[status] || 16777215);
+        const c = new Color(color);
         if (m.emissive) {
           m.emissive = c;
           m.emissiveIntensity = 0.45;
@@ -47248,26 +47379,55 @@ ${content}
       const view = name ? VIEWS2[name] || VIEWS2[name.toLowerCase()] : null;
       this.frame(this.sceneBox(), view);
     }
-    /** Box of one component: union over both sides (a moved part frames old and new place). */
-    boxOf(ref) {
+    /** [bottom, top] height of a side's board. */
+    _boardZ(k) {
+      const s = this.gerber?.sides[k];
+      if (s && this.usingFabBoard) return [0, s.thickness];
+      const b = this.sides[k]?.boardBox;
+      return b && !b.isEmpty() ? [b.min.z, b.max.z] : [0, 1.6];
+    }
+    /** Box of a component on one side: its 3D geometry, else (a part without a 3D model) its outline on the board. */
+    sideBox(k, ref) {
       const box = new Box3();
-      for (const side of Object.values(this.sides)) {
-        const e = side?.comps.get(ref);
-        if (!e) continue;
-        for (const o of e.objects) box.union(new Box3().setFromObject(o));
-      }
+      for (const o of this.sides[k]?.comps.get(ref)?.objects || []) box.union(new Box3().setFromObject(o));
+      if (!box.isEmpty()) return box;
+      const c = this.statusOf.get(ref)?.[k];
+      const b = c?.bbox_mm;
+      if (!Array.isArray(b) || b.length !== 4 || !b.every(Number.isFinite)) return box;
+      const [lo, hi] = this._boardZ(k);
+      const z = c.side === "bottom" ? [lo - 0.6, lo] : [hi, hi + 0.6];
+      return box.set(new Vector3(b[0], -(b[1] + b[3]), z[0]), new Vector3(b[0] + b[2], -b[1], z[1]));
+    }
+    /** Box of parts ({base: Set, head: Set}) on the sides on show (a moved part: old and new place). */
+    boxOf(parts = this.selected) {
+      const box = new Box3();
+      for (const k of this.shown) for (const ref of parts[k]) box.union(this.sideBox(k, ref));
       return box;
     }
-    /** Select a component and frame it (keeping the current viewing direction). */
-    focus(ref) {
-      this.select(ref);
-      const box = this.boxOf(ref);
+    /** Select parts ({base: Set, head: Set}) and frame them. The viewing direction stays, unless they are on the board's other face. */
+    focus(parts) {
+      this.select(parts);
+      const box = this.boxOf();
       if (box.isEmpty()) return false;
-      const size = box.getSize(new Vector3());
-      const min = 6;
-      box.expandByVector(new Vector3(Math.max(0, (min - size.x) / 2), Math.max(0, (min - size.y) / 2), 0));
-      this.frame(box, null, 1.6);
+      const faces = new Set(this.shown.flatMap((k) => [...this.selected[k]].map((ref) => this.statusOf.get(ref)?.[k]?.side)).filter(Boolean));
+      this._frameSmall(box, faces.size === 1 ? [...faces][0] : null);
       return true;
+    }
+    /** Frame a net: box {minX, minY, maxX, maxY} (mm, y up); `face`: turn to 'top' / 'bottom' when it is only there. */
+    focusNet(b, face2 = null) {
+      const [lo, hi] = this._boardZ(this.shown[this.shown.length - 1]);
+      this._frameSmall(new Box3(new Vector3(b.minX, b.minY, lo), new Vector3(b.maxX, b.maxY, hi)), face2);
+    }
+    _frameSmall(box, face2) {
+      const size = box.getSize(new Vector3());
+      box.expandByVector(new Vector3(Math.max(0, (MIN_FRAME_MM - size.x) / 2), Math.max(0, (MIN_FRAME_MM - size.y) / 2), 0));
+      const look = this.camera.position.clone().sub(this.controls.target).normalize();
+      let view = null;
+      if (face2 && look.z < 0 !== (face2 === "bottom")) {
+        const flat = Math.abs(look.z) > 0.95;
+        view = face2 === "bottom" ? flat ? VIEWS2.bottom : VIEWS2.isoBottom : flat ? VIEWS2.top : VIEWS2.iso;
+      }
+      this.frame(box, view, 1.6);
     }
     /** Hover highlight from outside the canvas (the change list). */
     highlight(ref) {
@@ -47276,10 +47436,13 @@ ${content}
       this._updateHelpers();
       this.redraw();
     }
-    select(ref) {
-      this.selected = ref || null;
-      this._updateHelpers();
-      this.redraw();
+    /** parts: {base: Set, head: Set} of keys, null: none. */
+    select(parts) {
+      const next = { base: parts?.base || /* @__PURE__ */ new Set(), head: parts?.head || /* @__PURE__ */ new Set() };
+      const same = (k) => next[k].size === this.selected[k].size && [...next[k]].every((ref) => this.selected[k].has(ref));
+      if (same("base") && same("head")) return;
+      this.selected = next;
+      this.applyMode();
     }
     _updateHelpers() {
       for (const g of Object.values(this.helpers)) {
@@ -47289,13 +47452,12 @@ ${content}
           h2.material?.dispose();
         }
       }
-      const add = (ref, color, grow2, opacity) => {
-        for (const [k, side] of Object.entries(this.sides)) {
-          const e = side?.comps.get(ref);
-          if (!e) continue;
-          if (!e.meshes.some((m) => m.visible)) continue;
-          const box = new Box3();
-          for (const o of e.objects) box.union(new Box3().setFromObject(o));
+      const add = (ref, color, grow2, opacity, on = this.shown, always = false) => {
+        for (const k of on) {
+          const e = this.sides[k]?.comps.get(ref);
+          if (!always && !e?.meshes.some((m) => m.visible)) continue;
+          const box = this.sideBox(k, ref);
+          if (box.isEmpty()) continue;
           box.expandByScalar(grow2);
           const helper = new Box3Helper(box, color);
           helper.userData.side = k;
@@ -47310,12 +47472,17 @@ ${content}
       };
       if (this.show.markers) {
         for (const [ref, c] of this.statusOf) {
-          if (!this.emphasised(ref) || ref === this.selected || ref === this.hovered) continue;
-          add(ref, STATUS_COLORS[c.status], 0.25, 0.8);
+          if (!this.emphasised(ref) || ref === this.hovered) continue;
+          add(ref, STATUS_COLORS[c.status], 0.25, 0.8, this.shown.filter((k) => !this.selected[k].has(ref)));
         }
       }
-      if (this.selected) add(this.selected, 2060267, 0.15, 1);
-      if (this.hovered && this.hovered !== this.selected) add(this.hovered, 16749824, 0.15, 1);
+      for (const k of this.shown) {
+        for (const ref of this.selected[k]) {
+          add(ref, SELECTED_COLOR, 0.15, 1, [k], true);
+          add(ref, SELECTED_COLOR, 0.35, 0.6, [k], true);
+        }
+        if (this.hovered && !this.selected[k].has(this.hovered)) add(this.hovered, 16749824, 0.15, 1, [k]);
+      }
     }
     /* ─── Drawing ──────────────────────────────────────────────────────────────── */
     /** Draw now (tests time this; normally boarddd draws on demand). */
@@ -47328,19 +47495,32 @@ ${content}
       this.pressed = null;
       if (!press || press.id !== e.pointerId) return;
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_SLOP_PX2) return;
-      const hit = this.pickClient(e.clientX, e.clientY);
-      this.onPick(hit ? hit.ref : null);
+      this.onPick(this.pickClient(e.clientX, e.clientY));
     }
-    /** Component under a client point: {ref, side, distance} or null (only what that pane shows). */
+    /**
+     * What is in front under a client point (only what that pane shows): a component {ref, side, distance}, a
+     * point of the board {ref: null, side, face: 'top' | 'bottom', x, y} (mm, y up), or null. While a net is
+     * selected the faint parts don't count.
+     */
     pickClient(clientX, clientY) {
       const meshes = /* @__PURE__ */ new Set();
-      for (const side2 of Object.values(this.sides)) for (const m of side2?.meshes || []) meshes.add(m);
-      const hit = this.viewer.pick(clientX, clientY, { filter: (o) => meshes.has(o) });
+      if (!this.net) for (const side2 of Object.values(this.sides)) for (const m of side2?.meshes || []) meshes.add(m);
+      const boards = /* @__PURE__ */ new Set();
+      for (const k of this.shown) {
+        if (this.gerber?.sides[k]) boards.add(this.gerber.sides[k].body);
+        for (const list of Object.values(this.sides[k]?.parts || {})) for (const p of list) p.traverse((m) => {
+          if (m.isMesh) boards.add(m);
+        });
+      }
+      const hit = this.viewer.pick(clientX, clientY, { filter: (o) => meshes.has(o) || boards.has(o) });
       if (!hit) return null;
       let side = null;
       for (let o = hit.object; o && !side; o = o.parent) side = o.userData?.side || null;
       const distance = this.camera.position.distanceTo(new Vector3(...hit.point));
-      return { ref: hit.object.userData.ref, side, distance };
+      if (meshes.has(hit.object)) return { ref: hit.object.userData.ref, side, distance };
+      const [x, y, z] = hit.point;
+      const [lo, hi] = this._boardZ(side || "head");
+      return { ref: null, side, distance, face: z > (lo + hi) / 2 ? "top" : "bottom", x, y };
     }
     /** Component under a canvas point (CSS px from the canvas' top left): {ref, side} or null. */
     pick(px2, py2) {
@@ -47352,7 +47532,8 @@ ${content}
         this._setHovered(null);
         return;
       }
-      this._setHovered(this.pickClient(e.clientX, e.clientY), e);
+      const hit = this.pickClient(e.clientX, e.clientY);
+      this._setHovered(hit?.ref ? hit : null, e);
     }
     _setHovered(hit, e) {
       const ref = hit ? hit.ref : null;
@@ -47369,8 +47550,8 @@ ${content}
     }
     dispose() {
       this.disposed = true;
+      this._dropFaces();
       this.gerber?.dispose();
-      for (const m of Object.values(this.diffMaterials || {})) m.dispose();
       for (const m of Object.values(this.materials)) m.dispose();
       for (const m of this._tintList || []) m.dispose();
       for (const g of Object.values(this.helpers)) for (const h2 of g.children) {
@@ -47491,16 +47672,17 @@ ${content}
     const base = baseUrl ? new URL(baseUrl, document.baseURI) : new URL(".", document.baseURI);
     const assets = assetLoader(base, project2.slug);
     const components = normalizeComponents(pcba.components);
-    const byRef = new Map(components.map((c) => [c.ref, c]));
+    const byKey = new Map(components.map((c) => [c.key, c]));
     const counts = countByStatus(components);
     const errors = [];
     const board = project2?.pcb?.board || null;
-    const root = h("div", { class: "kp3d", "data-mode": options.mode && MODES.includes(options.mode) ? options.mode : "side" });
+    const versionFrom = (v) => v === "base" || v === "head" ? v : "both";
+    const root = h("div", { class: "kp3d", "data-mode": options.mode && MODES.includes(options.mode) ? options.mode : "side", "data-version": versionFrom(options.version) });
     const modeButtons = MODES.map((m) => h("button", { type: "button", "data-mode": m, onclick: () => api.setMode(m) }, MODE_LABELS[m]));
     const viewButtons = [["top", "Top"], ["bottom", "Bottom"], ["iso", "Iso"], [null, "Fit"]].map(([v, label]) => h("button", { type: "button", title: v ? `${label} view` : "Fit the board", onclick: () => view.fit(v || "iso") }, label));
-    const toggle = (key, label) => h("label", {}, h("input", {
+    const toggle = (key, label, on = true, title = null) => h("label", { title }, h("input", {
       type: "checkbox",
-      checked: true,
+      checked: on,
       "data-toggle": key,
       onchange: (e) => view.setVisible(key, e.target.checked)
     }), label);
@@ -47549,17 +47731,20 @@ ${content}
     const toolbar = h(
       "div",
       { class: "kp3d-toolbar" },
-      h("div", { class: "kp3d-seg", role: "group", "aria-label": "Mode" }, modeButtons),
+      h("div", { class: "kp3d-seg kp3d-modes", role: "group", "aria-label": "Mode" }, modeButtons),
       h("div", { class: "kp3d-seg", role: "group", "aria-label": "View" }, viewButtons),
       toggle("components", "Components"),
       toggle("board", "Board"),
       sourceSeg,
+      toggle("mask", "Soldermask", options.mask !== false, "Show the soldermask (board from the gerbers); without it: laminate and bare copper"),
       toggle("silk", "Silk"),
       pasteButton,
       fillGroup,
       toggle("markers", "Markers"),
       h("label", { title: "Lift components off the board" }, "Explode", explode)
     );
+    const maskBox = toolbar.querySelector('[data-toggle="mask"]');
+    maskBox.disabled = true;
     const bars = {};
     const progress = h(
       "div",
@@ -47615,18 +47800,29 @@ ${content}
     root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h("div", { class: "kp3d-body" }, stage, list), status);
     el2.append(root);
     document.body.append(tip);
-    let selected = null;
+    let selected = keysOf([], null);
+    const isSelected = (key) => (root.dataset.version === "both" ? ["base", "head"] : [root.dataset.version]).some((k) => selected[k].has(key));
+    const boardState = { fab: null };
     const view = new Pcba3dView(stage, {
       onError: (e) => {
         errors.push(e);
         statusLine();
       },
       onHover: (hit) => showTip(hit),
-      onPick: (ref) => {
-        if (ref) api.focus(ref, { frame: false });
-        else select(null);
+      onPick: (hit) => {
+        if (hit?.ref) pick2(sideRef(byKey.get(hit.ref), hit.side || "head"), false);
+        else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+        else pick2(null, false);
+      },
+      onPaint: (busy) => {
+        root.dataset.painting = busy ? "1" : "0";
+        if (boardState.loading) return;
+        boardNote.hidden = !busy;
+        if (busy) boardNote.textContent = "Painting the board\u2026";
       }
     });
+    view.show.mask = options.mask !== false;
+    view.version = root.dataset.version;
     stage.insertBefore(view.canvas, stage.firstChild);
     function themeBackground() {
       const bg = getComputedStyle(stage).backgroundColor;
@@ -47637,48 +47833,55 @@ ${content}
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
     media?.addEventListener?.("change", themeBackground);
-    let rowByRef = /* @__PURE__ */ new Map();
+    let rowByKey = /* @__PURE__ */ new Map();
     let meshless = /* @__PURE__ */ new Set();
     function renderList() {
       const q = search.value.trim().toLowerCase();
-      const shown = components.filter((c) => tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint].some((v) => v && String(v).toLowerCase().includes(q))));
-      rowByRef = /* @__PURE__ */ new Map();
+      const version = root.dataset.version;
+      const nameOf = (c) => sideRef(c, version === "both" ? c.head ? "head" : "base" : version);
+      const shown = components.filter((c) => (version === "both" || c[version]) && tagsOf(c).some((t) => filters.has(t)) && (!q || [c.ref, sideRef(c, "base"), sideRef(c, "head"), c.base?.value, c.head?.value, c.base?.footprint, c.head?.footprint].some((v) => v && String(v).toLowerCase().includes(q))));
+      rowByKey = /* @__PURE__ */ new Map();
       rows.replaceChildren(...shown.map((c) => {
         const li = h(
           "li",
           {
             role: "option",
-            "data-ref": c.ref,
-            "aria-selected": String(c.ref === selected),
-            title: `${c.ref}: ${c.status}`,
-            onclick: () => api.focus(c.ref),
-            onmouseenter: () => view.highlight(c.ref),
+            "data-ref": nameOf(c),
+            "aria-selected": String(isSelected(c.key)),
+            title: `${nameOf(c)}: ${c.status}`,
+            onclick: () => pick2(nameOf(c), true),
+            onmouseenter: () => view.highlight(c.key),
             onmouseleave: () => view.highlight(null)
           },
           h("span", { class: `kp3d-dot ${c.status}` }),
-          h("span", { class: "ref" }, c.ref),
+          h("span", { class: "ref" }, nameOf(c)),
           h("span", { class: "sum" }, summary(c) || STATUS_LABELS[c.status]),
           tagsOf(c).length > 1 ? h("span", { class: "kp3d-tags" }, tagsOf(c).map((t) => h("span", { class: `kp3d-badge ${t}`, title: STATUS_LABELS[t] }, t))) : null,
-          meshless.has(c.ref) ? h("span", { class: "nomesh", title: "No 3D geometry found for this component" }, "no 3D") : null
+          meshless.has(c.key) ? h("span", { class: "nomesh", title: "No 3D geometry found for this component" }, "no 3D") : null
         );
-        rowByRef.set(c.ref, li);
+        rowByKey.set(c.key, li);
         return li;
       }));
       if (!shown.length) rows.append(h("li", { class: "kp3d-empty" }, components.length ? "No components match the filter." : "No components listed."));
     }
     renderList();
+    function pick2(ref, frame) {
+      if (options.onSelect) options.onSelect(ref, { frame });
+      else if (ref) api.focus(ref, { frame });
+      else select(null);
+    }
     function select(ref) {
-      selected = ref;
-      for (const [r, li] of rowByRef) li.setAttribute("aria-selected", String(r === ref));
-      rowByRef.get(ref)?.scrollIntoView({ block: "nearest" });
-      view.select(ref);
+      selected = keysOf(components, ref);
+      for (const [key, li] of rowByKey) li.setAttribute("aria-selected", String(isSelected(key)));
+      [...rowByKey].find(([key]) => isSelected(key))?.[1].scrollIntoView({ block: "nearest" });
+      view.select(selected);
     }
     function showTip(hit) {
       if (!hit) {
         tip.hidden = true;
         return;
       }
-      const c = byRef.get(hit.ref);
+      const c = byKey.get(hit.ref);
       const trs = c ? describe(c).map((r) => {
         let cell;
         if (r.changed) cell = h("td", {}, h("span", { class: "old" }, r.base), h("span", { class: "arrow" }, " \u2192 "), r.head);
@@ -47689,7 +47892,7 @@ ${content}
       tip.replaceChildren(h(
         "div",
         {},
-        h("strong", {}, hit.ref),
+        h("strong", {}, c ? sideRef(c, hit.side || "head") : hit.ref),
         " ",
         h("span", { class: `kp3d-badge ${c?.status || ""}` }, c?.status || "unknown"),
         h("span", { class: "kp3d-muted" }, `  ${hit.side}`)
@@ -47745,7 +47948,7 @@ ${content}
         const s = sideState[k];
         if (!s) continue;
         const r = s.report;
-        const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.ref)).length;
+        const noModel = components.filter((c) => c[k] && c[k].model === null && !s.comps.has(c.key)).length;
         const missing = r.expected - r.matched - noModel;
         let t = `${k}: ${r.matched} parts matched to 3D (${r.method}${r.byPosition && r.byName ? `: ${r.byName} by name, ${r.byPosition} by position` : ""})`;
         if (noModel) t += `, ${noModel} without a 3D model`;
@@ -47772,7 +47975,6 @@ ${content}
       );
     }
     let pendingFocus = null;
-    const boardState = { fab: null };
     let disposed = false;
     const ready = (async () => {
       const [b, hd] = await Promise.all([loadSide("base"), loadSide("head")]);
@@ -47780,8 +47982,8 @@ ${content}
       progress.querySelector(".msg").textContent = "Building scene\u2026";
       sideState.base = b;
       sideState.head = hd;
-      meshless = new Set(components.filter((c) => ["base", "head"].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.ref))).map((c) => c.ref));
-      view.setSides({ base: b, head: hd }, byRef);
+      meshless = new Set(components.filter((c) => ["base", "head"].some((k) => c[k] && c[k].model !== null && sideState[k] && !sideState[k].comps.has(c.key))).map((c) => c.key));
+      view.setSides({ base: b, head: hd }, byKey);
       view.setEmphasis(filters);
       view.setMode(root.dataset.mode);
       view.fit("iso");
@@ -47809,6 +48011,7 @@ ${content}
     }
     function fabControls() {
       const off = !boardState.fab || view.boardSource !== "gerber" || boardState.loading;
+      maskBox.disabled = off;
       pasteButton.disabled = off;
       fillSelect.disabled = off;
     }
@@ -47893,20 +48096,48 @@ ${content}
         for (const b of modeButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
         view.setMode(mode);
       },
-      /** Select a component in the list and both views, and frame it. Returns false if unknown. */
+      /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
       focus(ref, { frame = true } = {}) {
-        if (!byRef.has(ref)) return false;
+        const parts = keysOf(components, ref);
+        if (!parts.base.size && !parts.head.size) return false;
         if (!sideState.base && !sideState.head) {
           pendingFocus = ref;
           select(ref);
           return true;
         }
         select(ref);
-        if (frame) view.focus(ref);
+        if (frame) view.focus(parts);
         return true;
       },
       capture() {
         return view.capture();
+      },
+      /** 'both': compared as the mode says; 'base' / 'head': that version alone. */
+      setVersion(v) {
+        root.dataset.version = versionFrom(v);
+        view.setVersion(root.dataset.version);
+        renderList();
+      },
+      /** Show / hide the fab board's solder mask. */
+      setMask(on) {
+        maskBox.checked = !!on;
+        view.setVisible("mask", !!on);
+      },
+      /**
+       * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
+       * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up)}
+       */
+      setNet(net) {
+        if (net) select(null);
+        view.setNet(net);
+      },
+      /** Frame a net: {minX, minY, maxX, maxY} (mm, y up); `face`: 'top' / 'bottom' when all of it is there. */
+      focusNet(box, face2 = null) {
+        view.focusNet(box, face2);
+      },
+      clearSelection() {
+        select(null);
+        view.setNet(null);
       },
       /** Show / hide the fab board's paste solids (remembered). Resolves once they are built. */
       async setPaste(on) {

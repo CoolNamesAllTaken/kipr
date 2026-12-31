@@ -65,6 +65,8 @@ export function createKiprStage(v2, wrap, { box, origin = [0, 0], flip = false, 
   let hl = null;
   let hlSides = null; // {base, head}: per-pane highlight for things that moved
   let boxesOn = boxes;
+  let focus = null; // {base: [boxes], head: [boxes], label}: a selected part, the rest dimmed
+  let wires = null; // {base: [places], head: [places], now}: a selected net on a sheet
   let quiet = null; // {boxes, holes}: areas washed out (the schematic's moved items in its smart diff)
   const sid = ++stageIds;
   let flashTimer = null;
@@ -90,13 +92,52 @@ export function createKiprStage(v2, wrap, { box, origin = [0, 0], flip = false, 
       const x1 = Math.max(...quiet.boxes.map((b) => b.x + b.w)); const y1 = Math.max(...quiet.boxes.map((b) => b.y + b.h));
       rect(g, ctx, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, 'quiet-wash', { mask: `url(#${id})` });
     }
+    if (wires) drawWires(g, ctx);
+    if (focus) drawDim(g, ctx);
     for (const m of boxesOn ? marks : []) rect(g, ctx, m.box, `mark ${m.cls || ''}`);
+    for (const b of focus ? focusBoxes(ctx.side) : []) rect(g, ctx, b, 'focus-box');
     const hb = (ctx.side && hlSides?.[ctx.side]) || hl;
     if (hb) {
       const pad = Math.max(0.6, Math.min(hb.w, hb.h) * 0.1);
       rect(g, ctx, { x: hb.x - pad, y: hb.y - pad, w: hb.w + 2 * pad, h: hb.h + 2 * pad }, boxesOn ? 'hl' : 'hl flash');
     }
   } });
+
+  // the selected part's name above its box, the same size at every zoom
+  const names = stage.addOverlay({ space: 'screen', className: 'names', draw: (g, ctx) => {
+    if (!focus?.label) return;
+    for (const b of focusBoxes(ctx.side)) {
+      const w = f.bounds(b);
+      const [x0, y0] = ctx.toScreen(w.minX, w.maxY); const [x1] = ctx.toScreen(w.maxX, w.maxY);
+      ctx.svg('text', { x: (x0 + x1) / 2, y: Math.max(y0 - 8, 14), 'text-anchor': 'middle', class: 'focus-name' }, g).textContent = focus.label;
+    }
+  } });
+  const redraw = () => { overlay.invalidate(); names.invalidate(); };
+
+  /** The focus boxes of a pane: its side's; where both sides share the pane, all of them (equal ones once). */
+  function focusBoxes(side) {
+    if (side === 'base' || side === 'head') return focus[side] || [];
+    const seen = new Set();
+    return [...(focus.head || []), ...(focus.base || [])].filter((b) => { const k = [b.x, b.y, b.w, b.h].join(); if (seen.has(k)) return false; seen.add(k); return true; });
+  }
+  function drawDim(g, ctx) {
+    const boxes = focusBoxes(ctx.side);
+    if (!boxes.length) return;
+    const ring = (w) => `M${w.minX} ${w.minY}H${w.maxX}V${w.maxY}H${w.minX}Z`;
+    // one path, even-odd: everything but the boxes
+    ctx.svg('path', { class: 'focus-dim', 'fill-rule': 'evenodd', d: ring({ minX: -1e4, minY: -1e4, maxX: 1e4, maxY: 1e4 }) + boxes.map((b) => ring(f.bounds(b))).join('') }, g);
+  }
+  function drawWires(g, ctx) {
+    const lists = ctx.side === 'base' || ctx.side === 'head' ? [wires[ctx.side]] : [wires.head?.length ? wires.head : wires.base];
+    for (const p of lists.flatMap((l) => l || [])) {
+      for (const b of p.boxes) rect(g, ctx, b, 'net-label');
+      let d = '';
+      for (let i = 0; i + 3 < p.wires.length; i += 4) { const [x1, y1] = f.point(p.wires[i], p.wires[i + 1]); const [x2, y2] = f.point(p.wires[i + 2], p.wires[i + 3]); d += `M${x1} ${y1}L${x2} ${y2}`; }
+      if (d) ctx.svg('path', { class: 'net-wire', d }, g);
+      for (let i = 0; i + 1 < p.pins.length; i += 2) { const [cx, cy] = f.point(p.pins[i], p.pins[i + 1]); ctx.svg('circle', { class: 'net-pin', cx, cy, r: 0.6 }, g); }
+    }
+    if (wires.now) { const b = wires.now; rect(g, ctx, { x: b.x - 1.5, y: b.y - 1.5, w: b.w + 3, h: b.h + 3 }, 'net-place'); }
+  }
 
   stage.on('view', ({ view }) => {
     if (zoomLabel) zoomLabel.textContent = `${view.s.toFixed(1)} px/mm`;
@@ -133,6 +174,10 @@ export function createKiprStage(v2, wrap, { box, origin = [0, 0], flip = false, 
     region() { return f.toKicad(stage.getRegion()); },
     showRegion(r) { stage.setRegion(f.toWorld(r)); },
     setMarks(list) { marks = list || []; overlay.invalidate(); },
+    /** Dim everything but the boxes of a selected part ({base: [boxes], head: [boxes], label}); null: nothing. */
+    setFocus(v) { focus = v && (v.base?.length || v.head?.length) ? v : null; redraw(); },
+    /** Mark a net's wires, pins and labels on a sheet ({base: [places], head: [places], now: box}, found.js); null: none. */
+    setWires(v) { wires = v && (v.base?.length || v.head?.length) ? v : null; overlay.invalidate(); },
     /** Wash out `boxes` except `holes` (KiCad boxes), e.g. moved items under an ink diff; null: none. */
     setQuiet(q) { quiet = q?.boxes?.length ? { boxes: q.boxes, holes: q.holes || [] } : null; overlay.invalidate(); },
     /** Highlight box b; `sides` {base, head} overrides it on the base / head pane of a side-by-side view. */

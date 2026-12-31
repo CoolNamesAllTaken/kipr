@@ -79,7 +79,36 @@ export function deriveStatus(base, head, what = whatChanged(base, head)) {
   return 'unchanged';
 }
 
-/** Contract components with status and what filled in, sorted: changes first, then by ref. */
+/** What a component is listed as on a side: `ref`, unless that side says it has another one there (it was renumbered). */
+export function sideRef(c, side) {
+  return typeof c[side]?.ref === 'string' ? c[side].ref : c.ref;
+}
+
+/** Its footprint's own reference on a side, what the side's 3D model calls it: "R7" for the copy "R7·2". */
+export function sideDesignator(c, side) {
+  const own = c[side];
+  if (typeof own?.designator === 'string') return own.designator;
+  if (typeof own?.ref === 'string') return own.ref;
+  return typeof c.designator === 'string' ? c.designator : c.ref;
+}
+
+/**
+ * The components a reference means on each side: {base: Set(key), head: Set(key)}. Each side by its own
+ * references, so "C3" is what the base calls C3 in the base; a reference used more than once means all of its copies.
+ */
+export function keysOf(components, ref) {
+  const out = { base: new Set(), head: new Set() };
+  if (!ref) return out;
+  for (const c of components) {
+    for (const side of ['base', 'head']) if (c[side] && (sideRef(c, side) === ref || sideDesignator(c, side) === ref)) out[side].add(c.key);
+  }
+  return out;
+}
+
+/**
+ * Contract components with status and what filled in, sorted: changes first, then by ref. `key` names one
+ * for the viewer: its ref, made unique (a part removed as R5 beside another one renumbered to R5).
+ */
 export function normalizeComponents(list) {
   const out = (Array.isArray(list) ? list : []).filter((c) => c && c.ref).map((c) => {
     const base = c.base || null, head = c.head || null;
@@ -89,6 +118,12 @@ export function normalizeComponents(list) {
     return { ...c, base, head, what, status };
   });
   out.sort((a, b) => (CHANGE_ORDER[a.status] - CHANGE_ORDER[b.status]) || naturalCompare(a.ref, b.ref));
+  const used = new Set();
+  for (const c of out) {
+    c.key = c.ref;
+    for (let n = 2; used.has(c.key); n++) c.key = `${c.ref}#${n}`;
+    used.add(c.key);
+  }
   return out;
 }
 

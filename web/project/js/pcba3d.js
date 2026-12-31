@@ -3,43 +3,57 @@
 // From file:// ES modules can't load, so there it is pcba3d/pcba3d.bundle.js (a classic script built by
 // pcba3d/build_offline.mjs, run by site.py) setting window.KIPR_PCBA3D = {mountPcba3d}; it loads its own
 // data packs. If the module (or, offline, its bundle) is missing, show a placeholder.
-import { el, clear, OFFLINE, loadOfflineBundle, fillViewport } from './util.js';
+import { el, clear, obj, fetchText, OFFLINE, loadOfflineBundle, fillViewport } from './util.js';
 import { boxesShown, setBoxesShown, toggleBoxes, onBoxes } from './boxes.js';
+import { maskShown, setMaskShown, onMask } from './mask.js';
+import { versionOf } from './version.js';
+import { selection, select, selectionKey, takeMove, onSelection } from './selection.js';
+import { loadFound, foundEntry } from './found.js';
+import { layerList } from './board.js';
+import { createCopper, paintCopper, plainName } from './copper.js';
+import { NET_COLORS, netBounds, boardHit, netId } from './layoutsel.js';
 
-export function createPcba3dView(project, container) {
+export function createPcba3dView(project, container, ctx) {
   const host = el('div', { class: 'pcba3d-host' });
   container.append(host);
-  const stopFill = fillViewport(host);
-  let stopMarkers = () => {};
+  const stopFill = fillViewport(host, { watch: [ctx.head] });
+  let stops = [];
   let handle = null;
   let destroyed = false;
   const placeholder = (...msg) => clear(host).append(el('div', { class: 'empty' }, ...msg));
 
   const baseUrl = new URL('./', document.baseURI).href;
   const serveHint = () => placeholder('The 3D view needs a web server here: run ', el('code', {}, 'python3 serve.py'), ' in this folder and open the address it prints.');
+  const options = {
+    version: versionOf(project), mask: maskShown(),
+    onSelect: (ref, { frame }) => select(ref ? { kind: 'part', id: ref } : null, { bring: frame }),
+    onBoard: (at) => { boardClick(at); },
+  };
   host.append(el('div', { class: 'loading' }, 'Loading 3D view…'));
+  const mount = async (mod) => {
+    clear(host);
+    const h = await mod.mountPcba3d(host, project, baseUrl, options);
+    if (destroyed) { h?.destroy?.(); return; }
+    handle = h;
+    h?.setVersion?.(versionOf(project)); // picked while the module was loading
+    stops = [syncToggle(host, 'markers', { get: boxesShown, set: setBoxesShown, on: onBoxes }), syncToggle(host, 'mask', { get: maskShown, set: setMaskShown, on: onMask }),
+      onSelection(() => { applySelection(); })];
+    markReady(host, h);
+    // the parts are there once the models are
+    Promise.all([loadFound(project), h?.ready]).then(([f]) => { found = f; applySelection(); });
+  };
   if (OFFLINE) {
     loadOfflineBundle().then(async (mod) => {
       if (destroyed) return;
       if (!mod) { serveHint(); return; }
-      clear(host);
-      const h = await mod.mountPcba3d(host, project, baseUrl);
-      if (destroyed) { h?.destroy?.(); return; }
-      handle = h;
-      stopMarkers = syncMarkers(host);
-      markReady(host, h);
+      await mount(mod);
     }).catch(() => { if (!destroyed) serveHint(); });
   } else {
     import('../pcba3d/index.js')
       .then(async (mod) => {
         if (destroyed) return;
         if (typeof mod.mountPcba3d !== 'function') { placeholder('3D module has no mountPcba3d().'); return; }
-        clear(host);
-        const h = await mod.mountPcba3d(host, project, baseUrl);
-        if (destroyed) { h?.destroy?.(); return; }
-        handle = h;
-        stopMarkers = syncMarkers(host);
-        markReady(host, h);
+        await mount(mod);
       })
       .catch((e) => {
         if (destroyed) return;
@@ -47,9 +61,71 @@ export function createPcba3dView(project, container) {
         placeholder('The 3D PCBA view is not included in this build.');
       });
   }
+
+  // --- the selected part or net (selection.js)
+  const copper = createCopper(layerList(obj(project.pcb)), fetchText);
+  let found = null;
+  let token = 0;
+  let shownNet = null; // the key of the net on the board
+  const outer = (side) => copper.layers.find((l) => l.side === side) || null;
+
+  async function applySelection() {
+    if (!handle?.view || !found || destroyed) return;
+    const mine = ++token;
+    const sel = selection();
+    const move = takeMove();
+    const entry = foundEntry(found, sel);
+    if (sel?.kind !== 'net') {
+      if (shownNet) { handle.setNet(null); shownNet = null; ctx.setNote?.(null); }
+      if (sel && entry && Object.values(entry.sides).some((s) => s?.boards.length)) handle.focus(sel.id, { frame: move });
+      else handle.clearSelection();
+      return;
+    }
+    const id = entry?.id ?? sel.id;
+    const nets = Object.fromEntries(await Promise.all(['base', 'head'].map(async (s) => [s, await copper.net(id, s)])));
+    if (destroyed || mine !== token) return;
+    const on = (s, face) => nets[s].find((n) => n.layer === outer(face))?.items || [];
+    const draw = (s, face) => (on(s, face).length ? (g) => paintCopper(g, on(s, face), NET_COLORS.near, { zoneAlpha: 0.7 }) : null);
+    if (shownNet !== selectionKey(sel)) {
+      const faces = (s) => ({ top: draw(s, 'top'), bottom: draw(s, 'bottom') });
+      handle.setNet({ id, base: faces('base'), head: faces('head') });
+      shownNet = selectionKey(sel);
+    }
+    noteNet(id, nets, on);
+    const v = versionOf(project);
+    const shown = v === 'both' ? ['head', 'base'] : [v];
+    const outside = ['top', 'bottom'].filter((f) => shown.some((s) => on(s, f).length));
+    const b = netBounds(...shown.map((s) => nets[s]));
+    if (move && b) handle.focusNet(b, outside.length === 1 ? outside[0] : null);
+  }
+
+  /** Only the outer layers can be seen on the 3D board: say so when the net has copper elsewhere. */
+  function noteNet(id, nets, on) {
+    const v = versionOf(project);
+    const shown = v === 'both' ? ['head', 'base'] : [v];
+    const all = shown.flatMap((s) => nets[s]);
+    const inner = new Set(all.filter((n) => n.layer.side === 'inner').map((n) => n.layer.id));
+    const outside = shown.some((s) => on(s, 'top').length || on(s, 'bottom').length);
+    ctx.setNote?.(!all.length ? `${plainName(id)} has no copper on the board.`
+      : inner.size ? `${outside ? 'Also on' : 'Only on'} inner layer${inner.size === 1 ? '' : 's'} ${[...inner].join(', ')}: see Layout.` : null);
+  }
+
+  /** A click on the board: the net of the copper there. */
+  async function boardClick({ side, face, x, y }) {
+    if (!found) return;
+    const v = versionOf(project);
+    const from = side === 'base' || side === 'head' ? side : v === 'both' ? 'head' : v;
+    const layer = outer(face);
+    const hit = layer && await boardHit({ copper, found: null, side: from, layers: [layer], world: [x, y], kicad: [x, -y], slack: 0.05 });
+    if (destroyed) return;
+    select(hit ? { kind: 'net', id: netId(found, hit.id) } : null, { bring: false });
+  }
+
   return {
-    destroy() { destroyed = true; stopFill(); stopMarkers(); try { handle?.destroy?.(); } catch { /* module teardown errors are not ours */ } },
+    destroy() { destroyed = true; stopFill(); for (const s of stops) s(); try { handle?.destroy?.(); } catch { /* module teardown errors are not ours */ } },
     focusRef(ref) { handle?.focus?.(ref); },
+    /** Compare, or base / head alone (version.js): the camera and the selection stay. */
+    setVersion(v) { handle?.setVersion?.(v); applySelection(); },
     onKey(e) {
       if (e.key === 'b') { toggleBoxes(); return true; }
       return false;
@@ -57,18 +133,18 @@ export function createPcba3dView(project, container) {
   };
 }
 
-/** The module's Markers checkbox follows the schematic / layout Boxes choice (boxes.js), and sets it. */
-function syncMarkers(host) {
-  const cb = host.querySelector('input[data-toggle="markers"]');
+/** A checkbox of the module follows a choice kept outside it (boxes.js, mask.js), and sets it. */
+function syncToggle(host, key, { get, set, on }) {
+  const cb = host.querySelector(`input[data-toggle="${key}"]`);
   if (!cb) return () => {};
-  const apply = (on) => {
-    if (cb.checked === on) return;
-    cb.checked = on;
+  const apply = (v) => {
+    if (cb.checked === v) return;
+    cb.checked = v;
     cb.dispatchEvent(new Event('change'));
   };
-  cb.addEventListener('change', () => { if (cb.checked !== boxesShown()) setBoxesShown(cb.checked); });
-  apply(boxesShown());
-  return onBoxes(apply);
+  cb.addEventListener('change', () => { if (cb.checked !== get()) set(cb.checked); });
+  apply(get());
+  return on(apply);
 }
 
 /** host[data-ready] = number of viewer errors once the module has loaded its data (for tests and scripts). */

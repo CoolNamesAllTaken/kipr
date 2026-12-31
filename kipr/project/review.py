@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from boarddd.io.kicad import pcb
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, export, grid, impedance, models, panel, sch
+from . import classify, diff_net, diff_pcb, diff_sch, discover, export, find, grid, impedance, models, panel, sch
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -496,6 +496,29 @@ class ProjectReview:
         res["head_count"] = len(nets.get("head") or {})
         return res
 
+    def find(self):
+        """{side: path of its part and net index} (kipr.project.find), None for a side without one."""
+        nets = self.sch_netlists()[0]
+        out = {}
+        for s in self.sides.values():
+            out[s.name] = None
+            if s.schem is None and s.board is None:
+                continue
+            try:
+                on_board = diff_net.netlist_from_board(s.board) if s.board is not None else {}
+                for n in find.net_names(s.pcb_text or "") if s.board is not None else ():
+                    on_board.setdefault(n, set())  # copper that no pad is on
+                data = find.index(s.schem, nets.get(s.name) or on_board, on_board)
+                rel = self.rel("find", f"{s.name}.json")
+                dst = os.path.join(self.out, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "w", encoding="utf-8") as fh:
+                    json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+                out[s.name] = rel
+            except Exception as e:  # noqa: BLE001  search is an extra: never fail the project
+                self.err(f"part and net index of {s.name} failed: {e}")
+        return out
+
     def checks(self, font_missing=()):
         """ERC/DRC deltas. DRC violations with text in a face from `font_missing` (not available to
         kicad-cli) get font_dependent: [faces]."""
@@ -619,6 +642,9 @@ class ProjectReview:
         p3d = self.pcba3d(components)
         bom = self.bom()
         net = self.netlist()
+        t3 = time.monotonic()
+        found = self.find()
+        self.timings["find"] = time.monotonic() - t3
         fonts = self.font_section()
         checks = self.checks((fonts or {}).get("missing") or ())
         checks["grid"] = self.grid()
@@ -654,7 +680,7 @@ class ProjectReview:
             "fonts_missing": len((fonts or {}).get("missing") or []),
             "panel": panel.summary(pcb_changes) if kind == "panel" else None,
         }
-        doc.update({"schematic": schematic, "pcb": pcbs, "pcba3d": p3d, "bom": bom, "netlist": net,
+        doc.update({"schematic": schematic, "pcb": pcbs, "pcba3d": p3d, "bom": bom, "netlist": net, "find": found,
                     "checks": checks, "fonts": fonts, "info": self.info(), "errors": self.errors,
                     "timings_s": {k: round(v, 3) for k, v in self.timings.items()},
                     "exports": self.export_stats()})
@@ -780,7 +806,7 @@ def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb,
                 traceback.print_exc()
                 doc["projects"].append({"slug": slug, "name": proj.name, "path": proj.path, "status": proj.status,
                                         "kind": None, "panel": None, "summary": None, "schematic": None, "pcb": None, "pcba3d": None,
-                                        "bom": None, "netlist": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
+                                        "bom": None, "netlist": None, "find": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
                                         "errors": pr.errors + [f"internal error: {e!r}"]})
     finally:
         if exporter:

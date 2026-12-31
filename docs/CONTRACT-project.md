@@ -31,13 +31,16 @@ p/<slug>/3d/{base,head}.glb                  board + component models (optional:
 p/<slug>/bom/{base,head}.csv                 kicad-cli BOM, grouped by Value/Footprint/MPN/DNP
 p/<slug>/netlist/{base,head}.net             kicad-cli netlist (kicadsexpr)
 p/<slug>/checks/{erc,drc}.{base,head}.json   raw kicad-cli ERC/DRC reports (--severity-all)
+p/<slug>/find/{base,head}.json               part and net index of the viewer's search (see Find)
 ```
 
 ### Geometry of the exported files
 
 - **Gerbers and drill files** are plotted in absolute KiCad coordinates without the aux/drill
   origin, so gerber `(x, y)` = `(kicad_x, -kicad_y)`. `pcb.board.gerber_origin_mm` states the KiCad
-  coordinates of gerber `(0, 0)` and is always `[0, 0]` today.
+  coordinates of gerber `(0, 0)` and is always `[0, 0]` today. They carry KiCad's Gerber X2 object
+  attributes: the net (`%TO.N`) and the part and pin (`%TO.P`) of every pad, track, via and zone, which is
+  where the viewer reads a net's copper from (special characters as `\uXXXX`).
 - **PCB SVGs** are plotted in page mode (`--page-size-mode 0 --exclude-drawing-sheet`): the
   `viewBox` is in mm and equals KiCad board coordinates (e.g. `viewBox="0 0 297.0022 210.0072"`
   for an A4 page; an Edge.Cuts corner at (87.9, 51.8) is at `M87.9000 51.8000`).
@@ -101,12 +104,13 @@ Like the old kiri workflow, paths under `.history/`, `*-backups/` and `panelized
   "pcba3d": Pcba3d | null,
   "bom": Bom | null,
   "netlist": Netlist | null,
+  "find": {"base": "p/<slug>/find/base.json", "head": "…"} | null,   // part and net index, null on a side without one (see Find)
   "checks": {"erc": CheckDelta | null, "drc": CheckDelta | null, "grid": Grid | null, "impedance": Impedance | null},
   "fonts": {"faces": ["Poppins"], "missing": ["Poppins"],   // faces this project uses / kicad-cli didn't have
             "warning": "Font 'Poppins' is not available in CI; …"} | null,   // null: no outline fonts (or no exports)
   "info": {"base": {"title": "…", "rev": "E", "date": "…", "company": "…", "comment1": "…"}, "head": {…}},  // title blocks
   "errors": ["kicad-cli glb failed for head: …"],   // non-fatal problems, shown in the UI
-  "timings_s": {"checkout": 0.4, "parse": 7.9, "diff": 0.03, "export_wait": 71.0, "assemble": 5.0, "total": 84.4},
+  "timings_s": {"checkout": 0.4, "parse": 7.9, "diff": 0.03, "export_wait": 71.0, "find": 0.1, "assemble": 5.0, "total": 84.4},
   "exports": {"gerbers": {"base": {"ok": true, "cached": false, "seconds": 4.3}, "head": {…}}, …}
 }
 ```
@@ -215,7 +219,8 @@ the rest in head order, then base-only layers), followed by
 `PTH` and `NPTH` when the board has such holes. A layer's `status` compares the exported gerber
 (or drill) files ignoring creation dates and the revision in `%TF.ProjectId`; without exports it
 falls back to "some semantic change touches this layer". Files that differ only in the order of
-their objects, aperture numbers or attributes count as unchanged (a regenerated panel).
+their objects, aperture numbers or attributes count as unchanged (a regenerated panel): an unchanged copper layer can
+still name its nets and parts differently in base and head.
 
 `PcbChange`:
 
@@ -278,7 +283,8 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
     "base": {"x": 1.0, "y": 2.0, "rot": 90, "side": "top", "footprint": "Lib:Fp", "value": "…",
              "model": "${KICAD10_3DMODEL_DIR}/….step",   // first model; all of them in "models"
              "models": [{"path": "…", "offset": [0, 0, 0], "scale": [1, 1, 1], "rotate": [0, 0, 0], "hide": true}],
-             "dnp": false, "bbox_mm": [x, y, w, h], "uuid": "…"},
+             "dnp": false, "bbox_mm": [x, y, w, h], "uuid": "…",
+             "ref": "U7", "designator": "U7"},   // only when this side calls the part something else (see below)
     "head": {…},
     "what": ["position", "rotation", "footprint", "value", "model", "side", "dnp", "pads", "graphics", "fields",
              "footprint_library", "model_format", "fields_minor"],   // subset; other footprint whats (attributes, …) when none of these apply
@@ -294,6 +300,11 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
   }
 }
 ```
+
+**References.** Parts pair up by uuid first, so one can have another reference in base than in head. `ref` (and
+`designator`) are head's, base's for a removed part. A side that calls the part something else says so in its own `ref`,
+with a `designator` when that is a copy label. The side's GLB node has that side's name. Two components may have the same
+`ref`: a part removed as R5 and another one renumbered to R5.
 
 **3D model fallback.** Before the GLB/STEP export, every model path of the board is resolved like
 KiCad does (`${KIPRJMOD}` and relative paths against the project directory, relative ones also against the
@@ -373,6 +384,28 @@ Nodes are `REF.PIN`. A net only in base and a net only in head are paired as a r
 their pin sets overlap with Jaccard >= 0.5 (`renamed_from` set; `status` is `renamed` when the
 pins are identical, else `modified`). Auto-named nets (`Net-(…)`, `unconnected-(…)`) that only
 changed name are not reported.
+
+### Find
+
+`p/<slug>/find/<side>.json`: every part and net of one side with where it is on the sheets, for the viewer's
+"Find part or net" (`kipr/project/find.py`). Kept out of `project-review.json` because only the viewer needs it.
+
+```jsonc
+{"sheets": ["root", "root/power"],       // sheet ids (see Schematic); "s" below is an index into them
+ "parts": {"R5": {"value": "10k", "footprint": "R:R_0402",
+                  "at": [[1, x, y, w, h]]}},      // one entry per placed unit: sheet, symbol box (sheet mm)
+ "nets": {"/VBUS": {"pins": ["U3.4", "C1.1"],
+                    "at": [{"s": 1, "box": [x, y, w, h],     // a place: one connected piece of drawing
+                            "wires": [x1, y1, x2, y2, …],    // its wire segments
+                            "pins": [x, y, …],               // pins and sheet pins it touches
+                            "boxes": [[x, y, w, h], …]}]}}}  // its labels and power symbols
+```
+
+A net has a place for every piece of wiring whose parts touch: pieces joined only by labels, power symbols or
+sheet pins are places of their own (GND has many). They are in sheet order, on a sheet the one with the most
+pins first. `wires`, `pins` and `boxes` are left out when empty. Nets are named by kicad-cli's netlist (by the
+board's pads without one); a net only the board has is listed with `at: []`, as are all nets of a board without a
+schematic, and with `pins: []` when only tracks, vias or zones carry it. Buses are not followed.
 
 ### CheckDelta
 

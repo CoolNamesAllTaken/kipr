@@ -23,6 +23,16 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   changed, nets, new ERC/DRC, off-grid schematic items), review-level errors. Sidebar list with the same chips and a filter.
 - **Project** (`#/p/<slug>/<tab>[/<item>]?<params>`): tabs Schematic, Layout, 3D PCBA, BOM, Netlist, ERC/DRC,
   each with a change count; export problems (`errors`) in a collapsible notice; "Copy link".
+- **Version** (*Compare / Base / Head* beside the tabs, key `c`, `ver=base|head`; `version.js`): both versions in the
+  view's own compare mode, or one alone, in every tab. Schematic, layout and 3D then show that side only, without
+  the compare modes; the BOM and the netlist list all of that version, ERC/DRC what only it has. A project with one version
+  (added, removed) shows that one.
+- **Find part or net** (key `/`; `finder.js`, `found.js`) and one selection for every tab (`part=R5` / `net=/VBUS`;
+  `selection.js`): a searchable list of all parts (reference, value, footprint) and nets, from the backend's index
+  (contract "Find") and the board's components. The line under the tabs names the selection, says when it is only in
+  one version or not in the view on show, what the other version calls a renumbered part, and leads to it in the schematic, layout and 3D; in the schematic it steps
+  through a net's places. A pick from the list brings it into view, a click on it (copper, part, wire, symbol) does not
+  move anything. `Esc` clears it.
 - **Schematic** (`…/schematic/<sheet id>?mode=side|diff|onion|swipe&c=<change>&at=x,y[,w,h]`): sheet list with status and
   change counts; side by side with synced pan/zoom, red/green ink diff (removed/added ink, unchanged dimmed),
   onion skin (opacity slider), swipe. The change list (`sheets[].changes`) zooms to each `bbox_mm` and
@@ -40,6 +50,10 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   ticked in Layers, or diffed, widen it to their `extent_mm` (notes often sit beside the board), and
   Fit fits that frame. The layer list reads top to bottom (F.*, In1.Cu, In2.Cu, …, B.*); paint order is
   its reverse. Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff).
+  A selected part is outlined and the rest dimmed; one on the other side turns the board over. A selected net is drawn
+  over the dimmed board (`layoutsel.js`): this side amber, other layers blue; in Layers in the layers' colours; in Diff its
+  own removed / added / unchanged copper. Its geometry comes from the gerbers' own net attributes (`copper.js`), drawn with
+  a 2D canvas, so it needs no extra data and works without WebGL2.
 - **Selected layer** (click a layer name, `↑` / `↓` up / down the list stopping at the ends, or `[` / `]`
   wrapping; `…/layout/<layer>` in the URL): every compare mode
   shows that one layer, base vs head (side by side, onion, swipe, head / base only; Diff its diff), in its
@@ -62,7 +76,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
 - The schematic / layout stages and the 3D view fill the window below the toolbars (`fillViewport` in
   util.js sets `--fill-h`, min 360 px); the side and change columns scroll on their own. Narrow screens
   (≤ 760 px) get a fixed-height stage and page scroll.
-- **3D PCBA**: mounts `pcba3d/index.js` (`mountPcba3d(el, project, baseUrl) -> {destroy()}`), or from
+- **3D PCBA**: mounts `pcba3d/index.js` (`mountPcba3d(el, project, baseUrl, options) -> {destroy()}`), or from
   file:// the prebuilt `pcba3d/pcba3d.bundle.js`; a placeholder when the module is missing. Once the
   module has loaded its data, `.pcba3d-host[data-ready]` holds its error count (the browser tests wait on it).
 - **BOM / Netlist / ERC-DRC**: filter box (all terms must match), status filter, sortable columns;
@@ -74,8 +88,9 @@ Every render of a sheet or board frames an explicit box in KiCad mm (never "fit"
 change boxes and the measure tool all share one coordinate system: sheet SVG viewBox = sheet mm, PCB SVG
 viewBox = board mm, gerber (x, y) = (kicad_x − gx, gy − kicad_y) with `board.gerber_origin_mm` = (gx, gy).
 
-Keyboard: `1`–`6` tabs, `j`/`k` project, `[`/`]` previous / next layer (in any compare mode) or sheet; mode and zoom stay, `n`/`p` change, `m` compare mode,
-`v` board view, `f` fit, `r` measure, `t` theme, `/` filter, `Esc` clear, `?` help. Dark/light follows the
+Keyboard: `1`–`6` tabs, `c` compare / base / head, `/` find a part or net, `j`/`k` project, `[`/`]` previous / next layer (in any compare mode) or sheet; mode and zoom stay, `n`/`p` change, `m` compare mode,
+`v` board view, `f` fit, `r` measure, `t` theme, `Esc` clear, `?` help. `/` is the table's filter in the BOM and the netlist, the
+project filter in the ERC/DRC tab and the overview. (A second `/` can't lead from the search on to the project filter: net names begin with it.) Dark/light follows the
 system until toggled (remembered per browser; `data-theme` on `<html>`, which `pcba3d/` reads too).
 
 Performance: real KiCad sheet SVGs are megabytes and drawing one is the expensive step, so each sheet is

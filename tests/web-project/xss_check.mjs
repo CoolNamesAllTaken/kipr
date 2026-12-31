@@ -27,7 +27,7 @@ function poisonStrings(v, key = '') {
   // every string becomes hostile, except the fields that must stay valid for the view to render at all
   if (typeof v === 'string') {
     if (['status', 'kind', 'side', 'severity', 'slug'].includes(key)) return v;
-    if (/^(base|head|gerber|svg|glb)$/.test(key) && /\.(svg|gbr|drl|glb)$/.test(v)) return v;
+    if (/^(base|head|gerber|svg|glb)$/.test(key) && /\.(svg|gbr|drl|glb|json)$/.test(v)) return v;
     return v + P;
   }
   if (Array.isArray(v)) return v.map((x) => poisonStrings(x, key));
@@ -47,6 +47,18 @@ function poison(dir) {
   if (sheets[0]) { sheets[0].base = '../secret.txt'; sheets[0].id = `root"><img src=x onerror=window.__pwned=1>`; }
   if (sheets[1]) { sheets[1].head = JS; sheets[1].base = `p/${first.slug}/../../secret.txt`; }
   if (sheets[2]) sheets[2].head = '/etc/passwd';
+  // the part and net index: hostile names, values and places; and hostile net names in a gerber
+  for (const side of ['base', 'head']) {
+    const file = first.find?.[side] && path.join(dir, first.find[side]);
+    if (!file) continue;
+    const found = JSON.parse(fs.readFileSync(file, 'utf8'));
+    found.parts[P] = { value: P, footprint: P, at: [[0, 50, 50, 10, 4], [P, JS, 1, 2, 3], P] };
+    found.nets[P] = { pins: [P, 5], at: [{ s: 0, box: [50, 50, 10, 10], wires: [50, 50, 60, 60, P], pins: [P, 1], boxes: [P, [1, 2, 3, JS]] }, { s: P, box: P }, P] };
+    found.nets['__proto__x'] = P;
+    fs.writeFileSync(file, JSON.stringify(found));
+    const cu = path.join(dir, 'p', first.slug, 'pcb', side, 'B_Cu.gbr');
+    fs.writeFileSync(cu, fs.readFileSync(cu, 'utf8').replaceAll('%TO.N,GND*%', `%TO.N,${P.replaceAll('*', '')}*%`));
+  }
   const layers = first.pcb?.layers || [];
   if (layers[0]) layers[0].base = { gerber: '../../secret.txt', svg: 'data:image/svg+xml,<svg onload=alert(1)>' };
   if (layers[1]) layers[1].id = `F.Cu"><img src=x onerror=window.__pwned=1>`;
@@ -65,6 +77,7 @@ function poison(dir) {
 
 function views(review) {
   const out = ['#/', '#/p/hostile', `#/p/${encodeURIComponent('<img src=x onerror=window.__pwned=1>')}`];
+  const first = review.projects.find((p) => p.find); // its index is poisoned
   for (const p of review.projects) {
     const h = `#/p/${encodeURIComponent(p.slug)}`;
     for (const t of ['schematic', 'layout', 'bom', 'netlist', 'checks']) out.push(`${h}/${t}`);
@@ -72,6 +85,7 @@ function views(review) {
       if (s && typeof s === 'object') for (const m of ['side', 'diff']) out.push(`${h}/schematic/${encodeURIComponent(s.id)}?mode=${m}&c=0`);
     }
     if (p.pcba3d) out.push(`${h}/pcba3d`);
+    if (p === first) for (const s of ['schematic?net', 'schematic?part', 'layout?net', 'layout?part', 'netlist?ver=base&net', 'bom?ver=head&part']) out.push(`${h}/${s}=${encodeURIComponent(P)}`);
     out.push(`${h}/layout?view=layers&mode=side&c=0`, `${h}/layout?view=top&mode=diff`, `${h}/bom?q=${encodeURIComponent(P)}`);
   }
   return out;
@@ -96,7 +110,7 @@ async function checkPages(base, list, tag) {
       noModel: document.querySelectorAll('.kp3d-nomodel li').length,
     }));
     if (r.pwned) problems.push(`${tag} ${hash}: script ran`);
-    if (hash.endsWith('/pcba3d') && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
+    if (hash === `#/p/${review.projects[0].slug}/pcba3d` && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
     if (r.injected.length) problems.push(`${tag} ${hash}: injected elements ${r.injected.join(' | ')}`);
     if (r.scripts.length) problems.push(`${tag} ${hash}: unexpected scripts ${r.scripts.join(', ')}`);
     if (r.links.length) problems.push(`${tag} ${hash}: unsafe URLs ${r.links.join(', ')}`);

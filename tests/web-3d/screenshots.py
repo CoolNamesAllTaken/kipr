@@ -189,8 +189,8 @@ def main():
                 # Hover the first changed component: project its box centre to the screen.
                 ref = first_change(slug)
                 pt = page.evaluate("""(ref) => {
-                    const v = kipr3d.view; v.focus(ref);
-                    const box = v.boxOf(ref); const c = box.getCenter(box.min.clone());
+                    const v = kipr3d.view; kipr3d.focus(ref);
+                    const box = v.boxOf(); const c = box.getCenter(box.min.clone());
                     c.project(v.camera); const r = v.canvas.getBoundingClientRect();
                     return {x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height};
                 }""", ref)

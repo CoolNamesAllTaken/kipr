@@ -30,8 +30,9 @@ export function stepItem(list, cur, d, wrap = false) {
   return list[Math.min(Math.max(j, 0), list.length - 1)];
 }
 
-// Params that are not view state: boxes is global (boxes.js), at= is a one-off "zoom here" from a link.
-const NOT_REMEMBERED = new Set(['boxes', 'at']);
+// Params that are not a tab's own state: these are the same for every view (boxes.js, version.js, selection.js,
+// mask.js); at= is a one-off "zoom here" from a link.
+const NOT_REMEMBERED = new Set(['boxes', 'at', 'ver', 'part', 'net', 'mask']);
 
 /** Remember a project tab's route (item + params) in `mem` (a Map), so going back to that tab restores it. */
 export function rememberRoute(mem, r) {
@@ -50,10 +51,15 @@ export function routeFor(mem, slug, tab) {
 /**
  * Note for the selected PCB layer under the kept compare mode, or null when the combination is fine.
  * solo: a layer is selected (every mode shows it alone); otherwise only Diff shows a single layer.
+ * version: 'base' / 'head' while only that one is shown (version.js).
  */
-export function layerNote(layer, mode, { bothSides = true, solo = true } = {}) {
+export function layerNote(layer, mode, { bothSides = true, solo = true, version = 'both' } = {}) {
   if (!layer || typeof layer.id !== 'string' || (mode !== 'diff' && !solo)) return null;
   const id = layer.id;
+  if (version !== 'both') {
+    const only = layer.status === 'added' ? 'head' : layer.status === 'removed' ? 'base' : null;
+    return bothSides && only && only !== version ? `${id} is only in ${only}.` : null;
+  }
   const diff = mode === 'diff';
   if (layer.status === 'unchanged') return `${id} is identical in base and head${diff ? ': the diff shows no changes' : ''}.`;
   if (bothSides && layer.status === 'added') return `${id} is only in head: ${diff ? 'all of it shows as added' : 'the base side is empty'}.`;
@@ -62,8 +68,12 @@ export function layerNote(layer, mode, { bothSides = true, solo = true } = {}) {
 }
 
 /** Note for a schematic sheet under the kept compare mode, or null. */
-export function sheetNote(sheet, mode, { hasBase = true, hasHead = true, bothSides = true } = {}) {
+export function sheetNote(sheet, mode, { hasBase = true, hasHead = true, bothSides = true, version = 'both' } = {}) {
   if (!sheet) return null;
+  if (version !== 'both') {
+    if (hasBase === hasHead || (version === 'head' ? hasHead : hasBase)) return null;
+    return `This sheet is only in ${hasHead ? 'head (added)' : 'base (removed)'}.`;
+  }
   if (bothSides && hasBase !== hasHead && (hasBase || hasHead)) {
     const only = hasHead ? 'head (added)' : 'base (removed)';
     if (mode === 'diff') return `This sheet is only in ${only}: all of it shows as ${hasHead ? 'added' : 'removed'}.`;

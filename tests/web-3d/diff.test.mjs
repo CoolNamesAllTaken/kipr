@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  tagsOf, angleDelta, whatChanged, deriveStatus, normalizeComponents, countByStatus, describe, summary, isChange, missingModels,
+  tagsOf, angleDelta, whatChanged, deriveStatus, normalizeComponents, countByStatus, describe, summary, isChange, missingModels, keysOf, sideRef,
 } from '../../web/project/pcba3d/diff.js';
 
 const side = (o = {}) => ({ x: 10, y: 20, rot: 0, side: 'top', footprint: 'Lib:R_0603', value: '10k', model: 'r.step', dnp: false, ...o });
@@ -17,6 +17,26 @@ test('missingModels: the comment\'s words, everything in rows, junk ignored', ()
   const many = missingModels(Array.from({ length: 59 }, (_, i) => row(`f${i}.step`, ['1', '2', '3', '4', '5', '6'], true)));
   assert.equal(many.rows.length, 59);
   assert.ok(many.cut && many.text.endsWith('1, 2, 3, 4, 5 +1 (f2.step); 56 more files; all also on base'));
+});
+
+test('references: each side by its own, all copies of a repeated one, a key for each component', () => {
+  const list = normalizeComponents([
+    { ref: 'R90', status: 'changed', what: ['reference'], base: side({ ref: 'R9' }), head: side() },
+    { ref: 'C5', status: 'changed', what: ['reference'], base: side({ ref: 'C3' }), head: side() },
+    { ref: 'C3', status: 'changed', what: ['reference'], base: side({ ref: 'C5' }), head: side() },
+    { ref: 'R5', status: 'removed', what: [], base: side(), head: null },
+    { ref: 'R5', status: 'changed', what: ['reference'], base: side({ ref: 'R6' }), head: side() },
+    { ref: 'D1·0', designator: 'D1', status: 'unchanged', what: [], base: side(), head: side() },
+    { ref: 'D1·1', designator: 'D1', status: 'added', what: [], base: null, head: side() },
+  ]);
+  assert.equal(new Set(list.map((c) => c.key)).size, 7);
+  const by = (ref, k) => [...keysOf(list, ref)[k]].map((key) => { const c = list.find((x) => x.key === key); return `${sideRef(c, 'base')}>${sideRef(c, 'head')}`; }).join();
+  assert.equal(by('C3', 'base'), 'C3>C5');
+  assert.equal(by('C3', 'head'), 'C5>C3');
+  assert.deepEqual([by('R9', 'base'), by('R9', 'head'), by('R90', 'base'), by('R90', 'head')], ['R9>R90', '', '', 'R9>R90']);
+  assert.deepEqual([by('R5', 'base'), by('R5', 'head')], ['R5>R5', 'R6>R5']); // the removed one, and the one that took its name
+  assert.deepEqual([keysOf(list, 'D1').base.size, keysOf(list, 'D1').head.size, keysOf(list, 'D1·1').head.size], [1, 2, 1]);
+  assert.equal(keysOf(list, '').base.size + keysOf(list, 'X1').head.size, 0);
 });
 
 test('angleDelta wraps around', () => {

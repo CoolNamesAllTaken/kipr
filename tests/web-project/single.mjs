@@ -5,7 +5,7 @@
 // OUT is any `kipr project` directory with the viewer in it (site) and OUT/project-viewer.html (kipr project single;
 // or --page). The file is opened from disk, alone in a folder, with no network. For every view of every project:
 //   - its controls (buttons, links, inputs, selects, options) are those of the same view over http;
-//   - it is used: compare modes, sliders, board views, layers, pan / zoom, measure, boxes, smart diff, changes,
+//   - it is used: base / head alone, finding a part and a net, compare modes, sliders, board views, layers, pan / zoom, measure, boxes, smart diff, changes,
 //     filters, sorting, the 3D view's modes, cameras, boards, toggles, explode, chips, hover, pick, and the keys.
 // Exits 1 on any difference, page or console error, or request. Prints what was used.
 import fs from 'node:fs';
@@ -89,7 +89,33 @@ for (const p of review.projects || []) {
     await shot(`${p.slug}-${name.replace(/\W+/g, '-')}`);
   };
   const STAGE = '.stage-wrap';
-  const segments = async (label) => single.locator(`.seg[aria-label="${label}"] .seg-btn`).evaluateAll((bs) => bs.map((b) => b.dataset.mode));
+  /* What every view shares: one version alone, and the first part and net of the list. */
+  const shared = async (name) => {
+    const bar = single.locator('.version-bar button:not(:disabled)');
+    if (await bar.count() > 1) {
+      for (const v of ['base', 'head', 'both']) { await single.locator(`.version-bar [data-version="${v}"]`).click(); await settle(single); }
+      const pane = () => single.locator('.bd2-pane').first().getAttribute('data-side');
+      await single.keyboard.press('c');
+      await settle(single);
+      check(await pane() === 'base' && /[?&]ver=base/.test(single.url()), `${p.slug} ${name}: base alone (c)`);
+      await single.locator('.version-bar [data-version="both"]').click();
+      await settle(single);
+    }
+    for (const kind of ['part', 'net']) {
+      await single.keyboard.press('/');
+      await single.locator(`.find-popup .seg [data-kind="${kind}"]`).click();
+      const n = await single.locator('.find-row').count();
+      if (n) { await single.locator('.find-row').first().click(); await settle(single); check(single.url().includes(`${kind}=`) && await single.locator('.selection-bar').isVisible(), `${p.slug} ${name}: find a ${kind} (of ${n})`); await shot(`${p.slug}-${name}-${kind}`); }
+      await single.locator('.find-popup .seg [data-kind="all"]').evaluate((b) => b.click());
+      await single.evaluate(() => document.activeElement?.blur());
+      await single.locator('h1').first().click();
+      await single.keyboard.press('Escape');
+    }
+    await single.keyboard.press('f'); // as it was
+    await single.waitForTimeout(400);
+  };
+  // (none while they are hidden: a board with one version has nothing to compare)
+  const segments = async (label) => single.locator(`.seg[aria-label="${label}"] .seg-btn:visible`).evaluateAll((bs) => bs.map((b) => b.dataset.mode));
 
   /* Compare modes, sliders, pan / zoom, boxes, changes: the schematic and the layout share the stage. */
   const stage = async (name) => {
@@ -102,7 +128,7 @@ for (const p of review.projects || []) {
       const slider = single.locator('.view-box input[type="range"]:visible');
       if (await slider.count()) await changes(single, STAGE, `${p.slug} ${name}: ${m} slider`, () => slider.first().evaluate((e) => { e.value = '0.15'; e.dispatchEvent(new Event('input', { bubbles: true })); }));
     }
-    await single.locator('.seg[aria-label="Compare mode"] .seg-btn').first().click();
+    if ((await segments('Compare mode')).length) await single.locator('.seg[aria-label="Compare mode"] .seg-btn').first().click();
     await settle(single);
     const zoom = () => single.locator('.readout.zoom').textContent();
     const box = await single.locator('.bd2-pane').first().boundingBox();
@@ -133,6 +159,7 @@ for (const p of review.projects || []) {
   if (part('schematic') && p.schematic?.sheets?.length) {
     const sheet = p.schematic.sheets.find((s) => s.status === 'modified') || p.schematic.sheets[0];
     await visit('schematic', `${h}/schematic/${encodeURIComponent(sheet.id)}`);
+    await shared('schematic');
     await stage('schematic');
     const smart = single.locator('.smart-toggle');
     const on = await smart.getAttribute('aria-pressed');
@@ -157,6 +184,7 @@ for (const p of review.projects || []) {
     await single.locator('.view-box button', { hasText: /^Copper$/ }).first().click();
     await settle(single);
     await changes(single, STAGE, `${p.slug} layout: tick a layer`, () => single.locator('input#ly-F_Cu').uncheck());
+    await shared('layout');
     await visit('layout layer', `${h}/layout/F.Cu?view=top&mode=diff`);
     check(await single.locator('.bd2-slot canvas').count() > 0, `${p.slug} layout: gerbers drawn by WebGL`);
     await stage('layout');
@@ -179,7 +207,7 @@ for (const p of review.projects || []) {
     for (const m of ['Overlay', 'Changes', 'Side by side']) { await changes(single, S, `${p.slug} 3D: ${m}`, () => button(m).click()); await shot(`${p.slug}-3d-${m.replace(/\W+/g, '-')}`); }
     for (const v of ['Bottom', 'Top', 'Iso']) { await changes(single, S, `${p.slug} 3D: ${v} view`, () => button(v).click()); await shot(`${p.slug}-3d-${v}`); }
     if (await button('GLB').isEnabled()) { await changes(single, S, `${p.slug} 3D: board from the GLB`, () => button('GLB').click()); if (silk) { await changes(single, S, `${p.slug} 3D: silk off (the GLB's board)`, () => single.locator('input[data-toggle="silk"]').uncheck()); await single.locator('input[data-toggle="silk"]').check(); } await button('Fab').click(); await single.waitForTimeout(800); used.push(`${p.slug} 3D: board from the gerbers`); }
-    for (const t of ['components', 'board']) {
+    for (const t of ['components', 'board', 'mask']) {
       const cb = single.locator(`input[data-toggle="${t}"]`);
       await changes(single, S, `${p.slug} 3D: ${t} off`, () => cb.uncheck());
       await cb.check();

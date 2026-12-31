@@ -1,6 +1,11 @@
-// BOM, netlist and ERC/DRC delta tables with text + status filters and sortable columns.
+// BOM, netlist and ERC/DRC delta tables with text + status filters and sortable columns. With one version
+// picked (version.js) the BOM and the netlist list all of that version, ERC/DRC what only that version has.
 import { el, clear, badge, arr, obj, cellText } from './util.js';
 import { formatHash } from './route.js';
+import { versionOf } from './version.js';
+import { select } from './selection.js';
+import { loadFound } from './found.js';
+import { plainName } from './copper.js';
 
 /** True if every whitespace-separated term of q occurs in hay (case-insensitive). */
 export function matchesQuery(hay, q) {
@@ -76,11 +81,43 @@ function delta(b, h) {
   return [bs ? el('del', {}, bs) : null, bs && hs ? ' → ' : null, hs ? el('ins', {}, hs) : null];
 }
 
+/** A part's or net's name in a table: selects it (selection.js); the line above the table leads to it. */
+const pickButton = (kind, id, text = id) => el('button', { class: 'pick', title: `Select ${kind} ${text}`, onclick: () => select({ kind, id }) }, text);
+const refButtons = (r) => {
+  const refs = arr(r.refs).map(String);
+  return refs.length ? refs.flatMap((ref, i) => (i ? [', ', pickButton('part', ref)] : [pickButton('part', ref)])) : String(r.key ?? '');
+};
+
+/** The BOM of one version alone: every part it has, with that version's values. */
+function bomOfVersion(container, rows, ctx, side) {
+  const list = rows.filter((r) => obj(r[side]));
+  const get = (r, k) => cellText(r[side][k]);
+  return filteredTable(container, {
+    rows: list, ctx, emptyText: `The ${side} version has no BOM.`,
+    statuses: ['added', 'removed', 'changed', 'minor', 'unchanged'],
+    hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${JSON.stringify(r[side])}`,
+    columns: [
+      { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
+      { title: 'Refs', get: refButtons, sort: (r) => arr(r.refs)[0] || r.key || '' },
+      { title: 'Qty', get: (r) => String(arr(r.refs).length || 1), cls: 'num', sort: (r) => arr(r.refs).length },
+      { title: 'Value', get: (r) => get(r, 'value'), sort: (r) => get(r, 'value') },
+      { title: 'Footprint', get: (r) => get(r, 'footprint'), sort: (r) => get(r, 'footprint') },
+      { title: 'MPN', get: (r) => get(r, 'mpn'), sort: (r) => get(r, 'mpn') },
+      { title: 'DNP', get: (r) => (r[side].dnp === true ? 'yes' : ''), sort: (r) => (r[side].dnp === true ? 0 : 1) },
+    ],
+  });
+}
+
 export function createBomView(project, container, ctx) {
   const bom = obj(project.bom);
   // minor rows (only fields that don't name the part changed; see kipr.project.classify) get their own status
   const rows = arr(bom?.rows).filter(obj).map((r) => ({ ...r, status: r.minor === true ? 'minor' : typeof r.status === 'string' ? r.status : 'unknown' }));
   if (!bom) { container.append(el('div', { class: 'empty' }, 'No BOM in this project.')); return { destroy() {} }; }
+  const version = versionOf(project);
+  if (version !== 'both') {
+    const one = bomOfVersion(container, rows, ctx, version);
+    return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), one.focus(), true) : false) };
+  }
   const field = (r, side, k) => obj(r[side])?.[k];
   const fieldsDelta = (r) => {
     const b = obj(field(r, 'base', 'fields')) || {}; const h = obj(field(r, 'head', 'fields')) || {};
@@ -100,7 +137,7 @@ export function createBomView(project, container, ctx) {
     hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${JSON.stringify(r.base || {})} ${JSON.stringify(r.head || {})}`,
     columns: [
       { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
-      { title: 'Refs', get: (r) => arr(r.refs).map(String).join(', ') || String(r.key ?? ''), sort: (r) => arr(r.refs)[0] || r.key || '' },
+      { title: 'Refs', get: refButtons, sort: (r) => arr(r.refs)[0] || r.key || '' },
       { title: 'Qty', get: (r) => delta(obj(r.base) ? arr(r.refs).length || 1 : '', obj(r.head) ? arr(r.refs).length || 1 : ''), cls: 'num', sort: (r) => arr(r.refs).length },
       { title: 'Value', get: (r) => delta(field(r, 'base', 'value'), field(r, 'head', 'value')), sort: (r) => String(field(r, 'head', 'value') ?? field(r, 'base', 'value') ?? '') },
       { title: 'Footprint', get: (r) => delta(field(r, 'base', 'footprint'), field(r, 'head', 'footprint')), sort: (r) => String(field(r, 'head', 'footprint') ?? '') },
@@ -116,18 +153,44 @@ export function createNetlistView(project, container, ctx) {
   if (!nl) { container.append(el('div', { class: 'empty' }, 'No netlist in this project.')); return { destroy() {} }; }
   const rows = arr(nl.changes).filter(obj).map((r) => ({ ...r, status: typeof r.status === 'string' ? r.status : 'unknown' }));
   const pins = (list, cls) => arr(list).map((p) => el('code', { class: `pin ${cls}` }, String(p)));
+  const version = versionOf(project);
+  if (version !== 'both') return netsOfVersion(project, container, ctx, version, rows, pins);
   const t = filteredTable(container, {
     rows, ctx, emptyText: 'No net changes.', rowClass,
     statuses: ['added', 'removed', 'modified', 'renamed'],
     hay: (r) => `${r.net} ${r.status} ${arr(r.added).join(' ')} ${arr(r.removed).join(' ')} ${r.renamed_from || ''}`,
     columns: [
       { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
-      { title: 'Net', get: (r) => [el('code', {}, String(r.net ?? '')), r.renamed_from ? el('div', { class: 'small muted' }, 'was ', el('code', {}, String(r.renamed_from))) : null], sort: (r) => String(r.net ?? '') },
+      { title: 'Net', get: (r) => [el('code', {}, pickButton('net', String(r.net ?? ''), plainName(r.net))), r.renamed_from ? el('div', { class: 'small muted' }, 'was ', el('code', {}, String(r.renamed_from))) : null], sort: (r) => String(r.net ?? '') },
       { title: 'Pins added', get: (r) => pins(r.added, 'add'), sort: (r) => arr(r.added).length },
       { title: 'Pins removed', get: (r) => pins(r.removed, 'del'), sort: (r) => arr(r.removed).length },
     ],
   });
   return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), t.focus(), true) : false) };
+}
+
+/** Every net of one version with its pins (the comparison lists the changed ones only). */
+function netsOfVersion(project, container, ctx, side, changes, pins) {
+  let t = null; let gone = false;
+  const status = new Map(changes.map((r) => [r.net, r.status]));
+  const loading = el('div', { class: 'loading' }, 'Loading nets…');
+  container.append(loading);
+  loadFound(project).then((found) => {
+    if (gone) return;
+    loading.remove();
+    const rows = [...found.nets.values()].filter((n) => n.sides[side]).map((n) => ({ net: n.id, name: plainName(n.id), pins: n.sides[side].pins, status: status.get(n.id) || 'unchanged' }));
+    t = filteredTable(container, {
+      rows, ctx, emptyText: `The ${side} version has no nets.`, statuses: ['added', 'removed', 'modified', 'renamed', 'unchanged'],
+      hay: (r) => `${r.name} ${r.status} ${r.pins.join(' ')}`,
+      columns: [
+        { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
+        { title: 'Net', get: (r) => el('code', {}, pickButton('net', r.net, r.name)), sort: (r) => r.name },
+        { title: 'Pins', get: (r) => String(r.pins.length), cls: 'num', sort: (r) => r.pins.length },
+        { title: 'Connected to', get: (r) => pins(r.pins, '') },
+      ],
+    });
+  });
+  return { destroy() { gone = true; }, onKey: (e) => (e.key === '/' && t ? (e.preventDefault(), t.focus(), true) : false) };
 }
 
 const SEV_ORDER = { error: 0, warning: 1, info: 2, exclusion: 3 };
@@ -141,6 +204,10 @@ function fontBadge(r) {
 
 export function createChecksView(project, container, ctx) {
   const checks = obj(project.checks) || {};
+  const version = versionOf(project);
+  if (version !== 'both') {
+    container.append(el('p', { class: 'muted' }, `Only violations that the ${version} version has and the ${version === 'base' ? 'head' : 'base'} version does not have. Violations in both are not listed.`));
+  }
   let any = false;
   for (const [kind, label] of [['drc', 'DRC (layout)'], ['erc', 'ERC (schematic)']]) {
     const d = obj(checks[kind]);
@@ -148,10 +215,10 @@ export function createChecksView(project, container, ctx) {
     container.append(sec);
     if (!d) { sec.append(el('h3', {}, label), el('p', { class: 'muted' }, 'Not run.')); continue; }
     any = true;
-    const newRows = arr(d.new).filter(obj).map((r) => ({ ...r, status: 'new' }));
-    const fixedRows = arr(d.fixed).filter(obj).map((r) => ({ ...r, status: 'fixed' }));
+    const newRows = version === 'base' ? [] : arr(d.new).filter(obj).map((r) => ({ ...r, status: 'new' }));
+    const fixedRows = version === 'head' ? [] : arr(d.fixed).filter(obj).map((r) => ({ ...r, status: 'fixed' }));
     const n = (v) => (typeof v === 'number' ? String(v) : '?');
-    sec.append(el('h3', {}, label, ' ', el('span', { class: 'muted' }, `${n(d.base_count)} → ${n(d.head_count)}`), ' ',
+    sec.append(el('h3', {}, label, ' ', el('span', { class: 'muted' }, version === 'both' ? `${n(d.base_count)} → ${n(d.head_count)}` : `${n(d[`${version}_count`])} in ${version}`), ' ',
       newRows.length ? badge('delta', `+${newRows.length} new`) : null, ' ', fixedRows.length ? badge('delta', `${fixedRows.length} fixed`) : null));
     const where = (r) => {
       const p = r.pos_mm;
@@ -179,9 +246,9 @@ export function createChecksView(project, container, ctx) {
     });
   }
   const grid = obj(checks.grid);
-  if (grid) container.append(gridCard(project, grid));
+  if (grid && version !== 'base') container.append(gridCard(project, grid));
   const imp = obj(checks.impedance);
-  if (imp) container.append(impedanceCard(imp));
+  if (imp) container.append(impedanceCard(version === 'both' ? imp : impedanceOf(imp, version)));
   if (!any && !obj(checks.drc) && !obj(checks.erc)) container.prepend(el('p', { class: 'muted' }, 'ERC/DRC were not run for this project.'));
   return { destroy() {} };
 }
@@ -284,6 +351,15 @@ export function impedanceSideTitle(label, sd) {
   for (const v of arr(sd.notes)) lines.push(`· ${v}`);
   if (typeof sd.error === 'string' && sd.error) lines.push(`no Z: ${sd.error}`);
   return lines.join('\n');
+}
+
+/** checks.impedance of one version alone: its own numbers, nothing about what changed. */
+export function impedanceOf(z, side) {
+  const rows = arr(z.rows).filter((r) => obj(r) && obj(r[side])).map((r) => {
+    const out = r[side].within === false;
+    return { ...r, base: null, head: r[side], shift_pct: null, flags: [], severity: out ? 'warn' : 'ok', target: r.target };
+  });
+  return { ...z, rows, stackup_changes: [], count: { rows: rows.length, violations: rows.filter((r) => r.severity === 'warn').length, new_violations: 0 } };
 }
 
 function impedanceCard(z) {

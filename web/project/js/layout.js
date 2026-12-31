@@ -14,6 +14,11 @@ import {
   layerColor, cssColor, grow, union,
 } from './board.js';
 import { getRenderer, gerberUnavailableReason } from './gerber.js';
+import { onlyVersion, versionOf } from './version.js';
+import { selection, select, selectionKey, takeMove, onSelection } from './selection.js';
+import { loadFound, foundEntry } from './found.js';
+import { createCopper } from './copper.js';
+import { netPaint, netContent, netDiffContent, netBounds, netNote, boardHit, netId, NET_COLORS } from './layoutsel.js';
 
 const MODES = [['side', 'Side by side'], ['diff', 'Diff'], ['onion', 'Onion skin'], ['swipe', 'Swipe']];
 const VIEWS = [['top', 'Top'], ['bottom', 'Bottom'], ['layers', 'Layers']];
@@ -60,9 +65,13 @@ export function createLayoutView(project, container, ctx) {
   const palette = { mask: typeof b0.mask_color === 'string' ? b0.mask_color : undefined, silk: typeof b0.silk_color === 'string' ? b0.silk_color : undefined,
     finish: typeof b0.finish === 'string' && b0.finish.toLowerCase() !== 'none' ? b0.finish : undefined, maskAlpha: 0.85 };
   const sides = { base: project.status !== 'added', head: project.status !== 'removed' };
-  const bothSides = sides.base && sides.head;
-  const modes = bothSides ? MODES : [['single', sides.head ? 'Head (added)' : 'Base (removed)'], ['diff', 'Diff']];
-  let mode = pick(modes, params.mode, preferredMode());
+  const bothSides = !onlyVersion(project);
+  // compareMode: how base and head are compared; mode: what is on show, 'single' while only one version is
+  // (version.js: Base / Head beside the tabs, or a project that has only one)
+  let version = versionOf(project);
+  let compareMode = pick(MODES, params.mode, preferredMode());
+  const modeOf = () => (version === 'both' ? compareMode : 'single');
+  let mode = modeOf();
   let view = pick(VIEWS, params.view, preferred.view);
   for (const l of layers) if (!layerVisible.has(l.id)) layerVisible.set(l.id, defaultOn(l));
   // The selected layer. While one is selected (`solo`: a click, [ / ], a layer in the URL) every compare
@@ -82,7 +91,8 @@ export function createLayoutView(project, container, ctx) {
   const zoomLbl = el('span', { class: 'readout zoom' });
   const measureOut = el('span', { class: 'readout measure' });
   // the panes change (side by side <-> one), so the region's width does: write the URL again once shown
-  const modeBar = createModeBar(modes, mode, (m) => { setMode(m).then((shown) => { if (shown) pushRoute(); }); pushRoute(); });
+  const modeBar = createModeBar(MODES, compareMode, (m) => { setMode(m).then((shown) => { if (shown) pushRoute(); }); pushRoute(); });
+  modeBar.el.hidden = version !== 'both';
   const viewBar = createModeBar(VIEWS, solo ? null : view, (v) => { showBoard(v); pushRoute(); }, 'Board view');
   const measureBtn = el('button', { class: 'btn', title: 'Measure distance (r): click two points', 'aria-pressed': 'false', onclick: () => toggleMeasure() }, 'Measure');
   const extra = el('div', { class: 'toolbar-extra' });
@@ -103,12 +113,12 @@ export function createLayoutView(project, container, ctx) {
     el('div', { class: 'side-col card' }, el('h3', {}, 'Layers'), layerPanel),
     mainCol,
     changeBox));
-  const stopFill = fillViewport(stageWrap, { until: mainCol, watch: [toolbar, note, legendBox] });
+  const stopFill = fillViewport(stageWrap, { until: mainCol, watch: [toolbar, note, legendBox, ctx.head] });
   if (noGl && hasGerbers) { note.hidden = false; note.textContent = noGl; }
   if (!hasGerbers) { note.hidden = false; note.textContent = 'No gerbers in this export; showing the per-layer SVGs.'; }
 
   // --- changes
-  const toItem = (c) => ({ ...describeChange(c), kind: c.kind, status: null, box: bbox(c.bbox_mm), sides: bbox(c.base_bbox_mm) || bbox(c.head_bbox_mm) ? { base: bbox(c.base_bbox_mm), head: bbox(c.head_bbox_mm) } : null, layer: typeof c.layer === 'string' ? c.layer : null, layers: arr(c.layers).concat(arr(c.holes)).filter((x) => typeof x === 'string') });
+  const toItem = (c) => ({ ...describeChange(c), kind: c.kind, what: c.what, status: null, box: bbox(c.bbox_mm), sides: bbox(c.base_bbox_mm) || bbox(c.head_bbox_mm) ? { base: bbox(c.base_bbox_mm), head: bbox(c.head_bbox_mm) } : null, layer: typeof c.layer === 'string' ? c.layer : null, layers: arr(c.layers).concat(arr(c.holes)).filter((x) => typeof x === 'string') });
   const allChanges = arr(pcb.changes).filter(obj);
   // The backend orders changes by significance and marks the bulky, low-signal ones with a `group`
   // (routing, properties, minor): those are folded into collapsed buckets after the list.
@@ -166,7 +176,7 @@ export function createLayoutView(project, container, ctx) {
   // The URL holds the whole view: layer (item), board view, compare mode, change, zoom region, sliders.
   function pushRoute(c = changes.current, replace = true) {
     writeView.cancel();
-    ctx.setRoute({ item: solo ? focus?.id : null, params: { view, mode, c: c >= 0 ? c : null, ...viewParams() } }, replace);
+    ctx.setRoute({ item: solo ? focus?.id : null, params: { view, mode: bothSides ? compareMode : null, c: c >= 0 ? c : null, ...viewParams() } }, replace);
   }
   function viewParams() {
     const sl = compareSliders();
@@ -206,7 +216,7 @@ export function createLayoutView(project, container, ctx) {
   }
 
   function updateLayerNote() {
-    const t = layerNote(focus, mode, { bothSides, solo });
+    const t = layerNote(focus, mode, { bothSides, solo, version });
     layerNoteEl.hidden = !t;
     layerNoteEl.textContent = t || '';
   }
@@ -342,8 +352,8 @@ export function createLayoutView(project, container, ctx) {
   async function setMode(m) {
     const token = ++modeToken;
     mode = m;
-    if (m !== 'single') setPreferredMode(m); // the mode on show is the one the next view opens in
-    modeBar.select(m);
+    if (m !== 'single') { compareMode = m; setPreferredMode(m); } // the mode on show is the one the next view opens in
+    modeBar.select(compareMode);
     updateLayerNote();
     markFocus();
     if (!stage) return;
@@ -356,23 +366,28 @@ export function createLayoutView(project, container, ctx) {
       const [under, diff] = await Promise.all([makeSide(sides.head ? 'head' : 'base', false), layer ? diffContent(layer) : null]);
       content = { underlay: under, diff };
     } else {
-      const [base, head] = await Promise.all([makeSide('base'), makeSide('head')]);
+      const [base, head] = await Promise.all(['base', 'head'].map((s) => (m === 'single' && s !== version ? null : makeSide(s))));
       content = { base, head };
     }
     if (destroyed || token !== modeToken) return false;
+    const top = addNet(content, m, layer);
     cmp?.destroy();
     clear(extra); clear(legendBox);
-    diffShown = content.diff ?? null;
+    diffShown = [content.diff].flat()[0] ?? null;
     if (m === 'diff') {
       legendBox.append(...legend());
       // only the listed changes that can alter this layer get a box: the diff itself has to pop
       stage.setMarks(changeItems.filter((c) => c.box && layer && (c.layer === layer.id || c.layers.includes(layer.id))).map((c) => ({ box: c.box, cls: 'outline' })));
     } else {
-      stage.setMarks(changeItems.filter((c) => c.box).map((c) => ({ box: c.box })));
+      // one version alone: the change where it is in that version, none for what the version doesn't have
+      const only = m === 'single' ? version : null;
+      const absent = only === 'base' ? 'added' : only === 'head' ? 'removed' : null;
+      stage.setMarks(changeItems.filter((c) => c.box && !(absent && c.what === absent)).map((c) => ({ box: (only && c.sides?.[only]) || c.box })));
     }
+    if (top.size) legendBox.append(...netLegend(m));
     if (m === 'diff') showDiffRegions();
     cmp = showCompare(stage, m, content, extra, {
-      single: sides.head ? 'head' : 'base',
+      single: version === 'base' ? 'base' : 'head', top,
       labels: { base: 'base', head: 'head', diff: `diff: ${layer ? layer.id : '—'}` },
       onSlide: () => writeView(),
     });
@@ -408,6 +423,7 @@ export function createLayoutView(project, container, ctx) {
     stage.onMeasure((t) => { measureOut.textContent = t; });
     stage.onTransform(() => writeView());
     stage.stage.on('render', onRender);
+    stage.stage.on('click', (e) => { pickAt(e); });
     stage.stage.on('error', (e) => showNote(`Render failed: ${e.error?.message || e.error}`));
     return setMode(mode);
   }
@@ -421,6 +437,98 @@ export function createLayoutView(project, container, ctx) {
   }
 
   function refresh() { setMode(mode); }
+
+  // --- the selected part or net
+  const copper = createCopper(layers, fetchText);
+  let found = null; // the project's parts and nets, once read
+  let net = null; // the selected net's copper, once read: {id, base: [{layer, items}], head: [...]}
+  let selectToken = 0;
+  /** The version(s) on show. */
+  const shownSides = () => (version === 'both' ? ['base', 'head'] : [version]);
+  const paintOptions = () => ({ view, layer: solo ? focus : null, visible: (l) => layerVisible.get(l.id) });
+
+  /** Put the selected net's copper on top of `content`; returns those contents (compare.js dims the others). */
+  function addNet(content, m, layer) {
+    const top = new Set();
+    if (!net) return top;
+    const o = paintOptions();
+    const add = (key, c) => { content[key] = [content[key], c].flat().filter(Boolean); top.add(c); };
+    const kept = (key, make) => { if (!net.contents.has(key)) net.contents.set(key, make()); return net.contents.get(key); }; // the same object keeps its tiles
+    if (m === 'diff') {
+      const on = (s) => net[s].find((n) => n.layer.id === layer?.id)?.items || [];
+      if (content.diff) add('diff', kept(`diff|${layer.id}`, () => netDiffContent(v2, on('base'), on('head'))));
+      setNetNote(on('base').length + on('head').length ? [1] : [], layer);
+      return top;
+    }
+    const seen = [];
+    const look = JSON.stringify([o.view, o.layer?.id ?? null, o.view === 'layers' ? layers.filter(o.visible).map((l) => l.id) : null]);
+    for (const s of shownSides()) {
+      if (!content[s]) continue;
+      const paint = netPaint(net[s], o);
+      seen.push(...paint);
+      add(s, kept(`${s}|${look}`, () => netContent(v2, paint)));
+    }
+    setNetNote(seen, o.layer);
+    return top;
+  }
+  function setNetNote(seen, layer) {
+    ctx.setNote?.(netNote(net.id, shownSides().flatMap((s) => net[s]), seen, { layer, version }));
+  }
+  function netLegend(m) {
+    if (m === 'diff' || solo || view === 'layers') return [];
+    const key = (color, text) => { const k = el('span', { class: 'key net-key' }, text); k.style.setProperty('--key', color); return k; };
+    return [key(NET_COLORS.near, `Net on the ${view} layer`), key(NET_COLORS.far, 'Net on other layers')];
+  }
+
+  /** Show the selection (selection.js): a part's outline or a net's copper, the rest dimmed; move to it when asked. */
+  async function applySelection() {
+    if (!stage || !found) return;
+    const token = ++selectToken;
+    const sel = selection();
+    const move = takeMove();
+    const entry = foundEntry(found, sel);
+    if (sel?.kind === 'net') {
+      if (net?.key !== selectionKey(sel)) {
+        const id = entry?.id ?? sel.id;
+        const [base, head] = await Promise.all(['base', 'head'].map((s) => (sides[s] ? copper.net(id, s) : [])));
+        if (destroyed || token !== selectToken) return;
+        net = { key: selectionKey(sel), id, base, head, contents: new Map() };
+      }
+      stage.setFocus(null);
+      const outer = ['top', 'bottom'].filter((f) => shownSides().some((s) => net[s].some((n) => n.layer.side === f)));
+      if (move && !solo && view !== 'layers' && outer.length === 1 && outer[0] !== view) { setView(outer[0]); pushRoute(); } // all of it is on the other side
+      await setMode(mode);
+      const b = netBounds(...shownSides().map((s) => net[s]));
+      if (move && b && token === selectToken) stage.zoomTo(stage.frame.box(b), { pad: 0.05 });
+      return;
+    }
+    if (net) { net = null; ctx.setNote?.(null); await setMode(mode); if (destroyed || token !== selectToken) return; }
+    const at = (s) => (shownSides().includes(s) && entry?.sides[s]?.boards) || []; // a reference used twice: both
+    const boxes = (s) => at(s).map((b) => b.box).filter(Boolean);
+    const faces = [...at('head'), ...at('base')].map((b) => b.side);
+    // a part on the other side of the board: turn it over
+    if (move && faces.length && !solo && view !== 'layers' && !faces.includes(view)) { setView(faces[0]); pushRoute(); }
+    stage.setFocus(faces.length ? { base: boxes('base'), head: boxes('head'), label: entry.id } : null);
+    const all = union([...boxes('base'), ...boxes('head')]);
+    if (move && all) stage.zoomTo(grow(all, Math.max(2, Math.max(all.w, all.h) * 0.6)));
+  }
+  const stopSelection = onSelection(() => { applySelection(); });
+
+  /** A click on the board: the net of the copper there, or the part. */
+  async function pickAt(e) {
+    if (!found || stage.measuring) return;
+    const pane = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;
+    const tries = pane === 'base' || pane === 'head' ? [pane] : ['head', 'base'];
+    const one = (solo || mode === 'diff') && focus?.kind === 'copper' ? focus : null;
+    const front = copper.layers.filter((l) => (one ? l === one : view === 'layers' ? layerVisible.get(l.id) : l.side === view)).reverse();
+    const faces = view === 'layers' ? ['top', 'bottom'] : one && one.side !== 'inner' ? [one.side] : [view];
+    for (const side of tries) {
+      const hit = await boardHit({ copper, found, side, layers: front, world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y), slack: 3 * stage.stage.mmPerPx(), faces });
+      if (destroyed) return;
+      if (hit) { select(hit.kind === 'net' ? { kind: 'net', id: netId(found, hit.id) } : hit, { bring: false }); return; }
+    }
+    select(null);
+  }
 
   function toggleMeasure() {
     const on = !stage?.measuring;
@@ -450,13 +558,20 @@ export function createLayoutView(project, container, ctx) {
     if (z) stage.showRegion(z); // a link / reload with a zoom region: exactly that region
     updateLayerNote();
     pushRoute(); // the URL names the whole view from the start (layer, view, mode)
+    return loadFound(project).then((f) => { found = f; return destroyed ? null : applySelection(); });
   }).catch((e) => {
     if (destroyed) return;
     showNote(e.message);
   });
 
   return {
-    destroy() { destroyed = true; writeView.cancel(); stopFill(); boxes.stop(); cmp?.destroy(); stage?.destroy(); },
+    destroy() { destroyed = true; writeView.cancel(); stopSelection(); stopFill(); boxes.stop(); cmp?.destroy(); stage?.destroy(); },
+    /** Compare, or base / head alone (version.js): the layer, view, zoom and selection stay. */
+    setVersion(v) {
+      version = v;
+      modeBar.el.hidden = v !== 'both';
+      setMode(modeOf()).then((shown) => { if (shown) { pushRoute(); applySelection(); } });
+    },
     // back / forward, or a link to this view: apply what the URL says, keep what it does not mention
     onParams(p, item) {
       writeView.cancel();
@@ -465,7 +580,7 @@ export function createLayoutView(project, container, ctx) {
       const l = item ? layers.find((x) => x.id === item) : null;
       if (l && (l !== focus || !solo)) selectLayer(l, false);
       else if (!l && solo) showBoard(view); // an entry without a layer: the board view
-      if (p.mode && p.mode !== mode && modes.some(([m]) => m === p.mode)) setMode(p.mode);
+      if (p.mode && p.mode !== compareMode && MODES.some(([m]) => m === p.mode)) { compareMode = p.mode; if (mode !== 'single') setMode(p.mode); }
       const ci = Number.parseInt(p.c, 10);
       const reselect = Number.isInteger(ci) && ci !== changes.current && ci < changes.items.length;
       if (reselect) changes.select(ci);
@@ -482,8 +597,9 @@ export function createLayoutView(project, container, ctx) {
       if (e.key === 'r') { toggleMeasure(); return true; }
       if (e.key === 'v') { const i = VIEWS.findIndex(([v]) => v === view); showBoard(solo ? view : VIEWS[(i + 1) % VIEWS.length][0]); pushRoute(); return true; }
       if (e.key === 'm') {
-        const i = modes.findIndex(([m]) => m === mode);
-        setMode(modes[(i + 1) % modes.length][0]).then((shown) => { if (shown) pushRoute(); }); pushRoute(); return true;
+        if (mode === 'single') return true; // one version: nothing to compare
+        const i = MODES.findIndex(([m]) => m === mode);
+        setMode(MODES[(i + 1) % MODES.length][0]).then((shown) => { if (shown) pushRoute(); }); pushRoute(); return true;
       }
       if (e.key === '[' || e.key === ']') {
         // in the order of the layer list (top of the stack first), wrapping around

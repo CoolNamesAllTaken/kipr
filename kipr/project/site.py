@@ -144,7 +144,7 @@ def project_svgs(project: dict) -> list[str]:
 
 def project_assets(project: dict) -> list[str]:
     """Every text file the viewer reads from file://: the SVG exports (pixel diffs), the gerbers and
-    drill files of every layer (the layout tab's gerber renderer, and the 3D board)."""
+    drill files of every layer (the layout tab's gerber renderer, and the 3D board), the part and net index."""
     out = []
     sch = project.get("schematic") if isinstance(project.get("schematic"), dict) else {}
     for s in sch.get("sheets") or []:
@@ -156,9 +156,11 @@ def project_assets(project: dict) -> list[str]:
             for side in ("base", "head"):
                 if isinstance(layer.get(side), dict):
                     out += [layer[side].get("svg"), layer[side].get("gerber")]
+    if isinstance(project.get("find"), dict):
+        out += [project["find"].get(side) for side in ("base", "head")]
     seen, uniq = set(), []
     for p in out:
-        if isinstance(p, str) and p.endswith((".svg", ".gbr", ".drl")) and p not in seen:
+        if isinstance(p, str) and p.endswith((".svg", ".gbr", ".drl", ".json")) and p not in seen:
             seen.add(p)
             uniq.append(p)
     return uniq

@@ -62,11 +62,9 @@ async function show(slug) {
     input.dispatchEvent(new Event('input'));
   }
   if (params.get('focus')) handle.focus(params.get('focus'));
-  // The overlays paint the copper diff after the rest; wait for it so screenshots include it.
-  if (handle.view?.gerber && handle.view.mode !== 'side') {
-    await handle.view.gerber.diffTextures().catch(() => {});
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  // The overlays paint the changed copper after the rest; wait for it so screenshots include it.
+  while (handle.view?.painting.size) await new Promise((r) => setTimeout(r, 50));
+  await new Promise((r) => setTimeout(r, 50));
   document.body.dataset.ready = '1';
 }
 
