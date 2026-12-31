@@ -72,6 +72,11 @@ const drawn = (rgb, i = 0) => page.evaluate(([[r, g, b], n]) => {
   for (let j = 0; j < d.length; j += 4) if (d[j + 3] > 100 && Math.abs(d[j] - r) + Math.abs(d[j + 1] - g) + Math.abs(d[j + 2] - b) < 40) k++;
   return k;
 }, [rgb, i]);
+/** Whether a net comes out in that colour: its copper is read and drawn after the view has settled, seconds later on a slow machine. */
+const drawnSoon = async (rgb, i = 0) => {
+  for (const t = Date.now(); Date.now() - t < 15000; await page.waitForTimeout(150)) if (await drawn(rgb, i) > 100) return true;
+  return false;
+};
 const AMBER = [255, 194, 26]; const BLUE = [77, 184, 255];
 
 async function part(name, fn) {
@@ -164,7 +169,7 @@ await part('find', async () => {
   await settle(page);
   await clickAt(110, 88); // the track from J1 to U1
   same([q().get('net'), await dims()], ['/VBUS', ['d-', 'd-']], 'a click on a track selects its net and dims the rest');
-  check(await drawn(AMBER) > 100 && await drawn(AMBER, 1) > 100, 'the net is drawn on both sides');
+  check(await drawnSoon(AMBER) && await drawnSoon(AMBER, 1), 'the net is drawn on both sides');
   await shot('net');
   await clickAt(130, 80); // between R1's pads
   same(q().get('part'), 'R1', 'a click between the pads selects the part');
@@ -173,7 +178,7 @@ await part('find', async () => {
   await find('gnd'); // on the bottom only, but for J1's pins
   await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
   await settle(page);
-  check(await drawn(BLUE, 1) > 100, 'copper on the other side, in the other colour');
+  check(await drawnSoon(BLUE, 1), 'copper on the other side, in the other colour');
   for (const [m, want] of [['diff', ['d-']], ['onion', ['d-d-']], ['swipe', ['d-d-']]]) {
     await page.locator(`.seg[aria-label="Compare mode"] [data-mode="${m}"]`).click();
     await settle(page);
@@ -339,11 +344,11 @@ await part('names', async () => {
   await find('/data');
   await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
   await settle(page);
-  same([await drawn(AMBER), await drawn(AMBER, 1) > 100], [0, true], 'a renamed net: its new name in head only');
+  same([await drawnSoon(AMBER, 1), await drawn(AMBER)], [true, 0], 'a renamed net: its new name in head only');
   await find('/sda');
-  same([await drawn(AMBER) > 100, await drawn(AMBER, 1)], [true, 0], 'a renamed net: its old name in base only, though the layer is unchanged');
+  same([await drawnSoon(AMBER), await drawn(AMBER, 1)], [true, 0], 'a renamed net: its old name in base only, though the layer is unchanged');
   await version('base');
-  check(await drawn(AMBER) > 100 && !/no copper/.test(await bar()), `/SDA in base: ${await bar()}`);
+  check(await drawnSoon(AMBER) && !/no copper/.test(await bar()), `/SDA in base: ${await bar()}`);
 
   await version('both');
   await find('d1');
@@ -355,7 +360,7 @@ await part('names', async () => {
   await clickAt(145, 78); // zoomed in there: between its pads
   same(q().get('part'), 'D1·1', 'a click selects the one that is there');
   await find('/guard');
-  check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await drawn(AMBER) > 100, `a net no pad is on is found and drawn: ${await bar()}`);
+  check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await drawnSoon(AMBER), `a net no pad is on is found and drawn: ${await bar()}`);
   await tab('checks');
   await page.keyboard.press('/');
   same(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Filter projects', 'ERC/DRC: / goes to the project filter');
