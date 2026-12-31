@@ -9,33 +9,27 @@ artifacts instead of a hosted viewer; the one-file viewer (kipr project single) 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
 from kipr.library.ci.ping import link, sha_marker
 
-from .common import (CHECK_KINDS, MARKER, SHA_RE, change_lines, code, check_counts, d, font_warning, grid_findings, grid_line,
-                     grid_mil, impedance_lines, impedance_summary, impedance_total, load_review, lst, md_inline, missing_models_line, new_violations, num, safe_http_url, summary_table, text, truncate,
-                     violation_line)
+from .brief import MAX_ROWS, block, compared, count_of
+from .common import (CHECK_KINDS, MARKER, SHA_RE, code, d, font_warning, grid_findings, impedance_rows, load_review, lst, num, plain,
+                     safe_http_url, text, truncate)
 
 MAX_COMMENT = 60000  # GitHub's hard limit is 65536 characters
 TITLE = "## KiCad project review"
 
 
-ARTIFACTS = (("report", "📄 project-review.html", "the report, opens in the browser"),
-             ("site", "🧭 project-review-site", "interactive viewer (zip: unzip, then run serve.py or open index.html)"),
-             ("data", "🗂️ project-review-data", "project-review.json"),
-             ("run", "⚙️ workflow run", "logs and all artifacts"))
+ARTIFACTS = (("report", "report"), ("site", "viewer (zip)"), ("data", "data"), ("run", "workflow run"))
 
 
-def links(run_url=None, site_url=None, report_url=None, data_url=None) -> list[str]:
+def links(run_url=None, site_url=None, report_url=None, data_url=None) -> str:
+    """"[report](…) · [viewer (zip)](…)": the files of the run that have a link."""
     urls = {"run": run_url, "site": site_url, "report": report_url, "data": data_url}
-    out = []
-    for key, name, what in ARTIFACTS:
-        u = safe_http_url(urls[key]) if urls[key] else None
-        if u:
-            out.append(f"- [**{name}**]({u}): {what}")
-    return out
+    return " · ".join(f"[{name}]({u})" for key, name in ARTIFACTS if urls[key] and (u := safe_http_url(urls[key])))
 
 
 def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_url=None, head_sha=None,
@@ -47,72 +41,40 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
     lines.append(TITLE)
     viewer = safe_http_url(viewer_url) if viewer_url else None
     if viewer:
-        lines += [f"### [🧭 Open the review]({viewer})", "One file with everything in it: schematic, layout, 3D, BOM, netlist, checks. "
-                  "If it downloads, open it in your browser.", ""]
-    rng = ""
-    if text(base.get("short")) and text(head.get("short")):
-        rng = f" between {code(base.get('short'), 12)} (merge base) and {code(head.get('short'), 12)}"
-    kicad = md_inline(d(doc.get("tool")).get("kicad"), 20)
+        lines += [f"### [🧭 Open the review]({viewer})", "One file. If it downloads, open it in your browser.", ""]
     if not projects:
-        lines.append(f"No KiCad project changed{rng}.")
-    else:
-        lines.append(f"{len(projects)} KiCad project(s) changed{rng}"
-                     + (f" (KiCad {kicad})" if kicad else "") + ".")
-        lines += ["", summary_table(doc)]
-        zs = impedance_summary(projects)
-        if zs:
-            lines += ["", zs]
-        for p in projects:
-            mm = missing_models_line(p)
-            if mm:
-                lines += ["", "⚠️ " + (f"{code(text(p.get('name')) or text(p.get('slug')), 60)}: " if len(projects) > 1 else "") + mm]
+        lines.append("No KiCad project changed.")
+    names = [text(p.get("name")) or text(p.get("slug")) for p in projects]
+    for p, name in zip(projects, names):
+        same = names.count(name) > 1 and text(p.get("path"))  # two boards of one name: say where they are
+        lines += block(p, details, MAX_ROWS if len(projects) < 3 else 10, f"{text(p.get('path'))}/{name}" if same else name) + [""]
     if note:
-        lines += ["", f"> [!NOTE]\n> {md_inline(note, 600)}"]
+        lines += ["", f"> [!NOTE]\n> {plain(note, 600)}"]
     fw = font_warning(doc)
     if fw:
         lines += ["", "> [!WARNING]", f"> {fw}"]
-    errs = [md_inline(e, 300) for e in doc.get("errors") or [] if isinstance(e, str)]
+    errs = [plain(e, 300) for e in lst(doc.get("errors")) if isinstance(e, str)]
     if errs:
         lines += ["", "> [!WARNING]"] + [f"> {e}" for e in errs[:5]]
     lk = links(run_url, site_url, report_url, data_url)
     if lk:
-        lines += ["", "**More** (files of the workflow run; they expire):" if viewer else "**Open the review** (artifacts of the workflow run; they expire):"] + lk
-    if details:
-        for p in projects:
-            name = md_inline(text(p.get("name")) or text(p.get("slug")), 60)
-            body = []
-            for kind in CHECK_KINDS:
-                vs = new_violations(p, kind)
-                if vs:
-                    body += [violation_line(v, kind) for v in vs[:15]]
-                    if len(vs) > 15:
-                        body.append(f"- … and {len(vs) - 15} more new {kind.upper()} violation(s)")
-            gf = grid_findings(p)
-            if gf:
-                body += [grid_line(f, grid_mil(p)) for f in gf[:15]]
-                if len(gf) > 15:
-                    body.append(f"- … and {len(gf) - 15} more off-grid item(s)")
-            body += impedance_lines(p)
-            fixed = [f"{kind.upper()} {c[1]}" for kind in CHECK_KINDS if (c := check_counts(p, kind)) and c[1]]
-            if fixed:
-                body.append(f"- ✅ fixed: {', '.join(fixed)}")
-            ch = change_lines(p)
-            if ch:
-                body += ch
-            perr = [md_inline(e, 300) for e in p.get("errors") or [] if isinstance(e, str)]
-            if perr:
-                body += [f"- ⚠️ {e}" for e in perr[:10]]
-            if body:
-                lines += ["", f"<details><summary><b>{name}</b>: changes, new ERC/DRC violations, off-grid items, impedance</summary>", ""]
-                lines += body + ["", "</details>"]
+        lines += ["", ("**More files:** " if viewer else "**Open the review:** ") + lk + " (they expire with the run)"]
+    foot = []
+    if text(base.get("short")) and text(head.get("short")):
+        foot.append(f"Compares {code(base.get('short'), 12)} (merge base) with {code(head.get('short'), 12)}")
+    kicad = plain(d(doc.get("tool")).get("kicad"), 20)
+    if kicad:
+        foot.append(f"KiCad {kicad}")
     if sha:
-        lines += ["", f"<sub>kipr project review for {md_inline(sha[:12], 12)}.</sub>"]
-        if marker and SHA_RE.fullmatch(sha):
-            lines.append(sha_marker(sha))
-    body = "\n".join(lines) + "\n"
+        foot.append(f"kipr project review for {plain(sha[:12], 12)}")
+    if foot:
+        lines += ["", f"<sub>{' · '.join(foot)}</sub>"]
+    if sha and marker and SHA_RE.fullmatch(sha):
+        lines.append(sha_marker(sha))
+    body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)) + "\n"
     if len(body) > MAX_COMMENT and details:
         return build_comment(doc, run_url, site_url, report_url, data_url, head_sha,
-                             (note + " " if note else "") + "Details were too long for a comment; see the report.",
+                             (note + " " if note else "") + "The details are too long for a comment. Open the review to see them.",
                              details=False, marker=marker, viewer_url=viewer_url)
     return truncate(body, MAX_COMMENT)
 
@@ -125,21 +87,20 @@ def ping_line(doc: dict, head_sha: str, results_url=None, run_url=None, failed: 
     else:
         parts = []
         for kind in ("drc", "erc"):
-            cs = [c for p in projects if (c := check_counts(p, kind))]
+            cs = [p for p in projects if compared(p, kind)]
             if cs:
-                new, fixed = sum(c[0] for c in cs), sum(c[1] for c in cs)
+                new, fixed = sum(count_of(p, kind, "new") for p in cs), sum(count_of(p, kind, "fixed") for p in cs)
                 parts.append(f"{new} new / {fixed} fixed {kind.upper()}" if fixed else
                              f"{new} new {kind.upper()}" if new else f"0 {kind.upper()}")
         comps = sum(num(d(d(p.get("summary")).get("components")).get(k))
                     for p in projects for k in ("added", "removed", "moved", "changed"))
         parts.append(f"{comps} component{'s' if comps != 1 else ''} changed")
-        grids = [d(d(p.get("summary")).get("grid")) for p in projects]
-        if any(grids):
-            parts.append(f"{sum(num(g.get('count')) for g in grids)} off-grid")
-        zt = impedance_total(projects)
-        if zt and zt["rows"]:
-            parts.append(f"Z {zt['violations']}/{zt['rows']} out of tolerance"
-                         + (f" ({zt['new_violations']} new)" if zt["new_violations"] else ""))
+        grids = sum(1 for p in projects for f in grid_findings(p) if f.get("change") not in ("unchanged", "unknown"))
+        if grids:
+            parts.append(f"{grids} off-grid")
+        zs = sum(len(impedance_rows(p, "new")) for p in projects)
+        if zs:
+            parts.append(f"impedance newly out of tolerance on {zs} layer{'s' if zs != 1 else ''}")
         what = ", ".join(parts)
     if failed or lst(doc.get("errors")):
         what += " (⚠️ see the run)"

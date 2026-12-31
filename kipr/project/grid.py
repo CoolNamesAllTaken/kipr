@@ -168,8 +168,9 @@ def _xywh(b, pad=0.5):
 
 
 def check(base: sch.SchematicSet | None, head: sch.SchematicSet | None, pdir: str = "", mode: str = "changed",
-          grid_mil: float = 50.0, tol: float = TOLERANCE_MM) -> dict | None:
-    """The `checks.grid` section (None when mode is "off" or head has no schematic)."""
+          grid_mil: float = 50.0, tol: float = TOLERANCE_MM, base_known: bool = True) -> dict | None:
+    """The `checks.grid` section (None when mode is "off" or head has no schematic). `base_known`: False when base
+    has a schematic that could not be read; then no item is called added or moved (`compared`: false)."""
     if mode == "off" or head is None:
         return None
     if mode not in MODES:
@@ -181,7 +182,7 @@ def check(base: sch.SchematicSet | None, head: sch.SchematicSet | None, pdir: st
     findings = []
     checked = 0
     for it in items:
-        change, old = known.match(it) if known is not None else ("added", set())
+        change, old = known.match(it) if known is not None else ("added" if base_known else "unknown", set())
         if only_new and change == "unchanged":
             continue
         pts = []
@@ -207,7 +208,7 @@ def check(base: sch.SchematicSet | None, head: sch.SchematicSet | None, pdir: st
             sheets.append({"id": f["sheet"], "file": f["file"], "count": 0})
         sheets[-1]["count"] += 1
     return {"grid_mil": grid_mil, "grid_mm": round(g, 6), "tolerance_mm": tol, "mode": mode,
-            "checked": checked, "count": len(res), "points": sum(f["off_count"] + sum(r["off_count"] for r in f["related"]) for f in res),
+            "compared": base_known, "checked": checked, "count": len(res), "points": sum(f["off_count"] + sum(r["off_count"] for r in f["related"]) for f in res),
             "sheets": sheets, "items": res}
 
 

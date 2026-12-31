@@ -131,6 +131,8 @@ def parse_report(text: str, kind: str) -> list[dict]:
         for sh in data.get("sheets", []) or []:
             for v in sh.get("violations", []) or []:
                 add(v, sheet=sh.get("path"))
+                if isinstance(sh.get("uuid_path"), str):
+                    out[-1]["sheet_uuids"] = sh["uuid_path"]  # for locate_erc(), which takes it out again
     else:
         for key, cat in (("violations", "violation"), ("unconnected_items", "unconnected"),
                          ("schematic_parity", "parity")):
@@ -163,6 +165,73 @@ def _norm(s: str) -> str:
     return _NUM.sub("#", s) if re.search(r"\d\.\d", s) else s
 
 
+# KiCad's item descriptions: "Pad 1 [GND] of R16 on B.Cu", "Footprint R16", "Reference field of R16", "Via [GND] on F.Cu - B.Cu"
+_ON = re.compile(r"\bon (.+?)(?:, length .*)?$")
+_OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on |$)")
+
+
+def locate_drc(violations: list[dict], board) -> None:
+    """Add `layer` (canonical name) and `side` ("top" | "bottom") to DRC violations: where the item is that the
+    position is of, else the next item that says. A board may call its layers anything ("bottom_copper"). Left
+    out when nothing says (a through-hole pad, an outline): such a spot is on both sides."""
+    if board is None:
+        return
+    names = {}
+    for ly in board.layers:
+        names[ly["name"]] = ly["name"]
+        names[ly["name"].replace("SilkS", "Silkscreen").replace("CrtYd", "Courtyard").replace("Adhes", "Adhesive")] = ly["name"]
+    for ly in board.layers:  # a name the board gives itself wins over KiCad's default spelling
+        if ly.get("user_name"):
+            names[ly["user_name"]] = ly["name"]
+    sides, twice = {}, set()
+    for f in board.footprints:
+        if sides.setdefault(f.ref, f.side) != f.side:
+            twice.add(f.ref)
+    for v in violations:
+        for text in v["items"]:
+            m = _ON.search(text)
+            layer = names.get(m.group(1)) if m else None
+            if layer:
+                v["layer"] = layer
+                if layer[:2] in ("F.", "B."):
+                    v["side"] = "top" if layer[0] == "F" else "bottom"
+                break
+            own = _OWNER.search(text)
+            side = sides.get(own.group(1)) if own and own.group(1) not in twice and not re.match(r"(PTH|NPTH|Through)", text) else None
+            if side in ("top", "bottom"):
+                v["side"] = side
+                break
+
+
+def locate_erc(violations: list[dict], sheets) -> None:
+    """Add `sheet_id`, the viewer's id of the sheet a violation is on (KiCad: "/power/", the viewer: "root/power"),
+    by the sheet's uuids, else by its name when only one sheet has it."""
+    by_uuid = {s.path.strip("/"): s.id for s in sheets if s.path.strip("/")}
+    by_name: dict = {}
+    for s in sheets:
+        by_name.setdefault("/" + "".join(f"{n}/" for n in s.names[1:]), []).append(s.id)
+    for v in violations:
+        found = by_uuid.get((v.pop("sheet_uuids", None) or "").strip("/"))
+        same = by_name.get(v["sheet"] or "", [])
+        found = found or (same[0] if len(same) == 1 else None)
+        if found:
+            v["sheet_id"] = found
+
+
+MAX_LISTED = 500  # findings that are listed of the ones the PR did not add
+SEVERITIES = ("error", "warning", "info", "exclusion")
+
+
+def _by_severity(vs: list[dict]) -> list[dict]:
+    return sorted(vs, key=lambda v: SEVERITIES.index(v["severity"]) if v["severity"] in SEVERITIES else 9)
+
+
+def not_compared(head: list[dict]) -> dict:
+    """The delta when only head has a result: its findings, without a word on which of them are new."""
+    return {"base_count": None, "head_count": len(head), "new": [], "fixed": [], "compared": False,
+            "unsorted": _by_severity(head)[:MAX_LISTED]}
+
+
 def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2.0):
     """Match violations by type + items (+ position within `tol` mm), then by type + position."""
     base, head = list(base or []), list(head or [])
@@ -178,6 +247,7 @@ def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2
         (lambda v: (v["type"], v["sheet"]), 0.5),
     ]
     rem_b, rem_h = list(range(len(base))), list(range(len(head)))
+    same = {}  # head index -> base index
     for key, max_d in passes:
         idx = defaultdict(list)
         for j in rem_h:
@@ -189,8 +259,15 @@ def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2
             best = min(cands, key=lambda j: dist(base[i], head[j]), default=None)
             if best is not None and dist(base[i], head[best]) <= max_d:
                 taken.add(best)
+                same[best] = i
             else:
                 left_b.append(i)
         rem_b, rem_h = left_b, [j for j in rem_h if j not in taken]
+    existing = []
+    for j, i in sorted(same.items()):
+        v = {k: x for k, x in head[j].items() if k != "uuids"}  # nobody looks these up in the files
+        if v["pos_mm"] != base[i]["pos_mm"]:
+            v["base_pos_mm"] = base[i]["pos_mm"]
+        existing.append(v)
     return {"base_count": len(base), "head_count": len(head), "new": [head[j] for j in rem_h],
-            "fixed": [base[i] for i in rem_b]}
+            "fixed": [base[i] for i in rem_b], "compared": True, "existing": _by_severity(existing)[:MAX_LISTED]}

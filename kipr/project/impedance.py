@@ -560,8 +560,9 @@ def stackup_changes(base, head) -> list[dict]:
     return out
 
 
-def check(sides: dict, err=print, solver: str | None = None) -> dict | None:
-    """checks.impedance from {"base": (pcb_path, pro_path, pcb_text) | None, "head": …}.
+def check(sides: dict, err=print, solver: str | None = None, base_known: bool = True) -> dict | None:
+    """checks.impedance from {"base": (pcb_path, pro_path, pcb_text) | None, "head": …}. `base_known`: False when
+    base has a board that could not be read; then, and where base has no Z, nothing is called newly out of tolerance.
 
     solver: auto (the field solver when boarddd's [field] extra is installed) | field | closedform; default the
     KIPR_IMPEDANCE_SOLVER environment variable, else auto."""
@@ -586,6 +587,8 @@ def check(sides: dict, err=print, solver: str | None = None) -> dict | None:
                     targets.setdefault(nc.name, {})[name] = _target(nc)
         except Exception as e:  # noqa: BLE001
             err(f"impedance check ({name}): {e}")
+            if name == "base":
+                base_known = False
     if not boards:
         return None
     changes = stackup_changes(boards.get("base"), boards.get("head"))
@@ -611,14 +614,17 @@ def check(sides: dict, err=print, solver: str | None = None) -> dict | None:
             if sp is not None:
                 r["shift_pct"] = sp
                 r["flags"].append("stackup_shift")
-        if h and h.get("within") is False and not (b and b.get("within") is False):
-            r["flags"].append("new_violation")
-        elif h and h.get("within") is False:
-            r["flags"].append("violation")
+        if h and h.get("within") is False:
+            if b and b.get("within") is False:
+                r["flags"].append("violation")
+            elif base_known and (b is None or b.get("within") is True):
+                r["flags"].append("new_violation")
+            else:
+                r["flags"].append("unsorted_violation")
         if b and b.get("within") is False and h and h.get("within") is True:
             r["flags"].append("fixed")
         r["severity"] = ("bad" if "new_violation" in r["flags"] else
-                         "warn" if set(r["flags"]) & {"violation", "stackup_shift", "width_change", "target_change"}
+                         "warn" if set(r["flags"]) & {"violation", "unsorted_violation", "stackup_shift", "width_change", "target_change"}
                          or (h and (h.get("validity") or h.get("error"))) else "ok")
         out_rows.append(r)
     for r in out_rows:

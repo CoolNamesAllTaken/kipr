@@ -1,9 +1,11 @@
 // A list of changes that each may carry a bbox; click (or n/p) selects one, and the owner zooms to it.
 // Generic: schematic sheet changes, PCB changes and pixel-diff regions all come through here.
 import { el, clear, badge } from './util.js';
+import { sayOf, sayLine, sayMore, sayText } from './say.js';
 
 /**
- * items: [{title, detail, kind, status, box: {x,y,w,h} | null}]
+ * items: [{title, detail, kind, status, box: {x,y,w,h} | null, say}]; with a say (say.js) the row is its line,
+ *   and what does not fit in a line opens under it
  * onSelect(index, item) is called on click and on next()/prev().
  * setMinor(groups) adds collapsed groups after the list ([{label, badge, items}], e.g. routing
  * "214 vias added" or minor "105 parts: 3D model format .wrl -> .step"); n/p skip them, a click
@@ -13,6 +15,7 @@ export function createChangeList(container, { title = 'Changes', empty = 'No cha
   let items = [];
   let minor = [];
   let current = -1;
+  const opened = new WeakSet(); // items whose fields or lines are open: they stay so while the list is made again
   const count = el('span', { class: 'muted' });
   const prevBtn = el('button', { class: 'btn small', title: 'Previous change (p)', onclick: () => prev() }, '‹ prev');
   const nextBtn = el('button', { class: 'btn small', title: 'Next change (n)', onclick: () => next() }, 'next ›');
@@ -41,14 +44,16 @@ export function createChangeList(container, { title = 'Changes', empty = 'No cha
     prevBtn.disabled = nextBtn.disabled = !items.length;
     if (!items.length) list.append(el('li', { class: 'muted empty-li' }, minor.length ? 'Only grouped changes (below).' : empty));
     items.forEach((it, i) => {
-      list.append(el('li', {}, el('button', {
+      const more = sayMore(it.say, opened, it);
+      list.append(el('li', { class: more ? 'has-more' : null }, el('button', {
         class: `change${i === current ? ' active' : ''}${it.box ? '' : ' nobox'}`,
         'aria-current': i === current ? 'true' : null,
         title: it.box ? 'Zoom to this change' : 'No location for this change',
         onclick: () => select(i),
       },
-      el('span', { class: 'change-top' }, badge('kind', it.kind), badge('status', it.status), el('span', { class: 'change-title' }, it.title || '')),
-      it.detail ? el('span', { class: 'change-detail' }, it.detail) : null)));
+      it.say ? sayLine(it.say, it.where) : [
+        el('span', { class: 'change-top' }, badge('kind', it.kind), badge('status', it.status), el('span', { class: 'change-title' }, it.title || '')),
+        it.detail ? el('span', { class: 'change-detail' }, it.detail) : null]), more));
     });
   }
 
@@ -71,8 +76,13 @@ export function createChangeList(container, { title = 'Changes', empty = 'No cha
   };
 }
 
-/** Human text for a contract change entry: {kind, ref, what, base, head, layer, detail}. */
+/**
+ * Human text for a contract change entry: {title, detail}, and its `say` (say.js) with `where`, the layer it is on.
+ * An entry without a say (a review made by an older kipr) is told by its other fields.
+ */
 export function describeChange(c) {
+  const say = sayOf(c);
+  if (say) return { title: say.title, detail: sayText(say, false), say, where: typeof c.layer === 'string' ? c.layer : '' };
   const ref = typeof c.ref === 'string' ? c.ref : typeof c.feature === 'string' ? c.feature : ''; // feature: a panel outline's tabs | frame
   const what = typeof c.what === 'string' ? c.what : '';
   let title = [ref, what].filter(Boolean).join(' ');

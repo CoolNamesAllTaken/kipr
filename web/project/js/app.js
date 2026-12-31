@@ -13,7 +13,8 @@ import { onlyVersion, versionOf, cycleVersion, versionFromParams, versionParam, 
 import { selection, select, selectionKey, askMove, selectionFromParams, selectionParams, onSelection } from './selection.js';
 import { maskFromParams, maskParam, onMask } from './mask.js';
 import { createVersionBar, createFinder, createSelectionBar } from './finder.js';
-import { createBomView, createNetlistView, createChecksView } from './tables.js';
+import { createBomView, createNetlistView } from './tables.js';
+import { createChecksView, openCount } from './findings.js';
 
 const $ = (sel) => document.querySelector(sel);
 const STATUS_ORDER = { modified: 0, added: 1, removed: 2 };
@@ -250,7 +251,7 @@ function route() {
   state.project = p;
   // a tab opened with a selection it has not shown yet goes to it, unless the link says what to show
   if (p && selection()) {
-    if (state.movedTo.get(key) !== selectionKey() && !(first && (r.params.z || r.params.at))) askMove();
+    if (state.movedTo.get(key) !== selectionKey() && !r.params.at && !(first && r.params.z)) askMove(); // at= is never remembered: it is a link's
     state.movedTo.set(key, selectionKey());
   }
   renderList();
@@ -387,7 +388,7 @@ function panelLine(p, review) {
   return el('p', { class: 'panel-line muted', title: kindTitle(p) }, kindIcon(p), parts.flatMap((x, i) => (i ? [' · ', x] : [x])));
 }
 
-/** Badge number on a tab: changed sheets / layers / BOM rows / nets / new violations. */
+/** Badge number on a tab: changed sheets / layers / BOM rows / nets / new findings. */
 export function tabCount(p, t) {
   const s = obj(p.summary) || {};
   const c = obj(s.components) || {};
@@ -397,7 +398,7 @@ export function tabCount(p, t) {
   if (t === 'pcba3d') return n(c.added) + n(c.removed) + n(c.moved) + n(c.changed);
   if (t === 'bom') return arr(obj(p.bom)?.rows).filter((x) => obj(x) && x.status !== 'unchanged').length;
   if (t === 'netlist') return n(s.nets_changed);
-  if (t === 'checks') return n(obj(s.erc)?.new) + n(obj(s.drc)?.new) + n(obj(s.grid)?.count) + n(obj(s.impedance)?.violations);
+  if (t === 'checks') return openCount(p);
   return 0;
 }
 
