@@ -148,6 +148,7 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 @media (max-width: 760px) { .selection-bar { flex-wrap: wrap; } }
 .selection-places { display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
 .pick { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+a.pick { white-space: nowrap; }
 .pick:hover { text-decoration: underline; }
 @media (max-width: 760px) { .view-tools { flex-basis: 100%; justify-content: flex-start; } .find-box { flex: 1 1 130px; } .find-popup { right: auto; left: 0; width: 100%; min-width: 240px; } }
 .tab-count { margin-left: 6px; font-size: 11px; background: rgba(127, 127, 127, .22); border-radius: 8px; padding: 0 6px; }

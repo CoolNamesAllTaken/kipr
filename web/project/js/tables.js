@@ -162,6 +162,8 @@ export function createBomView(project, container, ctx) {
     return left.length ? el('details', {}, el('summary', {}, `Show ${left.length} field${left.length === 1 ? '' : 's'}`),
       left.map((k) => el('div', { class: 'small' }, el('span', { class: 'muted' }, `${k}: `), delta(b[k], h[k])))) : null;
   };
+  // a design without part numbers, DNP parts or other fields has no column for them
+  const some = (f) => rows.some(f);
   const t = filteredTable(container, {
     rows, ctx, emptyText: 'The BOM is empty.', rowClass, changesFilter: true,
     statuses: ['added', 'removed', 'changed', 'minor', 'unchanged'],
@@ -170,11 +172,11 @@ export function createBomView(project, container, ctx) {
       { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
       { title: 'Ref', get: refs, sort: (r) => arr(r.refs)[0] || r.key || '' },
       { title: 'Value', get: (r) => delta(val(r, 'base', 'value'), val(r, 'head', 'value')), sort: (r) => text(r, 'value') },
-      { title: 'DNP', get: (r) => delta(...dnpWords(r)), sort: (r) => { const [b, h] = dnpWords(r); return b !== h ? 0 : b ? 1 : 2; } },
-      { title: 'Part number', get: (r) => [el('div', {}, delta(val(r, 'base', 'mpn'), val(r, 'head', 'mpn'))), el('div', { class: 'small muted' }, delta(val(r, 'base', 'supplier'), val(r, 'head', 'supplier')))], sort: (r) => text(r, 'mpn') || text(r, 'supplier') },
+      some((r) => dnpWords(r).some(Boolean)) && { title: 'DNP', get: (r) => delta(...dnpWords(r)), sort: (r) => { const [b, h] = dnpWords(r); return b !== h ? 0 : b ? 1 : 2; } },
+      some((r) => text(r, 'mpn') || text(r, 'supplier')) && { title: 'Part number', get: (r) => [el('div', {}, delta(val(r, 'base', 'mpn'), val(r, 'head', 'mpn'))), el('div', { class: 'small muted' }, delta(val(r, 'base', 'supplier'), val(r, 'head', 'supplier')))], sort: (r) => text(r, 'mpn') || text(r, 'supplier') },
       { title: 'Footprint', get: (r) => delta(val(r, 'base', 'footprint'), val(r, 'head', 'footprint')), sort: (r) => text(r, 'footprint') },
-      { title: 'Other fields', get: otherFields },
-    ],
+      some(otherFields) && { title: 'Other fields', get: otherFields },
+    ].filter(Boolean),
   });
   return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), t.focus(), true) : false) };
 }
