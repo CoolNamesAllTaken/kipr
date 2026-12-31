@@ -90,6 +90,7 @@ export function createLayoutView(project, container, ctx) {
   // all of the side in Real, in Layers `focus` (the default diff layer when nothing is selected).
   let focus = urlLayer || pickDiffLayer(layers, face);
   let solo = !!urlLayer;
+  let stepFrom = null; // the layer that was on show before the ticked ones: ↑ / ↓ go on from there
   let destroyed = false;
   let stage = null; // createKiprStage(): view2d stage in KiCad terms
   let cmp = null; // view2d compare on show
@@ -225,19 +226,22 @@ export function createLayoutView(project, container, ctx) {
   /** Real / Layers picked: that view, no layer selected (Diff in Layers keeps its layer). */
   function showBoard(v) {
     if (v === view && !solo) return;
+    stepFrom = v === view ? focus : null;
     solo = false;
     setView(v);
   }
 
   /** Turn to where layer l can be seen: its side of the board, in Real if it is part of what one sees there,
-   * else in Layers, alone where it isn't ticked or where one layer is on show (Diff, a selected layer). */
+   * else in Layers: alone, unless it is ticked and not covered by the others. */
   function showLayer(l) {
     if (!l) return;
     const now = () => [view, face, focus?.id, solo].join();
     const was = now();
     face = faceOf(l.id) || face;
-    if (view === 'real' && (!isPhysical(l) || l.side === 'inner' || l.span)) view = 'layers';
-    if (view === 'layers' && (mode === 'diff' || solo || !layerVisible.get(l.id))) { focus = l; solo = true; }
+    const hidden = view === 'real' && (!isPhysical(l) || l.side === 'inner' || l.span);
+    if (hidden) view = 'layers';
+    const covered = look === 'opaque' && l.side === 'inner';
+    if (hidden || (view === 'layers' && (mode === 'diff' || solo || covered || !layerVisible.get(l.id)))) { focus = l; solo = true; }
     if (now() !== was) setView(view);
   }
 
@@ -281,8 +285,8 @@ export function createLayoutView(project, container, ctx) {
         el('button', { class: 'layer-name', title: 'Show only this layer (↑ / ↓ or [ / ] step); click again for the ticked layers', onclick: () => { if (solo && focus === l) showTicked(); else selectLayer(l); } }, l.id),
         badge('status', l.status)));
     }
-    markFocus();
     layerPanel.append(ul, el('p', { class: 'hint' }, 'Tick the layers to show. Click a name to show only that layer (↑ / ↓ or [ / ] step), again for the ticked layers.'));
+    markFocus();
   }
   /** Show the ticked layers, no layer selected. */
   function showTicked() {
@@ -343,7 +347,7 @@ export function createLayoutView(project, container, ctx) {
   // The board's own picture of a version, with its parts and solder paste (Real) as far as they are switched on.
   async function makeSide(side, single = solo, parts = true) {
     const board = await makeBoard(side, single);
-    if (view !== 'real' || !board || !parts || !picture || !SHOW.parts.get() || !hasParts(project, side)) return board;
+    if (!board || !parts || !bodies() || !hasParts(project, side)) return board;
     return [board, await memo(`parts|${side}|${face}`, () => Promise.resolve(v2.draw((ctx, job) => picture.draw(ctx, job, side, face))))];
   }
 
@@ -443,6 +447,7 @@ export function createLayoutView(project, container, ctx) {
       stage.setMarks(changeItems.filter((c) => c.box && !(absent && c.what === absent)).map((c) => ({ box: (only && c.sides?.[only]) || c.box })));
     }
     if (top.size) legendBox.append(...netLegend(m));
+    if (m !== 'diff' && bodies() && shownSides().some((s) => picture.outlines(s, face))) legendBox.append(el('span', { class: 'key no-model' }, 'Part without a 3D model'));
     if (m === 'diff') showDiffRegions();
     cmp = showCompare(stage, m, content, extra, {
       single: version === 'base' ? 'base' : 'head', top,
@@ -529,6 +534,7 @@ export function createLayoutView(project, container, ctx) {
   // --- Real: the parts, seen straight from above or below (parts2d.js), loaded when first switched on
   let picture = null;
   let pictureAsked = false;
+  const bodies = () => view === 'real' && !!picture && SHOW.parts.get();
   function loadParts() {
     if (pictureAsked || noParts() || view !== 'real' || !SHOW.parts.get()) return;
     pictureAsked = true;
@@ -624,9 +630,8 @@ export function createLayoutView(project, container, ctx) {
     const one = view === 'layers' && (solo || mode === 'diff') ? focus : null;
     const front = one ? [one] : view === 'real' ? [faceLayers(layers, face).copper] : paintOrder(layers, face).filter((l) => layerVisible.get(l.id)).reverse();
     const near = view === 'real' ? [face] : one?.side === 'top' || one?.side === 'bottom' ? [one.side] : [face, face === 'top' ? 'bottom' : 'top'];
-    const bodies = view === 'real' && picture && mode !== 'diff' && SHOW.parts.get();
     for (const side of tries) {
-      const id = bodies ? picture.at(side, face, e.x, e.y) : null;
+      const id = bodies() && mode !== 'diff' ? picture.at(side, face, e.x, e.y) : null;
       if (id) return { side, kind: 'part', id, box: found.parts.get(id)?.sides[side]?.boards[0]?.box };
       const hit = await boardHit({ copper, found, side, layers: front.filter((l) => l?.kind === 'copper'), world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y), slack: 3 * stage.stage.mmPerPx(), faces: near });
       if (destroyed) return null;
@@ -759,7 +764,7 @@ export function createLayoutView(project, container, ctx) {
       }
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && view === 'layers') {
         // up / down the layer list, stopping at the ends; with no row highlighted, from the top / bottom
-        const cur = solo || mode === 'diff' ? focus : null;
+        const cur = solo || mode === 'diff' ? focus : stepFrom;
         const l = stepItem([...layers].reverse(), cur, e.key === 'ArrowDown' ? 1 : -1);
         if (l !== focus || !solo) selectLayer(l);
         layerPanel.querySelector('.layer-row.focus')?.scrollIntoView({ block: 'nearest' });

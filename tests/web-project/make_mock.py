@@ -11,6 +11,8 @@ Five projects (docs/CONTRACT-project.md):
   demo_panel      modified panel of demo_board: no schematic, fiducial / mousebite / tab changes, DRC
   renumbered      the same board in base and head but for names: R1 and R2 swapped, C1 now C7, net /SDA now
                   /DATA; D1 on two footprints, and a track of a net no pad is on (/GUARD)
+  stacked         four copper layers: /STEPS goes down through a blind, a buried and a blind via, /THROUGH through a
+                  through via to In2.Cu, where head moves its end; only head's stackup is known; U9 has no 3D body
 Everything is generated here from a small board model; nothing is copied from any real design.
 --site also copies the viewer in (kipr.project.site) so the OUT can be opened directly.
 """
@@ -144,6 +146,13 @@ class Gerber:
 
     def flash(self, shape, x, y, w, h=None):
         self.use(self.ap(shape, w, h))
+        self.body.append(f"{self.xy(x, y)}D03*")
+
+    def via(self, x, y, d):
+        if "via" not in self.apertures:
+            self.apertures["via"] = 10 + len(self.apertures)
+            self.lines += ["%TA.AperFunction,ViaPad*%", f"%ADD{self.apertures['via']}C,{d:.4f}*%", "%TD*%"]
+        self.use(self.apertures["via"])
         self.body.append(f"{self.xy(x, y)}D03*")
 
     def path(self, pts, width):
@@ -743,6 +752,91 @@ def renumbered(out: Path) -> dict:
             "errors": []}
 
 
+STACK = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"]
+
+
+def stacked_board(side: str) -> dict:
+    """Tracks {layer: [(points, net)]} and vias [(x, y, net, first layer, last layer)] of the four layers."""
+    end = (134.0, 96.0) if side == "head" else (140.0, 96.0)
+    return {"side": side, "npth": [], "comps": [r0603("R1", 112.0, 78.0, "10k"), r0603("R10", 146.0, 100.0, "1k", side="bottom"), r0603("U9", 150.0, 78.0, "MCU")],
+            "tracks": {"F.Cu": [([(112.8, 78.0), (118.0, 78.0)], "/STEPS"), ([(106.0, 96.0), (112.0, 96.0)], "/THROUGH")],
+                       "In1.Cu": [([(118.0, 78.0), (124.0, 78.0)], "/STEPS")],
+                       "In2.Cu": [([(124.0, 78.0), (130.0, 78.0)], "/STEPS"), ([(112.0, 96.0), end], "/THROUGH")],
+                       "B.Cu": [([(130.0, 78.0), (145.2, 100.0)], "/STEPS")]},
+            "vias": [(118.0, 78.0, "/STEPS", "F.Cu", "In1.Cu"), (124.0, 78.0, "/STEPS", "In1.Cu", "In2.Cu"), (130.0, 78.0, "/STEPS", "In2.Cu", "B.Cu"),
+                     (112.0, 96.0, "/THROUGH", "F.Cu", "B.Cu")],
+            "zone": ("In1.Cu", "GND", [(102.0, 86.0), (158.0, 86.0), (158.0, 92.0), (102.0, 92.0)])}
+
+
+def stacked_copper(b: dict, layer: str) -> str:
+    g = Gerber(layer.replace(".", "_"))
+    for c in b["comps"]:
+        if layer == ("F.Cu" if c["side"] == "top" else "B.Cu"):
+            for i, (x, y, w, h) in enumerate(c["pads"]):
+                net = next((n for pts, n in b["tracks"][layer] if (x, y) in pts), f"unconnected-({c['ref']}-Pad{i + 1})")
+                g.attrs(f"P,{c['ref']},{i + 1}", f"N,{net}")
+                g.flash("R", x, y, w, h)
+    for pts, net in b["tracks"][layer]:
+        g.attrs(f"N,{net}")
+        g.path(pts, 0.25)
+    for x, y, net, first, last in b["vias"]:
+        if STACK.index(first) <= STACK.index(layer) <= STACK.index(last):
+            g.attrs(f"N,{net}")
+            g.via(x, y, 0.6)
+    if b["zone"][0] == layer:
+        g.attrs(f"N,{b['zone'][1]}")
+        g.region(b["zone"][2])
+    return g.text()
+
+
+def stacked(out: Path) -> dict:
+    slug = "stacked"
+    both = {s: stacked_board(s) for s in ("base", "head")}
+    layers, find = [], {}
+    kinds = {lid: (kind, side) for lid, kind, side, _ in LAYERS}
+    spans = {}
+    for x, y, _, first, last in both["head"]["vias"]:
+        spans.setdefault("PTH" if (first, last) == ("F.Cu", "B.Cu") else f"{first}-{last}", []).append((x, y, 0.3))
+    for lid in [*STACK, "F.Mask", "B.Mask", "F.Paste", "F.SilkS", "B.SilkS", "Edge.Cuts", *spans]:
+        kind, side = ("drill", "none") if lid in spans else kinds.get(lid, ("copper", "inner"))
+        entry = {"id": lid, "kind": kind, "side": side, "status": "modified" if lid == "In2.Cu" else "unchanged"}
+        if kind == "drill" and lid != "PTH":
+            entry["span"] = lid.split("-")
+        for s, b in both.items():
+            f = f"p/{slug}/pcb/{s}/{lid.replace('.', '_')}.{'drl' if kind == 'drill' else 'gbr'}"
+            (out / f).parent.mkdir(parents=True, exist_ok=True)
+            flat = {**b, "vias": [], "via_nets": [], "zone": {}, "tracks": {"top": [], "bottom": []}, "nets": {"top": [], "bottom": []}}
+            (out / f).write_text(excellon(spans[lid], True) if kind == "drill" else stacked_copper(b, lid) if kind == "copper" else layer_gerber(flat, lid))
+            entry[s] = {"gerber": f, "svg": None}
+        layers.append(entry)
+    comps = []
+    for c in both["head"]["comps"]:
+        at = {"x": c["x"], "y": c["y"], "rot": 0, "side": c["side"], "footprint": c["fp"], "value": c["value"], "model": "x.step", "bbox_mm": list(c["body"])}
+        comps.append({"ref": c["ref"], "status": "unchanged", "what": [], "base": at, "head": at})
+    for s, b in both.items():
+        write_glb(out / "p" / slug / "3d" / f"{s}.glb", {**b, "comps": [c for c in b["comps"] if c["ref"] != "U9"]})
+        nets = {"/STEPS": ["R1.2", "R10.1"], "/THROUGH": [], "GND": []}
+        find[s] = f"p/{slug}/find/{s}.json"
+        (out / find[s]).parent.mkdir(parents=True, exist_ok=True)
+        (out / find[s]).write_text(json.dumps({"sheets": [], "parts": {}, "nets": {n: {"pins": p, "at": []} for n, p in nets.items()}}))
+    size = {"size_mm": [BOARD[2], BOARD[3]], "origin_mm": [BOARD[0], BOARD[1]], "thickness_mm": 1.6, "copper_layers": 4}
+    z = {"B.Cu": [0.0, 0.035], "In2.Cu": [0.235, 0.2525], "In1.Cu": [1.3175, 1.335], "F.Cu": [1.535, 1.57]}
+    drc = [{"severity": "error", "type": "track_dangling", "description": "Track has unconnected end", "items": [i], "pos_mm": p}
+           for i, p in (("Track [/STEPS] on B.Cu, length 26.7 mm", [140.0, 92.5]), ("Track [/THROUGH] on In2.Cu, length 22 mm", [134.0, 96.0]))]
+    return {"slug": slug, "name": slug, "path": "boards/stacked", "status": "modified", "kind": "board",
+            "summary": {"sheets_changed": 0, "layers_changed": 1, "components": {"added": 0, "removed": 0, "moved": 0, "changed": 0}, "nets_changed": 0,
+                        "erc": None, "drc": {"new": 2, "fixed": 0}},
+            "schematic": None, "find": find,
+            "pcb": {"board": {**size, "gerber_origin_mm": [0, 0], "mask_color": "green", "silk_color": "white", "finish": "ENIG",
+                              "base": {**size, "copper_z_mm": None}, "head": {**size, "copper_z_mm": z}},
+                    "layers": layers, "gbrjob": {"base": None, "head": None},
+                    "changes": [{"kind": "track", "what": "rerouted", "layer": "In2.Cu", "layers": ["In2.Cu"], "net": "/THROUGH", "bbox_mm": [111.8, 95.8, 28.4, 0.4],
+                                 "detail": "+1/-1 segments, length -6.00 mm"}]},
+            "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps},
+            "bom": None, "netlist": None, "checks": {"erc": None, "drc": {"base_count": 0, "head_count": 2, "new": drc, "fixed": [], "report": {"base": None, "head": None}}},
+            "errors": []}
+
+
 def demo_panel(out: Path) -> dict:
     """A KiKit panel of demo_board (no schematic): fiducial added, a tab and its mousebites moved."""
     slug = "demo_panel"
@@ -780,7 +874,7 @@ def make(out: Path) -> dict:
         "base": {"sha": "1111111aaaaaaa2222222bbbbbbb3333333ccccc", "ref": "main", "short": "1111111"},
         "head": {"sha": "4444444ddddddd5555555eeeeeee6666666fffff", "ref": "feature/sensors", "short": "4444444"},
         "repo": {"url": "https://github.com/example/boards", "blob": "https://github.com/example/boards/blob/{sha}/{path}"},
-        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out)],
+        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out), stacked(out)],
         "fonts": {"faces": [{"face": "Poppins", "status": "missing", "files": ["head:boards/demo_board/demo_board.kicad_pcb"],
                              "substitute": "DejaVu Sans Bold"}],
                   "missing": ["Poppins"], "warning": "Font 'Poppins' is not available in CI; …", "errors": [], "checked": True,

@@ -48728,6 +48728,7 @@ ${content}
         const key = raycaster.intersectObjects(s.meshes, false)[0]?.object.userData.ref;
         return key ? sideRef(byKey.get(key), k) : null;
       },
+      outlines: (k, face2) => sides[k] ? without(k, face2).length : 0,
       dispose() {
         for (const s of Object.values(sides)) if (s) disposeObject(s.root);
         sheet.geometry.dispose();

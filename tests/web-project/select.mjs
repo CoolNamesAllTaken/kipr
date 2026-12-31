@@ -1,7 +1,7 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,names,3d]                             (OUT: make_mock.py --site)
+//                   [--only version,find,names,views,3d,xray]                             (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
@@ -9,6 +9,11 @@
 //   mode; a click on copper, a part, a wire, a symbol; on to the right sheet, through a net's places, and back.
 // names: base and head of one drawing with other names: a renumbered part and a renamed net are each version's own in
 //   the search, the outline, the line and the copper, in 2D and 3D; a reference used twice; a net no pad is on.
+// views: Real is the board as it is made, from either side, with parts and solder paste on request; Layers has the
+//   layer menu, opaque or X-ray; from below both are mirrored; older addresses, the pointer, clicks, a change and a
+//   DRC violation each find the view, the side and the layer they need.
+// xray: with a net selected in 3D the board becomes see-through and the net's copper shows on every layer, inner ones
+//   and blind vias included, with a legend; off, the board is as it was.
 // 3d: Overlay and Changes keep the board's soldermask; Soldermask off shows bare copper (mask=0 in the URL); a
 //   part (also one without a 3D model) is framed on its side of the board, a net is drawn on it, a click finds it.
 import fs from 'node:fs';
@@ -46,18 +51,23 @@ const find = async (text) => { await page.keyboard.press('/'); await page.keyboa
 const shot = async (name) => { if (a.shots) await page.screenshot({ path: path.join(a.shots, `${a.browser}-${name}.png`) }); };
 /** Click the board or sheet at a point (KiCad / sheet mm) in pane `i`. */
 async function clickAt(x, y, i = 0) {
-  // over the pane first: the coordinates then show in the toolbar, which may wrap and move the stage
-  await page.locator('.bd2-pane').nth(i).hover();
-  await page.waitForTimeout(350);
-  const pt = await page.evaluate(([mx, my, n]) => {
-    const p = document.querySelectorAll('.bd2-pane')[n].getBoundingClientRect();
-    const [cx, cy, s] = document.querySelector('.stage-wrap').dataset.view.split(',').map(Number);
-    const flip = document.querySelector('.seg[aria-label="Board view"] [aria-selected="true"]')?.dataset.mode === 'bottom' ? -1 : 1;
-    return [p.left + p.width / 2 + flip * (mx - cx) * s, p.top + p.height / 2 - (-my - cy) * s];
-  }, [x, y, i]);
-  await page.mouse.click(...pt);
+  await page.mouse.click(...await spot(x, y, i));
   await page.waitForTimeout(400);
 }
+/** The point of the window where a point of the board or sheet is, in pane `i`. */
+async function spot(x, y, i = 0) {
+  // over the pane first: over a sheet the coordinates then show in the toolbar, which may wrap and move the stage
+  await page.locator('.bd2-pane').nth(i).hover();
+  await page.waitForTimeout(350);
+  return page.evaluate(([mx, my, n]) => {
+    const p = document.querySelectorAll('.bd2-pane')[n].getBoundingClientRect();
+    const [cx, cy, s] = document.querySelector('.stage-wrap').dataset.view.split(',').map(Number);
+    const flip = document.querySelector('.seg[aria-label="Board side"] [aria-selected="true"]')?.dataset.mode === 'bottom' ? -1 : 1;
+    return [p.left + p.width / 2 + flip * (mx - cx) * s, p.top + p.height / 2 - (-my - cy) * s];
+  }, [x, y, i]);
+}
+const pick = async (label, m) => { await page.locator(`.seg[aria-label="${label}"] [data-mode="${m}"]`).click(); await settle(page); };
+const on = (label) => page.locator(`.seg[aria-label="${label}"] [aria-selected="true"]`).evaluateAll((bs) => bs.map((b) => b.textContent).join());
 const boxes = () => page.locator('.bd2-pane').evaluateAll((ps) => ps.map((p) => p.querySelectorAll('.focus-box').length));
 /** Per pane "d" for its dimmed pictures (one, or one per layer without WebGL2) and "-" for what stands out. */
 const dims = () => page.locator('.bd2-pane').evaluateAll((ps) => ps.map((p) => [...p.querySelectorAll('.bd2-slot')].map((s) => (s.classList.contains('dimmed') ? 'd' : '-')).join('').replace(/d+/g, 'd')));
@@ -150,14 +160,14 @@ await part('find', async () => {
   check(/C2 is only in head\./.test(await bar()), 'C2 in base: why nothing is shown');
   await version('both');
   await find('r10');
-  same([await page.locator('.seg[aria-label="Board view"] [aria-selected="true"]').textContent(), await boxes()], ['Bottom', [1, 1]], 'R10 is on the bottom: the board is turned');
+  same([await on('Board side'), await boxes()], ['Bottom', [1, 1]], 'R10 is on the bottom: the board is turned');
   await find('/led');
   same(q().get('net'), '/LED', 'a net on the bottom');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
   same([await boxes(), q().get('part'), await bar()], [[0, 0], null, null], 'Escape clears the selection');
 
-  await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
+  await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await page.keyboard.press('f');
   await settle(page);
   await clickAt(110, 88); // the track from J1 to U1
@@ -169,7 +179,7 @@ await part('find', async () => {
   await clickAt(115, 100);
   same([q().get('part'), q().get('net')], [null, null], 'a click on bare board clears');
   await find('gnd'); // on the bottom only, but for J1's pins
-  await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
+  await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await settle(page);
   check(await drawn(BLUE, 1) > 100, 'copper on the other side, in the other colour');
   for (const [m, want] of [['diff', ['d-']], ['onion', ['d-d-']], ['swipe', ['d-d-']]]) {
@@ -177,10 +187,11 @@ await part('find', async () => {
     await settle(page);
     same(await dims(), want, `the net stands out in ${m}`);
   }
+  await page.keyboard.press('v');
   await page.locator('.layer-name', { hasText: /^F\.Cu$/ }).click();
   await settle(page);
   check(/GND has no copper on Edge|GND \d+ pins/.test(await bar()), 'one layer: the net stays selected');
-  await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
+  await page.locator('.seg[aria-label="Board view"] [data-mode="real"]').click();
   await page.locator('.seg[aria-label="Compare mode"] [data-mode="side"]').click();
   await settle(page);
 
@@ -250,7 +261,7 @@ await part('names', async () => {
 
   await version('both');
   await find('/data');
-  await page.locator('.seg[aria-label="Board view"] [data-mode="top"]').click();
+  await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await settle(page);
   same([await drawn(AMBER), await drawn(AMBER, 1) > 100], [0, true], 'a renamed net: its new name in head only');
   await find('/sda');
@@ -306,6 +317,220 @@ await part('names', async () => {
   same([await mask.isEnabled(), await page.locator('button[data-toggle="paste"]').isEnabled()], [false, false], '3D: not on the GLB\'s board, which has none (nor paste)');
   await page.locator('.kp3d-board-source button', { hasText: 'Fab' }).click();
   same(await mask.isEnabled(), true, '3D: and again on the board from the gerbers');
+});
+
+await part('views', async () => {
+  const S = '#/p/stacked';
+  const gl = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'));
+  /** What pane i shows at a point of the board, its pictures over each other: [r, g, b, a]. */
+  const colour = async (x, y, i = 0) => {
+    await page.mouse.move(2, 2);
+    const [px, py] = await spot(x, y, i);
+    await page.mouse.move(2, 2);
+    return page.evaluate(([cx, cy, n]) => {
+      const c = document.createElement('canvas'); c.width = 1; c.height = 1;
+      const g = c.getContext('2d');
+      for (const s of document.querySelectorAll('.bd2-pane')[n].querySelectorAll('.bd2-slot canvas')) {
+        const r = s.getBoundingClientRect();
+        const flip = new DOMMatrix(getComputedStyle(s).transform).a < 0;
+        const u = (cx - r.left) / r.width; const v = (cy - r.top) / r.height;
+        if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
+        g.drawImage(s, (flip ? 1 - u : u) * s.width, v * s.height, 1, 1, 0, 0, 1, 1);
+      }
+      return [...g.getImageData(0, 0, 1, 1).data];
+    }, [px, py, i]);
+  };
+  /** Look at 5 mm of the board around a point. */
+  const near = async (x, y) => {
+    await page.evaluate((z) => { const [h, s] = location.hash.split('?'); const u = new URLSearchParams(s); u.set('z', z); location.hash = `${h}?${decodeURIComponent(u)}`; }, `${x},${y},5`);
+    await settle(page); await page.waitForTimeout(400);
+  };
+  const far = (p, r) => Math.abs(p[0] - r[0]) + Math.abs(p[1] - r[1]) + Math.abs(p[2] - r[2]);
+  const menu = () => page.locator('.layer-panel').isVisible();
+  const ticked = () => page.locator('.layer-list input:checked').evaluateAll((l) => l.map((c) => c.closest('.layer-row').dataset.layer));
+
+  // older addresses
+  await open(`${S}/layout?view=bottom&mode=side`);
+  same([await on('Board view'), await on('Board side'), await menu(), q().get('view'), q().get('side')], ['Real', 'Bottom', false, 'real', 'bottom'], 'view=bottom is Real from below, without a layer menu');
+  same(await page.locator('.seg[aria-label="Board view"] .seg-btn').allTextContents(), ['Real', 'Layers'], 'two views');
+  await open(`${S}/layout/In1.Cu?view=top&mode=side`);
+  same([await on('Board view'), await on('Board side'), await menu(), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'Top', true, 'In1.Cu'], 'a layer in the address is that layer in Layers');
+  await open(`${S}/layout?view=layers&mode=side`);
+  same([await on('Board view'), await on('Board side'), await on('Layer look')], ['Layers', 'Top', 'Opaque'], 'view=layers is seen from the top');
+  if (!gl) { console.log(`select (${a.browser}): no WebGL2 here, pictures of the views not tried`); return; }
+
+  // opaque: what is in front hides what is behind; from below it is the bottom. A via's rim is on every layer.
+  const red = [199, 51, 51]; const blue = [77, 128, 196]; const rim = [112.22, 96];
+  await near(112, 96);
+  const top = await colour(...rim);
+  check(far(top, red) < 60 && top[3] === 255, `opaque from the top: F.Cu in front: ${top}`);
+  await pick('Board side', 'bottom');
+  const bottom = await colour(...rim);
+  check(far(bottom, blue) < 60 && bottom[3] === 255, `opaque from below: B.Cu in front: ${bottom}`);
+  await pick('Layer look', 'xray');
+  const through = await colour(...rim);
+  check(far(through, blue) > 60 && far(through, red) > 60, `X-ray: every layer shows through: ${through}`);
+  await near(110, 89);
+  const zone = await colour(110, 89);
+  check(zone[3] > 60 && zone[3] < 230, `X-ray: a layer alone is see-through: ${zone}`);
+  same([q().get('look'), q().get('side'), q().get('on')], ['xray', 'bottom', null], 'look and side are in the address, the usual layers are not');
+  await page.locator('#ly-In1_Cu').uncheck();
+  await settle(page);
+  same((await colour(110, 89))[3], 0, 'an unticked layer is gone');
+  check(q().get('on')?.split(',').includes('In2.Cu') && !q().get('on').split(',').includes('In1.Cu'), `the ticked layers are in the address: ${q().get('on')}`);
+  await shot('views-xray');
+  const before = [page.url(), await ticked()];
+  await page.reload(); await settle(page);
+  same([page.url(), await ticked(), await on('Layer look'), await on('Board side')], [...before, 'X-ray', 'Bottom'], 'a reload brings all of it back');
+  await page.locator('.presets button', { hasText: /^All$/ }).click(); await settle(page);
+  same(q().get('on'), 'all', 'every layer');
+
+  // from below both views are mirrored, clicks follow
+  for (const v of ['layers', 'real']) {
+    await pick('Board view', v);
+    await near(146, 100);
+    await clickAt(146, 100);
+    same(q().get('part'), 'R10', `${v} from below: a click finds the part where one sees it`);
+    await page.keyboard.press('Escape');
+  }
+  // the pointer says what a click would select
+  const tip = async (x, y) => { await page.mouse.move(...await spot(x, y)); await page.waitForTimeout(700); return page.locator('.hover-tip').evaluate((t) => (t.hidden ? null : t.textContent)); };
+  await page.keyboard.press('s'); await page.keyboard.press('f'); await settle(page);
+  same(await on('Board side'), 'Top', 'key s: the other side');
+  same([await tip(108, 96), await page.locator('.bd2-overlay .hover-line').count()], ['Track · net /THROUGH · F.Cu · 0.25 mm', 1], 'the pointer over a track');
+  same(await tip(112.8, 78), 'Pad R1.2 · net /STEPS', 'over a pad');
+  same(await tip(112, 78), 'Part R1 · 10k', 'over a part');
+  same(await tip(112.2, 96), 'Via · net /THROUGH', 'over a via');
+  same(await tip(104, 104), null, 'over bare board');
+
+  // Real: parts and solder paste
+  const box = (k) => page.locator(`input[data-show="${k}"]`);
+  same([await box('parts').isChecked(), await box('paste').isChecked(), q().get('show')], [false, false, 'none'], 'the bare board first');
+  const under0 = await colour(146, 100);
+  await near(112, 78);
+  const [body0, pad0] = [await colour(112, 78.3), await colour(111.2, 78)];
+  await box('paste').check(); await settle(page);
+  const pad1 = await colour(111.2, 78);
+  check(far(pad0, pad1) > 40, `solder paste on the pad: ${pad0} -> ${pad1}`);
+  await box('parts').check();
+  await page.waitForFunction(() => !document.querySelector('.loading-parts') && document.querySelectorAll('.bd2-pane')[0].querySelectorAll('.bd2-slot').length > 1);
+  await settle(page);
+  const body1 = await colour(112, 78.3);
+  check(far(body0, body1) > 40, `the part's body on the board: ${body0} -> ${body1}`);
+  await clickAt(112.8, 78.2);
+  same(q().get('part'), 'R1', 'with parts on, a click on a body is the part, not the pad under it');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('f'); await settle(page);
+  same(await colour(146, 100), under0, 'a part on the other side is hidden by the board');
+  check(await page.evaluate(() => { // U9 has no model: its outline
+    const c = [...document.querySelectorAll('.bd2-pane')[0].querySelectorAll('.bd2-slot')].pop().querySelector('canvas');
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 60 && Math.abs(d[i] - 208) + Math.abs(d[i + 1] - 213) + Math.abs(d[i + 2] - 221) < 30) n++;
+    return n;
+  }) > 20, 'a part without a 3D model: its outline');
+  same(await page.locator('.legend .no-model').textContent(), 'Part without a 3D model', 'and what the outline means');
+  await shot('views-real');
+  same(q().get('show'), 'parts,paste', 'both are in the address');
+  await pick('Board side', 'bottom');
+  same([await box('parts').isChecked(), await box('paste').isDisabled()], [true, true], 'from below: parts stay, no solder paste layer there');
+  await pick('Board side', 'top');
+  await pick('Compare mode', 'diff');
+  same([await box('parts').isDisabled(), await page.locator('.bd2-label').first().textContent(), await page.locator('.layer-note').textContent()],
+    [true, 'diff: top', 'The top is identical in base and head: the diff shows no changes.'], 'Diff compares the side, without parts');
+  await pick('Compare mode', 'side');
+  await box('parts').uncheck(); await box('paste').uncheck();
+
+  // a jump finds the view, the side and the layer
+  await page.locator('.change').first().click(); await settle(page);
+  same([await on('Board view'), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'In2.Cu'], 'a change on an inner layer: that layer');
+  // the addresses the other tabs link to
+  const go = async (rest) => {
+    await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page);
+    return [await on('Board view'), await on('Board side'), await page.locator('.layer-row.focus').evaluateAll((r) => r.map((x) => x.dataset.layer).join())];
+  };
+  const middle = () => page.locator('.stage-wrap').getAttribute('data-view').then((v) => v.split(',').slice(0, 2).map((n) => Math.round(Math.abs(n))));
+  same([await go('?at=140,92.5&view=bottom'), await middle()], [['Real', 'Bottom', ''], [140, 93]], 'a finding on the bottom');
+  same([await go('?at=109,96&view=top'), await middle()], [['Real', 'Top', ''], [109, 96]], 'a finding on the top');
+  same([(await go('/In2.Cu?at=134,96')), await middle()], [['Layers', 'Top', 'In2.Cu'], [134, 96]], 'a finding on an inner layer');
+  same([(await go('/In1.Cu?net=/STEPS'))[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
+  await page.keyboard.press('Escape');
+  await tab('pcba3d'); // from another tab: the part's side is turned up
+  same([(await go('?part=R10')).slice(0, 2), await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
+  same([(await go('?at=140,92.5&view=bottom&ver=base')).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
+  await version('both');
+  await go('/In2.Cu?side=bottom');
+  await find('r1');
+  same(await on('Board side'), 'Bottom', 'one layer on show: a part does not turn it');
+  await page.locator('.layer-row.focus .layer-name').click(); await settle(page);
+  same([await page.locator('.layer-row.focus').count(), q().get('part')], [0, 'R1'], 'the layer again: the ticked ones');
+
+  // Diff in Real: all that differs on the side
+  await open(`${P}/layout?view=real&side=top&mode=diff`);
+  check(/top: [1-9]\d* changed areas/.test(await page.locator('.legend').textContent()), `demo_board from the top: ${await page.locator('.legend').textContent()}`);
+  await shot('views-diff');
+});
+
+/** Pixels of the 3D view near each of these colours. */
+const in3d = (...colours) => page.evaluate((list) => {
+  const src = document.querySelector('.kp3d-canvas');
+  const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+  const g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  return list.map(([r, gr, b]) => { let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - gr) + Math.abs(d[i + 2] - b) < 24) n++; return n; });
+}, colours);
+
+await part('xray', async () => {
+  if (!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) { console.log(`select (${a.browser}): no WebGL2 here, X-ray not tried`); return; }
+  const LAYER = { 'F.Cu': [255, 65, 65], 'In1.Cu': [164, 255, 164], 'In2.Cu': [255, 154, 53], 'B.Cu': [99, 166, 255] };
+  const seen = async () => (await in3d(...Object.values(LAYER))).map((n) => n > 20);
+  const legend = () => page.locator('.kp3d-legend.xray').evaluate((e) => (getComputedStyle(e).display === 'none' ? null : [...e.querySelectorAll('[data-layer]')].map((x) => x.textContent)));
+  const button = page.locator('.selection-bar [data-xray]');
+  const picture = () => page.evaluate(() => document.querySelector('.kp3d-canvas').toDataURL());
+  await open('#/p/stacked/pcba3d?ver=head');
+  same(await button.count(), 0, 'no net selected: nothing to look at');
+  await find('/steps');
+  await page.waitForTimeout(500);
+  check(/Also on inner layers In1\.Cu, In2\.Cu\./.test(await bar()), `the net goes on inside the board: ${await bar()}`);
+  same([await legend(), (await seen()).slice(1, 3)], [null, [false, false]], 'the board as it is');
+  const solid = await picture();
+  await button.click();
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/STEPS');
+  await page.waitForTimeout(500);
+  same([await legend(), await seen()], [['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], [true, true, true, true]], 'X-ray: the net on its four layers, each in its colour');
+  same([await button.getAttribute('aria-pressed'), q().get('xray'), /Also on/.test(await bar())], ['true', '1', false], 'the switch and the address');
+  check(!/evenly spaced/.test(await page.locator('.kp3d-legend.xray').textContent()), 'heights from the stackup');
+  await shot('xray');
+  // a click on the net's own copper, inside the board, keeps it
+  const at = await page.evaluate(([r, g, b]) => {
+    const src = document.querySelector('.kp3d-canvas'); const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+    const x = c.getContext('2d'); x.drawImage(src, 0, 0); const d = x.getImageData(0, 0, c.width, c.height).data; const hits = [];
+    for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - g) + Math.abs(d[i + 2] - b) < 24) hits.push(i / 4);
+    const m = hits[Math.floor(hits.length / 2)]; const box = src.getBoundingClientRect();
+    return [box.left + ((m % c.width) + 0.5) * box.width / c.width, box.top + (Math.floor(m / c.width) + 0.5) * box.height / c.height];
+  }, LAYER['In1.Cu']);
+  await page.mouse.move(...at); await page.waitForTimeout(400);
+  same(await page.locator('.kp3d-tip').innerText(), 'In1.Cu', 'the pointer over inner copper names its layer');
+  await page.mouse.click(...at); await page.waitForTimeout(400);
+  same(q().get('net'), '/STEPS', 'a click on it keeps the net');
+  await page.mouse.move(2, 2);
+  await page.keyboard.press('x'); await page.waitForTimeout(700);
+  same([await legend(), q().get('xray'), await picture() === solid], [null, null, true], 'off (key x): the board as it was, to the pixel');
+
+  await page.keyboard.press('x');
+  await find('/through');
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/THROUGH');
+  same(await legend(), ['F.Cu', 'In1.Cu vias only', 'In2.Cu', 'B.Cu vias only'], 'the next net too; where it only passes through is said');
+  await version('both');
+  await page.waitForTimeout(400);
+  check(/Layers evenly spaced: the board file has no stackup\./.test(await page.locator('.kp3d-legend.xray').textContent()), 'base has no stackup: said');
+  same(await page.locator('.kp3d-legend.xray').count(), 1, 'one legend for both');
+  await page.locator('.selection-bar button', { hasText: 'Clear' }).click();
+  await page.waitForTimeout(400);
+  same([await legend(), await button.count(), q().get('xray')], [null, 0, null], 'cleared: the board is back');
+  await page.goto('about:blank');
+  await page.goto(`${base}#/p/stacked/pcba3d?ver=head&net=/STEPS&xray=1`); await settle(page);
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray')?.dataset.net === '/STEPS');
+  same(await seen(), [true, true, true, true], 'a link opens on it');
 });
 
 await part('3d', async () => {

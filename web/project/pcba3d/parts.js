@@ -15,6 +15,7 @@ const FAR = 1000;   // mm: the camera's distance; the picture has no perspective
  *   draw(ctx, job, version, face)   paint the parts on `face` ('top' | 'bottom') of a version into a view2d
  *                                   tile: ctx in mm (y up), job {rect, width, height}
  *   at(version, face, x, y)         the reference of the part whose body is there, or null
+ *   outlines(version, face)         how many parts are drawn as an outline: their model is missing
  *   dispose()
  */
 export async function createPartsPicture(project, baseUrl) {
@@ -100,6 +101,7 @@ export async function createPartsPicture(project, baseUrl) {
       const key = raycaster.intersectObjects(s.meshes, false)[0]?.object.userData.ref;
       return key ? sideRef(byKey.get(key), k) : null;
     },
+    outlines: (k, face) => (sides[k] ? without(k, face).length : 0),
     dispose() {
       for (const s of Object.values(sides)) if (s) disposeObject(s.root);
       sheet.geometry.dispose(); sheet.material.dispose();

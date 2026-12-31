@@ -225,7 +225,7 @@ export function createChecksView(project, container, ctx) {
       if (!Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)) return typeof r.sheet === 'string' ? r.sheet : '';
       const at = `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
       const href = kind === 'drc'
-        ? formatHash({ slug: project.slug, tab: 'layout', ...boardSpot(r, project), params: { ...boardSpot(r, project).params, at } })
+        ? formatHash({ slug: project.slug, tab: 'layout', params: { at } })
         : formatHash({ slug: project.slug, tab: 'schematic', item: typeof r.sheet === 'string' ? r.sheet : null, params: {} });
       return el('a', { href, title: 'Show on the board / sheet' }, `(${p[0].toFixed(2)}, ${p[1].toFixed(2)})`, typeof r.sheet === 'string' ? ` ${r.sheet}` : '');
     };
@@ -255,22 +255,6 @@ export function createChecksView(project, container, ctx) {
 
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
 const box4 = (b) => Array.isArray(b) && b.length === 4 && b.every(num) && b[2] > 0 && b[3] > 0;
-
-/** Where on the board a DRC violation is, by its first item that says so ("Track [GND] on B.Cu", "Footprint R5"):
- * {params: {side}}, on an inner layer {item: that layer}, {} when nothing says it. */
-export function boardSpot(r, project) {
-  const comps = arr(obj(project?.pcba3d)?.components);
-  for (const text of [...arr(r?.items), r?.description]) {
-    if (typeof text !== 'string') continue;
-    const layer = /\bon ([FB]|In\d+)\.([A-Za-z]+)/.exec(text);
-    if (layer?.[1].startsWith('In') && arr(obj(project?.pcb)?.layers).some((l) => l?.id === `${layer[1]}.Cu`)) return { item: `${layer[1]}.Cu` };
-    if (layer && !layer[1].startsWith('In')) return { params: { side: layer[1] === 'B' ? 'bottom' : 'top' } };
-    const ref = /^Footprint (\S+)/.exec(text)?.[1];
-    const part = ref && comps.map((c) => obj(c?.[r.status === 'fixed' ? 'base' : 'head'])).find((s, i) => s && (s.ref ?? comps[i].ref) === ref);
-    if (part) return { params: { side: part.side === 'bottom' ? 'bottom' : 'top' } };
-  }
-  return {};
-}
 
 /** Link to a spot on a schematic sheet: #/p/<slug>/schematic/<sheet>?at=x,y,w,h (or x,y). */
 export function sheetSpotHash(slug, sheet, bboxMm, posMm) {
