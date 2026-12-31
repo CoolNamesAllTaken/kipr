@@ -59,10 +59,10 @@ jobs:
         run: python -m pytest tests/project/test_impedance.py -q -rs
       - name: 3D file:// bundle is fresh
         run: node web/project/pcba3d/build_offline.mjs --check
-      - name: Viewer, site and report (tests/web-project/run_all.sh)
+      - name: Viewer over http, site and report (tests/web-project/run_all.sh)
         env:
           SHOTS: ${{ runner.temp }}/shots/web-project
-        run: bash tests/web-project/run_all.sh
+        run: bash tests/web-project/run_all.sh --part served
       - name: 3D module (tests/web-3d/run.sh --browser)
         env:
           PYTHON: python
@@ -74,6 +74,38 @@ jobs:
           path: |
             ${{ runner.temp }}/shots
             tests/web-3d/out/shots
+          retention-days: 7
+          if-no-files-found: ignore
+
+  viewer-file:
+    # the other half of the viewer's browser tests, beside `unit`: together they take longer than a job may
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends fonts-dejavu-core libcairo2
+          python -m pip install -q -e ".[test]"
+          (cd tests/web-project && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+      - name: Viewer from disk and as one file, hostile data (tests/web-project/run_all.sh)
+        env:
+          SHOTS: ${{ runner.temp }}/shots/web-project
+        run: bash tests/web-project/run_all.sh --part file
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: project-viewer-file-screenshots
+          path: ${{ runner.temp }}/shots
           retention-days: 7
           if-no-files-found: ignore
 
