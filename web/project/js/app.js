@@ -10,7 +10,7 @@ import { boxesFromParams, boxesParam, onBoxes } from './boxes.js';
 import { smartFromParams, smartParam, onSmart, sheetsChanged, smartOn } from './smart.js';
 import { mergeParams, rememberRoute, routeFor } from './viewstate.js';
 import { onlyVersion, versionOf, cycleVersion, versionFromParams, versionParam, onVersion } from './version.js';
-import { selection, select, selectionKey, askMove, selectionFromParams, selectionParams, onSelection } from './selection.js';
+import { selection, select, selectionKey, askMove, takeMove, selectionFromParams, selectionParams, onSelection } from './selection.js';
 import { maskFromParams, maskParam, onMask } from './mask.js';
 import { createVersionBar, createFinder, createSelectionBar } from './finder.js';
 import { createBomView, createNetlistView } from './tables.js';
@@ -251,7 +251,8 @@ function route() {
   state.project = p;
   // a tab opened with a selection it has not shown yet goes to it, unless the link says what to show
   if (p && selection()) {
-    if (state.movedTo.get(key) !== selectionKey() && !r.params.at && !(first && r.params.z)) askMove(); // at= is never remembered: it is a link's
+    if (r.params.at) takeMove(); // a link to a spot goes there, not to the selection (at= is never remembered); a table's tab leaves the request untaken
+    else if (state.movedTo.get(key) !== selectionKey() && !(first && r.params.z)) askMove();
     state.movedTo.set(key, selectionKey());
   }
   renderList();

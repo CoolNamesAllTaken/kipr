@@ -288,7 +288,7 @@ await part('changes', async () => {
   await shot('changes');
   await open(`${P}/schematic/root%2Fpower`);
   const note = page.locator('ol.change-list > li', { hasText: 'Revision history' });
-  same([await note.locator('.change .say-row').count(), (await note.locator('.say-row').first().innerText()).replace(/\s+/g, ' ')], [8, '− Rev A: first board'], 'an edited text: its changed lines');
+  same([await note.locator('.change .say-row').count(), (await note.locator('.say-row').first().innerText()).replace(/\s+/g, ' ')], [8, '−Rev A: first board'], 'an edited text: its changed lines');
   same((await note.locator('summary').textContent()), 'Show 7 more lines', 'and the others behind a click');
   await note.locator('summary').click();
   check(/3 more changed lines are not in this review/.test(await line(note)), 'what the review left out is said');
