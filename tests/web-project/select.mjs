@@ -38,6 +38,11 @@ page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${
 
 const P = '#/p/demo_board';
 const q = () => new URLSearchParams(page.url().split('?')[1] || '');
+/** [x, y, width] of the zoom in the address, once it is there: it is written when the view has settled. */
+const spot = async () => {
+  for (const end = Date.now() + 10000; Date.now() < end && !q().get('z'); await page.waitForTimeout(100));
+  return (q().get('z') || '').split(',').map(Number);
+};
 const open = async (hash) => { await page.goto('about:blank'); await page.goto(base + hash); await settle(page); };
 const tab = async (t) => { await page.locator(`.tabs .tab[data-tab="${t}"]`).click(); await settle(page); };
 const version = async (v) => { await page.locator(`.version-bar [data-version="${v}"]`).click(); await settle(page); };
@@ -218,7 +223,7 @@ await part('find', async () => {
   await tab('bom');
   await page.locator('.pick', { hasText: /^R2$/ }).first().click();
   await settle(page);
-  check(/Part R2/.test(await bar()) && /\/layout/.test(page.url()) && q().get('part') === 'R2' && q().get('z'), `a part picked in the BOM is shown on the board: ${page.url()}`);
+  check(/Part R2/.test(await bar()) && /\/layout/.test(page.url()) && q().get('part') === 'R2' && (await spot())[2] > 0, `a part picked in the BOM is shown on the board: ${page.url()}`);
   await page.goBack();
   await settle(page);
   check(/\/bom/.test(page.url()), 'and back to the BOM');
@@ -231,14 +236,16 @@ await part('findings', async () => {
   await open(`${P}/checks`);
   const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
   const side = () => page.locator('.seg[aria-label="Board view"] [aria-selected="true"]').textContent();
-  check(/^7 new findings 1 ERC, 2 DRC, 2 Grid, 2 Impedance/.test(await text('.findings-new')), `new ones first: ${(await text('.findings-new')).slice(0, 80)}`);
+  check(/^7 new or worse findings 1 ERC, 2 DRC, 2 Grid, 2 Impedance/.test(await text('.findings-new')), `new ones first: ${(await text('.findings-new')).slice(0, 80)}`);
   same(await page.locator('.tabs .tab[data-tab="checks"] .tab-count').textContent(), '7', 'the tab counts the new ones');
   same([await text('.findings-existing summary'), await page.locator('.findings-existing').getAttribute('open')], ['3 existing findings 1 ERC, 2 DRC', null], 'existing ones are folded');
+  check(/Worse, in base: warning, actual 0.18 mm/.test(await text('.findings-new tr:has-text("Clearance")')), 'a worse one is among them, with what base said');
+  check(/sheet Sensors or Connectors \(same file\)/.test(await text('.findings-new tr:has-text("Pin not connected")')), 'a file used by two sheets: both named');
   await shot('findings');
   await page.locator('.findings-new tr', { hasText: 'Pin not connected' }).locator('a').click();
   await settle(page);
   check(/schematic\/root%2Fsensors/.test(page.url()) && await page.locator('svg.bd2-overlay .hl').count(), `ERC: the sheet it is on, zoomed: ${page.url()}`);
-  const z = (q().get('z') || '').split(',').map(Number);
+  const z = await spot();
   check(Math.hypot(z[0] - 85, z[1] - 72) < 3 && z[2] < 60, `ERC: the spot: ${z}`);
   await tab('checks');
   await page.locator('.findings-existing summary').click();
@@ -250,7 +257,7 @@ await part('findings', async () => {
   await page.locator('.findings-existing tr', { hasText: 'Track width' }).locator('a').click();
   await settle(page);
   same([await side(), q().get('view')], ['Bottom', 'bottom'], 'DRC on the bottom opens the bottom');
-  const at = (q().get('z') || '').split(',').map(Number);
+  const at = await spot();
   check(Math.hypot(at[0] - 106, at[1] - 95) < 3, `DRC: the spot: ${at}`);
   await tab('checks');
   await page.locator('.findings-new tr', { hasText: 'Silkscreen overlap' }).locator('a').click();
@@ -260,7 +267,7 @@ await part('findings', async () => {
   await tab('checks');
   await page.locator('.findings-new tr', { hasText: 'Clearance' }).locator('a').click();
   await settle(page);
-  const near = (q().get('z') || '').split(',').map(Number);
+  const near = await spot();
   check(Math.hypot(near[0] - 135.3, near[1] - 91.6) < 3, `a finding wins over the selected part: ${near}`);
   await page.keyboard.press('Escape');
   await tab('checks');

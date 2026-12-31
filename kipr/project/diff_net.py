@@ -120,10 +120,11 @@ def parse_report(text: str, kind: str) -> list[dict]:
 
     def add(v, sheet=None, category="violation"):
         items = _items(v)
-        pos = next((i["pos"] for i in items if i["pos"] and i["pos"][0] is not None), None)
+        first = next((i for i in items if i["pos"] and i["pos"][0] is not None), None)
+        pos = first and first["pos"]
         out.append({"severity": v.get("severity", "error"), "type": v.get("type", ""),
                     "description": v.get("description", ""), "items": [i["description"] for i in items],
-                    "uuids": [i["uuid"] for i in items if isinstance(i.get("uuid"), str) and i["uuid"]],
+                    "uuids": [i["uuid"] for i in items if isinstance(i.get("uuid"), str) and i["uuid"].strip("0-")],
                     "pos_mm": [round(pos[0], 4), round(pos[1], 4)] if pos else None, "sheet": sheet,
                     "category": category})
 
@@ -131,8 +132,6 @@ def parse_report(text: str, kind: str) -> list[dict]:
         for sh in data.get("sheets", []) or []:
             for v in sh.get("violations", []) or []:
                 add(v, sheet=sh.get("path"))
-                if isinstance(sh.get("uuid_path"), str):
-                    out[-1]["sheet_uuids"] = sh["uuid_path"]  # for locate_erc(), which takes it out again
     else:
         for key, cat in (("violations", "violation"), ("unconnected_items", "unconnected"),
                          ("schematic_parity", "parity")):
@@ -157,17 +156,17 @@ def fix_erc_scale(violations: list[dict], page_max_mm: float) -> bool:
     return False
 
 
-_NUM = re.compile(r"-?\d+(\.\d+)?")
+_LENGTH = re.compile(r"\b(length|priority|area) -?[\d.]+")
 
 
 def _norm(s: str) -> str:
-    """Item descriptions contain lengths/coordinates that change with small edits."""
-    return _NUM.sub("#", s) if re.search(r"\d\.\d", s) else s
+    """An item's description without the figures that every small edit changes (a track's length, a zone's priority)."""
+    return _LENGTH.sub(r"\1 #", s)
 
 
-# KiCad's item descriptions: "Pad 1 [GND] of R16 on B.Cu", "Footprint R16", "Reference field of R16", "Via [GND] on F.Cu - B.Cu"
-_ON = re.compile(r"\bon (.+?)(?:, length .*)?$")
-_OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on |$)")
+# KiCad's item descriptions: "Pad 1 [GND] of R7 on B.Cu", "Footprint R7", "Reference field of R7", "Via [GND] on F.Cu - B.Cu"
+_ON = re.compile(r"\bon ([^,]+?)(?:, (?:length|priority) .*)?$")
+_OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on | \(|$)|^Symbol (\S+)")
 
 
 def locate_drc(violations: list[dict], board) -> None:
@@ -197,25 +196,53 @@ def locate_drc(violations: list[dict], board) -> None:
                     v["side"] = "top" if layer[0] == "F" else "bottom"
                 break
             own = _OWNER.search(text)
-            side = sides.get(own.group(1)) if own and own.group(1) not in twice and not re.match(r"(PTH|NPTH|Through)", text) else None
+            ref = own and (own.group(1) or own.group(2))
+            side = sides.get(ref) if ref and ref not in twice and not re.match(r"(PTH|NPTH|Through)", text) else None
             if side in ("top", "bottom"):
                 v["side"] = side
                 break
 
 
+def sheet_uuids(sheets) -> dict[str, list[str]]:
+    """{uuid of anything drawn on a sheet: the ids of the sheets it is on}: several for a file used more than once."""
+    of_file: dict[int, set[str]] = {}
+    out: dict[str, list[str]] = defaultdict(list)
+    for s in sheets:
+        if s.node is None:
+            continue
+        if id(s.node) not in of_file:
+            of_file[id(s.node)] = {str(n.arg(0)) for n in s.node.walk() if n.name == "uuid" and n.arg(0)}
+        for u in of_file[id(s.node)]:
+            out[u].append(s.id)
+    return out
+
+
 def locate_erc(violations: list[dict], sheets) -> None:
-    """Add `sheet_id`, the viewer's id of the sheet a violation is on (KiCad: "/power/", the viewer: "root/power"),
-    by the sheet's uuids, else by its name when only one sheet has it."""
-    by_uuid = {s.path.strip("/"): s.id for s in sheets if s.path.strip("/")}
+    """Add `sheet_id`, the viewer's id of the sheet a violation is on, and `sheet_ids` when its file is used by
+    several sheets and KiCad does not say which one is meant.
+
+    KiCad 10.0 lists nearly every violation under "/", whatever sheet it is on, so its path is only believed when it
+    names a sub-sheet that the item can be on. The item's uuid says in which file it is drawn. Nothing is added when
+    neither tells: no sheet is better than a wrong one."""
+    drawn = sheet_uuids(sheets)
     by_name: dict = {}
     for s in sheets:
         by_name.setdefault("/" + "".join(f"{n}/" for n in s.names[1:]), []).append(s.id)
+    seen: dict = {}
     for v in violations:
-        found = by_uuid.get((v.pop("sheet_uuids", None) or "").strip("/"))
-        same = by_name.get(v["sheet"] or "", [])
-        found = found or (same[0] if len(same) == 1 else None)
-        if found:
-            v["sheet_id"] = found
+        on = next((drawn[u] for u in v["uuids"] if u in drawn), [])  # the first item is the one with the position
+        said = by_name.get(v["sheet"] or "", []) if v["sheet"] != "/" else []
+        if len(said) == 1 and (not on or said[0] in on):
+            v["sheet_id"] = said[0]
+        elif len(on) == 1 or (not on and len(sheets) == 1):
+            v["sheet_id"] = on[0] if on else sheets[0].id
+        elif on:
+            seen.setdefault((tuple(v["uuids"]), v["type"], v["description"]), []).append((v, on))
+    for same in seen.values():  # a finding reported once for each sheet of its file: one each, else any and the others named
+        for k, (v, on) in enumerate(same):
+            v["sheet_id"] = on[k % len(on)]
+            if len(same) < len(on):
+                v["sheet_ids"] = on
 
 
 MAX_LISTED = 500  # findings that are listed of the ones the PR did not add
@@ -223,7 +250,7 @@ SEVERITIES = ("error", "warning", "info", "exclusion")
 
 
 def _by_severity(vs: list[dict]) -> list[dict]:
-    return sorted(vs, key=lambda v: SEVERITIES.index(v["severity"]) if v["severity"] in SEVERITIES else 9)
+    return sorted(vs, key=_rank)
 
 
 def not_compared(head: list[dict]) -> dict:
@@ -232,8 +259,58 @@ def not_compared(head: list[dict]) -> dict:
             "unsorted": _by_severity(head)[:MAX_LISTED]}
 
 
-def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2.0):
-    """Match violations by type + items (+ position within `tol` mm), then by type + position."""
+_FIGURE = re.compile(r"\bactual (-?\d+(?:\.\d+)?) ?([^\s;,)]*)")
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def _figure(v: dict):
+    """(how far the actual value is from the limit, unit, the words around) of "... minimum 0.2000 mm; actual 0.1500 mm",
+    None when the description has no such pair of figures, or several."""
+    m = _FIGURE.findall(v["description"])
+    if len(m) != 1:
+        return None
+    before = v["description"].split("actual", 1)[0]
+    limits = _NUMBER.findall(re.sub(r"'[^']*'", "", before))
+    if not limits:
+        return None
+    return abs(float(limits[-1]) - float(m[0][0])), m[0][1], _NUMBER.sub("#", v["description"])
+
+
+def _rank(v: dict) -> int:
+    return SEVERITIES.index(v["severity"]) if v["severity"] in SEVERITIES else len(SEVERITIES)
+
+
+def worse(b: dict, h: dict) -> bool:
+    """Whether the finding `h` in head is worse than the same one in base, or may be: a higher severity, an actual
+    value further from its limit, or a description that says something else and cannot be compared."""
+    if h["severity"] != b["severity"] and (_rank(h) < _rank(b) or _rank(h) == len(SEVERITIES)):
+        return True
+    if b["description"] == h["description"]:
+        return False
+    fb, fh = _figure(b), _figure(h)
+    if fb is None or fh is None or fb[1:] != fh[1:]:
+        return True
+    return fh[0] > fb[0] + 1e-6
+
+
+def _was(b: dict, h: dict) -> str:
+    """What base said of a finding that got worse: "warning", "actual 0.1500 mm", or its whole description."""
+    out = [b["severity"]] if b["severity"] != h["severity"] else []
+    if b["description"] != h["description"]:
+        m = _FIGURE.findall(b["description"])
+        out.append(f"actual {m[0][0]} {m[0][1]}".strip() if len(m) == 1 and _figure(h) else b["description"])
+    return ", ".join(out)
+
+
+def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2.0, base_ids=None, head_ids=None, parts=frozenset()):
+    """Which of head's violations are new, worse than in base, or were there before; and which of base's are gone.
+
+    A violation is the same one when it is about the same items: the same uuids, wherever they are now; or, for
+    items that were drawn again and have new uuids, the same descriptions within `tol` mm, or anywhere when every
+    item is of a part in `parts`, the references that each version has exactly once. `base_ids`, `head_ids`: all
+    uuids of the two versions' files, to tell a new item from one that was there before (without them it isn't
+    asked). Anything less certain is not matched: it is called new, and the old one fixed. One that got worse
+    (`worse`) is among the new ones, with `was`: what base said that is different, and `base`: all of it."""
     base, head = list(base or []), list(head or [])
 
     def dist(a, b):
@@ -241,33 +318,66 @@ def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2
             return 0.0 if a["pos_mm"] == b["pos_mm"] else math.inf
         return math.dist(a["pos_mm"], b["pos_mm"])
 
-    passes = [
-        (lambda v: (v["type"], v["sheet"], tuple(sorted(_norm(i) for i in v["items"])), v["description"]), tol),
-        (lambda v: (v["type"], v["sheet"], tuple(sorted(_norm(i) for i in v["items"]))), math.inf),
-        (lambda v: (v["type"], v["sheet"]), 0.5),
-    ]
+    def texts(v):
+        return tuple(sorted(_norm(i) for i in v["items"]))
+
+    def by_uuid(v):
+        if not v["uuids"]:
+            return None
+        return v["type"], tuple(sorted(v["uuids"])), len(v["items"]), texts(v) if len(v["uuids"]) < len(v["items"]) else None
+
+    def by_text(v):
+        return v["type"], v.get("sheet_id") or v["sheet"], texts(v)
+
+    def by_parts(v):
+        own = [_OWNER.search(i) for i in v["items"]]
+        return by_text(v) if own and all(m and (m.group(1) or m.group(2)) in parts for m in own) else None
+
+    def redrawn(b, h):
+        """Whether the items that differ can be the same things drawn again: the old ones gone, the others new."""
+        if base_ids is None or head_ids is None:
+            return True
+        ub, uh = set(b["uuids"]), set(h["uuids"])
+        return not (ub - uh) & head_ids and not (uh - ub) & base_ids
+
+    def alike(v):
+        return v["severity"], v["description"]
+
+    # the same words first, so that of several alike the unchanged ones find each other
+    passes = [(by_uuid, math.inf, lambda b, h: True), (by_text, tol, redrawn), (by_parts, math.inf, redrawn)]
     rem_b, rem_h = list(range(len(base))), list(range(len(head)))
     same = {}  # head index -> base index
-    for key, max_d in passes:
-        idx = defaultdict(list)
-        for j in rem_h:
-            idx[key(head[j])].append(j)
-        left_b = []
-        taken = set()
-        for i in rem_b:
-            cands = [j for j in idx.get(key(base[i]), []) if j not in taken]
-            best = min(cands, key=lambda j: dist(base[i], head[j]), default=None)
-            if best is not None and dist(base[i], head[best]) <= max_d:
-                taken.add(best)
-                same[best] = i
-            else:
-                left_b.append(i)
-        rem_b, rem_h = left_b, [j for j in rem_h if j not in taken]
-    existing = []
-    for j, i in sorted(same.items()):
-        v = {k: x for k, x in head[j].items() if k != "uuids"}  # nobody looks these up in the files
-        if v["pos_mm"] != base[i]["pos_mm"]:
-            v["base_pos_mm"] = base[i]["pos_mm"]
+    for key, max_d, may in passes:
+        for exact in (True, False):
+            idx = defaultdict(list)
+            for j in rem_h:
+                k = key(head[j])
+                if k is not None:
+                    idx[k, alike(head[j]) if exact else None].append(j)
+            taken = set()
+            left_b = []
+            for i in rem_b:
+                k = key(base[i])
+                cands = [j for j in idx.get((k, alike(base[i]) if exact else None), []) if j not in taken and may(base[i], head[j])] if k is not None else []
+                best = min(cands, key=lambda j: dist(base[i], head[j]), default=None)
+                if best is not None and dist(base[i], head[best]) <= max_d:
+                    taken.add(best)
+                    same[best] = i
+                else:
+                    left_b.append(i)
+            rem_b, rem_h = left_b, [j for j in rem_h if j not in taken]
+    new, existing = [], []
+    for j, v in enumerate(head):
+        if j not in same:
+            new.append(v)
+            continue
+        b = base[same[j]]
+        if worse(b, v):
+            new.append({**v, "was": _was(b, v), "base": {k: b[k] for k in ("severity", "description", "pos_mm")}})
+            continue
+        v = {k: x for k, x in v.items() if k != "uuids"}  # nobody looks these up in the files
+        if v["pos_mm"] != b["pos_mm"]:
+            v["base_pos_mm"] = b["pos_mm"]
         existing.append(v)
-    return {"base_count": len(base), "head_count": len(head), "new": [head[j] for j in rem_h],
+    return {"base_count": len(base), "head_count": len(head), "new": new,
             "fixed": [base[i] for i in rem_b], "compared": True, "existing": _by_severity(existing)[:MAX_LISTED]}

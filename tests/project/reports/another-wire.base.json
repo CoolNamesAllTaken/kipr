@@ -1,0 +1,73 @@
+{
+ "coordinate_units": "mm",
+ "kicad_version": "10.0.7",
+ "source": "complex_hierarchy.kicad_sch",
+ "sheets": [
+  {
+   "path": "/",
+   "uuid_path": "/5b9623a5-6d01-41fc-9865-e1bc779418c8",
+   "violations": [
+    {
+     "description": "Wires not connected to anything",
+     "items": [
+      {
+       "description": "Horizontal Wire, length 5.08 mm",
+       "pos": {
+        "x": 25.4,
+        "y": 25.4
+       },
+       "uuid": "aaaaaaaa-0000-4000-8000-000000000005"
+      }
+     ],
+     "severity": "error",
+     "type": "wire_dangling"
+    },
+    {
+     "description": "Unconnected wire endpoint",
+     "items": [
+      {
+       "description": "Horizontal Wire, length 5.08 mm",
+       "pos": {
+        "x": 25.4,
+        "y": 25.4
+       },
+       "uuid": "aaaaaaaa-0000-4000-8000-000000000005"
+      }
+     ],
+     "severity": "warning",
+     "type": "unconnected_wire_endpoint"
+    },
+    {
+     "description": "Unconnected wire endpoint",
+     "items": [
+      {
+       "description": "Horizontal Wire, length 5.08 mm",
+       "pos": {
+        "x": 25.4,
+        "y": 25.4
+       },
+       "uuid": "aaaaaaaa-0000-4000-8000-000000000005"
+      }
+     ],
+     "severity": "warning",
+     "type": "unconnected_wire_endpoint"
+    }
+   ]
+  },
+  {
+   "path": "/ampli_ht_vertical/",
+   "uuid_path": "/5b9623a5-6d01-41fc-9865-e1bc779418c8/00000000-0000-0000-0000-00004b3a1333",
+   "violations": []
+  },
+  {
+   "path": "/ampli_ht_horizontal/",
+   "uuid_path": "/5b9623a5-6d01-41fc-9865-e1bc779418c8/00000000-0000-0000-0000-00004b3a13a4",
+   "violations": []
+  },
+  {
+   "path": "/status_led/",
+   "uuid_path": "/5b9623a5-6d01-41fc-9865-e1bc779418c8/18a26746-9a0d-50fc-86f6-8e7a51507824",
+   "violations": []
+  }
+ ]
+}

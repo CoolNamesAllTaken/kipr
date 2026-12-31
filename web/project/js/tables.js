@@ -232,6 +232,8 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);
 // parameters, notes) in tooltips.
 const IMP_FLAG = {
   new_violation: ['▲', 'newly out of tolerance', 'bad'],
+  worse_violation: ['▲', 'further out of tolerance than on base', 'bad'],
+  no_result: ['?', 'a result on base, none on head', 'warn'],
   violation: ['⚠', 'out of tolerance (also on base)', 'warn'],
   unsorted_violation: ['⚠', 'out of tolerance (base has no result to compare with)', 'warn'],
   fixed: ['✓', 'back in tolerance', 'ok'],
@@ -287,7 +289,7 @@ export function impedanceCard(z) {
   const method = `${z.method || 'closed-form estimate'}${z.boarddd ? `, boarddd ${z.boarddd}` : ''}. ${field
     ? 'Each Z carries the solver\'s own error estimate (hover a row).' : 'About ±2 % of a field solver inside the models\' validity ranges.'} Fab tolerance is ±10 %. Every track width (and pair gap) is evaluated and weighted by its length; launch stubs, breakouts and short pieces are left out. A review aid, not a sign-off.${z.solver_note ? `\n${z.solver_note}` : ''}`;
   sec.append(el('h3', {}, 'Impedance', ' ', el('span', { class: 'muted imp-method', title: method }, field ? 'field solver' : 'closed-form estimate'), ' ',
-    num(c.new_violations) && c.new_violations ? badge('sev', 'error', 'newly out of tolerance') : num(c.violations) && c.violations ? badge('sev', 'warning') : null, ' ',
+    num(c.new_violations) && c.new_violations ? badge('sev', 'error', 'newly out of tolerance, or worse') : num(c.violations) && c.violations ? badge('sev', 'warning') : null, ' ',
     rows.length ? badge('delta', `${num(c.violations) ? c.violations : 0} / ${num(c.rows) ? c.rows : 0} out of tol.`) : null));
   if (!rows.length) { sec.append(el('p', { class: 'muted' }, 'No net class has an impedance target.')); return sec; }
   const sc = arr(z.stackup_changes).filter(obj);
@@ -318,7 +320,7 @@ export function impedanceCard(z) {
   sec.append(el('div', { class: 'scroll-x' }, el('table', { class: 'grid impedance' },
     el('thead', {}, el('tr', {}, ['', 'Class', 'Layer', 'Str.', 'w/gap mm', 'Z Ω', 'Target', 'Dev.', 'Out mm', ''].map((x) => el('th', { scope: 'col' }, x)))),
     el('tbody', {}, body))),
-  el('p', { class: 'small muted' }, 'w/gap, Z and Dev. are the longest-routed width; Out is the length (any width) out of tolerance. ▲ new violation · ⚠ out of tolerance / check · ≋ stackup change · ↔ width/gap change · * outside the model\'s range. Hover a row for every width and the inputs.'));
+  el('p', { class: 'small muted' }, 'w/gap, Z and Dev. are the longest-routed width; Out is the length (any width) out of tolerance. ▲ new or worse violation · ⚠ out of tolerance / check · ≋ stackup change · ↔ width/gap change · * outside the model\'s range. Hover a row for every width and the inputs.'));
   return sec;
 }
 

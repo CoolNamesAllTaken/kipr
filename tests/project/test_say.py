@@ -22,11 +22,11 @@ def edits(b, h):
 
 
 def test_a_part_in_one_line():
-    c = one(sch_diff([sym(value="360k").replace("(dnp no)", "(dnp yes)")], [sym(value="100k")])[0]["changes"])
+    c = one(sch_diff([sym(value="10K").replace("(dnp no)", "(dnp yes)")], [sym(value="4.7K")])[0]["changes"])
     s = c["say"]
-    assert s["title"] == "R1" and s["is"][0] == ["", "360k DNP", "100k"]
-    assert s["is"][1] == ["part number", "RC0603FR-360k", "RC0603FR-100k"] and s["note"] == "RC0603FR-100k"
-    assert s["fields"] == [["MPN", "RC0603FR-360k", "RC0603FR-100k"]]
+    assert s["title"] == "R1" and s["is"][0] == ["", "10K DNP", "4.7K"]
+    assert s["is"][1] == ["part number", "RC0603FR-10K", "RC0603FR-4.7K"] and s["note"] == "RC0603FR-4.7K"
+    assert s["fields"] == [["MPN", "RC0603FR-10K", "RC0603FR-4.7K"]]
 
 
 def test_only_dnp_changed():
@@ -49,11 +49,11 @@ def test_added_removed_moved_footprint():
 
 def test_an_edit_deep_in_a_long_text_is_in_every_text_of_the_change():
     old = "Revision history\n" + "\n".join(f"Rev {i}: something was changed on this day" for i in range(40))
-    c = edits(old, old + "\nRev B: R16 populated\nRev C: L16 added")
+    c = edits(old, old + "\nRev B: R7 populated\nRev C: C9 added")
     assert len(old) > 1000 and c["base"] != c["head"] and "Rev B" in c["head"] and "Rev B" in c["detail"]
-    assert c["say"] == {"title": "Text: Revision history", "lines": [["+", "Rev B: R16 populated"], ["+", "Rev C: L16 added"]]}
+    assert c["say"] == {"title": "Text: Revision history", "lines": [["+", "Rev B: R7 populated"], ["+", "Rev C: C9 added"]]}
     page = "".join("".join(r) for r in report.change_rows([c]))
-    assert "+ <ins>Rev B: R16 populated</ins>" in page and "something was changed" not in page
+    assert "+ <ins>Rev B: R7 populated</ins>" in page and "something was changed" not in page
 
 
 def test_one_long_line_is_cut_around_the_edit():
@@ -96,14 +96,65 @@ def part(kind, ref, *is_, **kw):
     return {"kind": kind, "ref": ref, "say": {"title": ref, "is": [list(x) for x in is_]}, **kw}
 
 
-def test_once_joins_the_schematic_and_the_layout():
+def test_once_joins_only_the_same_news():
+    v, fp_, model = ("", "1k", "2k"), ("footprint", "A", "B"), ("3D model changed", None, None)
+
+    def parts(sch, pcb):
+        o = once([part("symbol", "R7", *sch)] if sch else [], [part("footprint", "R7", *pcb)] if pcb else [])
+        return [([tuple(x) for x in r["is"]], r["in"]) for r in o["parts"]]
+    both = ["schematic", "layout"]
+    assert parts([v], [v]) == [([v], both)]
+    assert parts([v, fp_], [v, fp_, model]) == [([v, fp_, model], both)]  # what only a layout has beside the same news
+    # a value in the schematic only, a footprint in the layout only: two rows, each says whose it is
+    assert parts([v], [fp_]) == [([v], ["schematic"]), ([fp_], ["layout"])]
+    assert parts([v], [v, fp_]) == [([v], ["schematic"]), ([v, fp_], ["layout"])]
+    assert parts([v], [("", "1k", "3k")]) == [([v], ["schematic"]), ([("", "1k", "3k")], ["layout"])]
+    assert parts([v], [model]) == [([v], ["schematic"]), ([model], ["layout"])]
+    assert parts([("symbol drawing changed", None, None)], [("pads changed", None, None)])[0][1] == ["schematic"]
+
+
+def test_once_order_and_the_rest():
     v = ("", "1k", "2k")
     o = once([part("symbol", "R10", v), part("symbol", "R2", v, ("moved", None, None)), part("symbol", "R3", v, move_only=True)],
-             [part("footprint", "R2", v, ("footprint", "A", "B")), part("footprint", "R10", ("", "1k", "3k")), part("footprint", "U1", ("moved 1.00 mm", None, None)),
-              part("footprint", "R2", ("rotated 90°", None, None)), {"kind": "zone", "what": "fill"}, {"kind": "zone", "what": "fill"}, {"kind": "outline", "what": "modified"}])
-    assert [(p["title"], p["is"], p["in"]) for p in o["parts"]] == [
-        ("R2", [list(v), ["footprint", "A", "B"]], ["schematic", "layout"]), ("R10", [list(v)], ["schematic"]), ("R10", [["", "1k", "3k"]], ["layout"])]
+             [part("footprint", "R2", v, ("rotated 90°", None, None)), part("footprint", "U1", ("moved 1.00 mm", None, None)),
+              {"kind": "zone", "what": "fill"}, {"kind": "zone", "what": "fill"}, {"kind": "outline", "what": "modified"}])
+    assert [(p["title"], p["in"]) for p in o["parts"]] == [("R2", ["schematic", "layout"]), ("R10", ["schematic"])]
     assert o["moved"] == ["U1"] and o["other"] == [["zone", "refilled", 2], ["outline", "modified", 1]]
+
+
+def test_a_unit_or_another_sheet_is_not_a_part_added_or_removed():
+    from kipr.project import diff_sch, sch
+
+    def schem(root, sub):
+        lib = '(lib_symbols (symbol "Device:R"))'
+        sheet = '(sheet (at 0 0) (size 9 9) (uuid "s") (property "Sheetname" "amp") (property "Sheetfile" "amp.kicad_sch"))'
+        files = {"r.kicad_sch": f'(kicad_sch (version 20250114) (uuid "root-uuid") {lib}{root}{sheet})', "amp.kicad_sch": f"(kicad_sch (version 20250114) {lib}{sub})"}
+        return sch.load_hierarchy(files.get, "r.kicad_sch", "main")
+
+    def unit(n, uuid, **kw):
+        return sym(ref="U1", value="LM358", uuid=uuid, **kw).replace("(unit 1)", f"(unit {n})")
+    a, b = unit(1, "a"), unit(2, "b", x=150)
+    says = lambda x, y: [c["say"]["is"] for s in diff_sch.diff_schematics(x, y) for c in s["changes"] if c["kind"] == "symbol"]  # noqa: E731
+    assert says(schem(a + b, ""), schem(a, "")) == [[["unit B removed", None, None]]]
+    assert says(schem(a, ""), schem(a + b, "")) == [[["unit B added", None, None]]]
+    sub = unit(1, "z", path="/root-uuid/s")
+    assert says(schem(a, ""), schem("", sub)) == [[["moved to sheet amp", None, None]], [["moved from sheet main", None, None]]]
+    assert says(schem(a, ""), schem("", "")) == [[["removed", "LM358", None]]]
+
+
+def test_every_edit_of_a_long_line_is_shown():
+    words = "a supply that this long note describes at some length and more than once "
+    old, new = f"Input 5 V. {words * 4}Output 3 A max.", f"Input 9 V. {words * 4}Output 30 A max."
+    s = edits(old, new)["say"]
+    assert len(s["lines"]) == 4 and [x[0] for x in s["lines"]] == ["-", "+", "-", "+"]
+    text_ = " ".join(x[1] for x in s["lines"])
+    assert "5 V" in text_ and "9 V" in text_ and "3 A" in text_ and "30 A" in text_ and max(len(x[1]) for x in s["lines"]) <= say.MAX_TEXT
+
+
+def test_an_order_code_that_changed_alone():
+    old, new = sym(), sym()
+    old, new = [x.replace('(property "MPN"', f'(property "LCSC" "{c}" (at 0 0 0)) (property "MPN"') for x, c in ((old, "C1"), (new, "C2"))]
+    assert one(sch_diff([old], [new])[0]["changes"])["say"]["is"] == [["supplier number", "C1", "C2"]]
 
 
 def test_once_says_a_text_of_two_sheets_one_time():

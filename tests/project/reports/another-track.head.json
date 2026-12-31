@@ -1,0 +1,45 @@
+{
+ "coordinate_units": "mm",
+ "kicad_version": "10.0.7",
+ "source": "complex_hierarchy.kicad_pcb",
+ "violations": [
+  {
+   "description": "Clearance violation (zone clearance 0.5080 mm; actual 0.0000 mm)",
+   "items": [
+    {
+     "description": "Track [/status_led/LED_A] on bottom_copper, length 16.9706 mm",
+     "pos": {
+      "x": 193.04,
+      "y": 69.85
+     },
+     "uuid": "aaaaaaaa-0000-4000-8000-000000000001"
+    },
+    {
+     "description": "Zone [GND] on bottom_copper, priority 0",
+     "pos": {
+      "x": 187.325,
+      "y": 131.572
+     },
+     "uuid": "00000000-0000-0000-0000-00004ae6d930"
+    }
+   ],
+   "severity": "error",
+   "type": "clearance"
+  },
+  {
+   "description": "Track width (board setup constraints min width 0.2032 mm; actual 0.0500 mm)",
+   "items": [
+    {
+     "description": "Track [/status_led/LED_A] on bottom_copper, length 16.9706 mm",
+     "pos": {
+      "x": 193.04,
+      "y": 69.85
+     },
+     "uuid": "aaaaaaaa-0000-4000-8000-000000000001"
+    }
+   ],
+   "severity": "error",
+   "type": "track_width"
+  }
+ ]
+}

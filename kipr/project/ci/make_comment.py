@@ -17,7 +17,7 @@ from kipr.library.ci.ping import link, sha_marker
 
 from .brief import MAX_ROWS, block, compared, count_of
 from .common import (CHECK_KINDS, MARKER, SHA_RE, code, d, font_warning, grid_findings, impedance_rows, load_review, lst, num, plain,
-                     safe_http_url, text, truncate)
+                     safe_http_url, text)
 
 MAX_COMMENT = 60000  # GitHub's hard limit is 65536 characters
 TITLE = "## KiCad project review"
@@ -67,16 +67,17 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
         foot.append(f"KiCad {kicad}")
     if sha:
         foot.append(f"kipr project review for {sha[:12] if SHA_RE.fullmatch(sha) else plain(sha[:12], 12)}")  # GitHub links the commit
-    if foot:
-        lines += ["", f"<sub>{' · '.join(foot)}</sub>"]
+    end = f"\n\n<sub>{' · '.join(foot)}</sub>\n" if foot else "\n"
     if sha and marker and SHA_RE.fullmatch(sha):
-        lines.append(sha_marker(sha))
-    body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)) + "\n"
-    if len(body) > MAX_COMMENT and details:
+        end += sha_marker(sha) + "\n"
+    body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).rstrip("\n")
+    if len(body) + len(end) > MAX_COMMENT and details:
         return build_comment(doc, run_url, site_url, report_url, data_url, head_sha,
                              (note + " " if note else "") + "The details are too long for a comment. Open the review to see them.",
                              details=False, marker=marker, viewer_url=viewer_url)
-    return truncate(body, MAX_COMMENT)
+    if len(body) + len(end) > MAX_COMMENT:  # hundreds of boards: whole lines, and the end stays (the next run looks for it)
+        body = body[:MAX_COMMENT - len(end) - 60].rsplit("\n", 1)[0] + "\n\nThe list is cut. The review has all of it."
+    return body + end
 
 
 def ping_line(doc: dict, head_sha: str, results_url=None, run_url=None, failed: bool = False) -> str:
@@ -88,10 +89,13 @@ def ping_line(doc: dict, head_sha: str, results_url=None, run_url=None, failed: 
         parts = []
         for kind in ("drc", "erc"):
             cs = [p for p in projects if compared(p, kind)]
+            blind = sum(1 for p in projects if compared(p, kind) is False)
             if cs:
                 new, fixed = sum(count_of(p, kind, "new") for p in cs), sum(count_of(p, kind, "fixed") for p in cs)
                 parts.append(f"{new} new / {fixed} fixed {kind.upper()}" if fixed else
-                             f"{new} new {kind.upper()}" if new else f"0 {kind.upper()}")
+                             f"{new} new {kind.upper()}" if new else f"{kind.upper()} not known" if blind else f"0 {kind.upper()}")
+            if blind and (not cs or parts[-1:] != [f"{kind.upper()} not known"]):
+                parts.append(f"{kind.upper()} of {blind} board{'s' if blind != 1 else ''} not compared")
         comps = sum(num(d(d(p.get("summary")).get("components")).get(k))
                     for p in projects for k in ("added", "removed", "moved", "changed"))
         parts.append(f"{comps} component{'s' if comps != 1 else ''} changed")

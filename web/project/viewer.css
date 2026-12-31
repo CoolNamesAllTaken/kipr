@@ -338,6 +338,7 @@ td summary { cursor: pointer; color: var(--accent); }
   .findings table:not(.impedance) td { display: inline-block; border: 0; padding: 2px 8px 2px 0; }
   .findings table:not(.impedance) td:nth-last-child(-n+2) { display: block; }
 }
+.findings .was { color: var(--del); font-size: 12px; }
 .findings .nets { overflow-wrap: anywhere; }
 .findings td:nth-last-child(1) { min-width: 130px; }
 ul.items { margin: 2px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }

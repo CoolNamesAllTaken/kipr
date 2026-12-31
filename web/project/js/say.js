@@ -16,7 +16,7 @@ export function sayOf(c) {
   };
 }
 
-/** One difference as plain text: "360k DNP → 100k", "footprint R_0402 → R_0603", "added 100nF", "moved 1.20 mm". */
+/** One difference as plain text: "10K DNP → 4.7K", "footprint R_0402 → R_0603", "added 100nF", "moved 1.20 mm". */
 const pairText = ([of, b, h]) => [of, b !== null && h !== null ? `${b} → ${h}` : b ?? h].filter(Boolean).join(' ');
 
 /** A say as plain text; `title`: with what it is about. */
@@ -36,7 +36,7 @@ const lineEls = (lines) => lines.map(([sign, t]) => el('span', { class: 'say-row
 
 /** The row of a change: what it is about and the first difference, then the others, part numbers and changed lines. */
 export function sayLine(s, where = '') {
-  const [first, ...rest] = s.is.filter(([of]) => !(of === 'part number' && s.note)); // the note has the new number, the fields both
+  const [first, ...rest] = s.is.filter(([of], i) => !(i && of === 'part number' && s.note) && !(i && of === 'supplier number' && s.note)); // the note has the new numbers, the fields both
   return [
     el('span', { class: 'say-line' }, el('span', { class: 'change-title' }, s.title), first ? [' ', one(first)] : null, where ? el('span', { class: 'say-where' }, ` ${where}`) : null),
     rest.length ? el('span', { class: 'say-also' }, rest.map((r, i) => [i ? ', ' : null, one(r)])) : null,

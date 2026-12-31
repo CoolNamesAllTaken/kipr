@@ -265,13 +265,17 @@ test('findings: links to the spot on a sheet', () => {
 // --- findings: what is new, what is not, and what nobody knows -------------------------------------------
 
 const V = (over) => ({ severity: 'error', type: 'clearance', description: 'd', items: [], pos_mm: [10, 20], ...over });
-const PROJ = (checks, over = {}) => ({ slug: 'p', checks, schematic: { sheets: [{ id: 'root', title: 'main' }, { id: 'root/mcu_and_power', title: 'MCU' }, { id: 'root/a' }, { id: 'root/a-2' }] },
+const PROJ = (checks, over = {}) => ({ slug: 'p', checks, schematic: { sheets: [{ id: 'root', title: 'main' }, { id: 'root/pic_sockets', title: 'Sockets' }, { id: 'root/a' }, { id: 'root/a-2' }] },
   pcb: { layers: [{ id: 'F.Cu' }, { id: 'In1.Cu' }, { id: 'B.Cu' }] }, ...over });
 
 test('findings: an ERC finding opens its sheet at its spot', () => {
-  const p = PROJ({ erc: { compared: true, head_count: 2, new: [V({ sheet: '/mcu_and_power/' }), V({ sheet: '/x/', sheet_id: 'root/mcu_and_power' })] } });
-  for (const f of findingsOf(p).list) assert.equal(f.where.href, '#/p/p/schematic/root%2Fmcu_and_power?at=10,20');
-  assert.equal(sheetIdOf(p, { sheet: '/' }), 'root');
+  const p = PROJ({ erc: { compared: true, head_count: 2, new: [V({ sheet: '/pic_sockets/' }), V({ sheet: '/x/', sheet_id: 'root/pic_sockets' })] } });
+  for (const f of findingsOf(p).list) assert.equal(f.where.href, '#/p/p/schematic/root%2Fpic_sockets?at=10,20');
+  // KiCad lists the findings of every sheet under "/": an older review that says no more doesn't say which
+  assert.equal(sheetIdOf(p, { sheet: '/' }), null);
+  assert.equal(sheetIdOf({ schematic: { sheets: [{ id: 'root' }] } }, { sheet: '/' }), 'root');
+  const twice = findingsOf(PROJ({ erc: { new: [V({ sheet: '/', sheet_id: 'root', sheet_ids: ['root', 'root/pic_sockets'] }), V({ sheet: '/' })] } })).list;
+  assert.deepEqual(twice.map((f) => f.where.text), ['sheet main or Sockets (same file)', 'sheet not known']);
   assert.equal(sheetIdOf(p, { sheet: '/gone/' }), null);
   assert.equal(sheetIdOf(p, { sheet: '/a/' }), null); // two sheets have that name
   assert.equal(sheetIdOf(p, { sheet: '/a/', sheet_id: 'root/a-2' }), 'root/a-2');
@@ -284,7 +288,7 @@ test('findings: a DRC finding opens its side, an inner layer alone, a fixed one 
   assert.equal(href({ side: 'top' }), '#/p/p/layout?at=10,20&view=top');
   assert.equal(href({ layer: 'In1.Cu' }), '#/p/p/layout/In1.Cu?at=10,20');
   assert.equal(href({}), '#/p/p/layout?at=10,20'); // both sides
-  assert.equal(href({ items: ['Pad 1 of R16 on B.Cu', 'Track on F.Cu, length 1 mm'] }), '#/p/p/layout?at=10,20&view=bottom'); // an older review
+  assert.equal(href({ items: ['Pad 1 of R7 on B.Cu', 'Track on F.Cu, length 1 mm'] }), '#/p/p/layout?at=10,20&view=bottom'); // an older review
   assert.equal(href({ side: 'bottom' }, 'fixed'), '#/p/p/layout?at=10,20&view=bottom&ver=base');
   assert.equal(href({ base_pos_mm: [11, 20] }, 'existing', 'base'), '#/p/p/layout?at=11,20');
   assert.equal(findingsOf(PROJ({ drc: { new: [V({ pos_mm: null })] } })).list[0].where, null);
@@ -310,6 +314,29 @@ test('findings: new, existing, fixed and unknown', () => {
   assert.deepEqual(findingsOf({ slug: 'x', checks: 5 }).list, []);
 });
 
+test('findings: a worse one is new, with what base said; a result that head lost is a state of its own', () => {
+  const worse = { flags: ['worse_violation'], class: 'A', layer: 'F.Cu', base: { within: false, Z: 61.3, length_out_mm: 10 }, head: { within: false, Z: 85.2, length_out_mm: 30, nets: ['/A', '/B'], nets_out: [{ net: '/B' }] } };
+  const p = PROJ({
+    drc: { compared: true, head_count: 1, new: [V({ description: 'actual 0.05 mm', was: 'actual 0.15 mm', base: { severity: 'warning', description: 'actual 0.15 mm', pos_mm: [1, 2] } })], existing: [], fixed: [] },
+    impedance: { rows: [worse, { flags: ['no_result'], class: 'B', layer: 'F.Cu', base: { within: true, Z: 50 }, head: { within: null, error: 'no gap' } }] },
+  });
+  const { list } = findingsOf(p);
+  assert.deepEqual(list.map((f) => [f.state, f.was]), [['new', 'actual 0.15 mm'], ['new', '61.3 Ω, 10.0 mm out of tolerance'], ['noresult', '50.0 Ω']]);
+  assert.deepEqual(list[1].nets, ['/B']); // the net that is out, not all of the class
+  assert.match(list[2].text, /no result in head \(no gap\)/);
+  assert.equal(openCount(p), 3);
+  const base = findingsOf(p, 'base').list; // base has its own words
+  assert.deepEqual(base.map((f) => [f.check, f.severity, f.text, f.was]).slice(0, 1), [['DRC', 'warning', 'actual 0.15 mm', '']]);
+  assert.deepEqual(base.map((f) => f.state), ['existing', 'existing']);
+  // an older review only has the figures
+  const old = (b, h) => impedanceState({ flags: ['violation'], base: { within: false, ...b }, head: { within: false, ...h } });
+  assert.equal(old({ worst_deviation_pct: 20 }, { worst_deviation_pct: -30 }), 'new');
+  assert.equal(old({ length_out_mm: 3 }, { length_out_mm: 9 }), 'new');
+  assert.equal(old({ nets: ['a'] }, { nets: ['a', 'b'] }), 'new');
+  assert.equal(old({ worst_deviation_pct: 20, nets: ['a'] }, { worst_deviation_pct: 20, nets: ['a'] }), 'existing');
+  assert.equal(impedanceState({ flags: [], base: { within: true }, head: { within: null } }), 'noresult');
+});
+
 test('findings: impedance and grid are only new when base was looked at', () => {
   const out = { within: false };
   assert.equal(impedanceState({ flags: ['new_violation'], head: out, base: null }), 'new');
@@ -325,8 +352,8 @@ test('findings: impedance and grid are only new when base was looked at', () => 
 // --- the words of a change --------------------------------------------------------------------------------
 
 test('say: the backend\'s words, wrong types dropped; an older entry has none', () => {
-  const s = sayOf({ say: { title: 'R16', is: [['', '360k DNP', '100k'], ['footprint', 'A', 'B'], ['moved', null, null], 'x', [1, 2, 3], ['a']], lines: [['+', 'l'], ['*', 'x'], ['-', null]], note: 5, more_lines: -1 } });
-  assert.equal(sayText(s), 'R16 360k DNP → 100k, footprint A → B, moved, + l');
+  const s = sayOf({ say: { title: 'R7', is: [['', '10K DNP', '4.7K'], ['footprint', 'A', 'B'], ['moved', null, null], 'x', [1, 2, 3], ['a']], lines: [['+', 'l'], ['*', 'x'], ['-', null]], note: 5, more_lines: -1 } });
+  assert.equal(sayText(s), 'R7 10K DNP → 4.7K, footprint A → B, moved, + l');
   assert.deepEqual([s.note, s.moreLines, s.fields], ['', 0, []]);
   assert.equal(sayText(sayOf({ say: { title: 'C1', is: [['added', null, '1u']] } })), 'C1 added 1u');
   for (const c of [null, {}, { say: 'x' }, { say: { title: 3 } }]) assert.equal(sayOf(c), null);
