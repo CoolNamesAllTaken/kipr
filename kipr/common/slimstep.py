@@ -15,7 +15,10 @@ SECONDS = 120
 def slim(path: str, films: bool) -> None:
     """Make the STEP file at `path` small, in place. `films`: also leave out the board's own films (a
     board export; False for the model of a part, which may be an exported board itself)."""
-    from boarddd.step import slimfile
+    try:
+        from boarddd.step import slimfile
+    except ImportError:  # a boarddd before v0.25.0 (project-review.yml's boarddd-ref)
+        return
     small = f"{path}.small.step"
     try:
         slimfile.run(path, small, films=slimfile.FILMS if films else (), seconds=SECONDS)

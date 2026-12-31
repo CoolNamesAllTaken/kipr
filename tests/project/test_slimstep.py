@@ -3,6 +3,7 @@
 import os
 import re
 import shutil
+import sys
 
 import pytest
 
@@ -39,6 +40,13 @@ def test_what_cannot_be_read_stays_as_it_is(tmp_path, data):
     f.write_bytes(data)
     slimstep.slim(str(f), films=True)
     assert f.read_bytes() == data and os.listdir(tmp_path) == ["part.step"]
+
+
+def test_an_older_boarddd_leaves_the_file(tmp_path, monkeypatch):
+    f = shutil.copy(STEP, tmp_path / "part.step")
+    monkeypatch.setitem(sys.modules, "boarddd.step", None)
+    slimstep.slim(str(f), films=False)
+    assert text(f) == text(STEP)
 
 
 def test_board_export(tmp_path):
