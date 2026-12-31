@@ -44,7 +44,7 @@ fits the data into its size budget, then runs `site` and `report`.
 | `--projects GLOB` | all | only projects whose directory, directory name, file stem or `dir/stem` matches; repeatable |
 | `--kicad-cli PATH` | `$KIPR_KICAD_CLI`, then `PATH` | kicad-cli to use |
 | `--fast-checks` | off | ERC/DRC without the global KiCad libraries: several times faster, library-mismatch checks dropped |
-| `--step` | off | also export STEP models |
+| `--step` | off | also export STEP models, stored small: equal geometry once, every part exactly as it was |
 | `--no-glb` | off | skip the GLB (3D PCBA) export |
 | `--no-export` | off | semantic diffs only, never run kicad-cli |
 | `--jobs N` | 4 | parallel kicad-cli processes |
