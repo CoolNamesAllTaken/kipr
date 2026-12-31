@@ -267,7 +267,7 @@ await part('findings', async () => {
   // base has no result: nothing is called new or existing
   await open('#/p/renumbered/checks');
   const all = (await page.locator('.view-box').innerText()).replace(/\s+/g, ' ');
-  check(/New findings are not known/.test(all) && /Base has no DRC result/.test(all) && /2 findings that may be new or old 2 DRC/.test(all) && !/No new|existing/.test(all), `not compared: ${all.slice(0, 200)}`);
+  check(/Which findings are new is not known/.test(all) && /Base has no DRC result/.test(all) && /2 findings that may be new or old 2 DRC/.test(all) && !/No new|existing/.test(all), `not compared: ${all.slice(0, 200)}`);
   same(await page.locator('.view-box .findings-unknown tbody tr').count(), 2, 'they are listed all the same');
   await version('base');
   check(/No findings in base Base has no DRC result/.test((await page.locator('.view-box').innerText()).replace(/\s+/g, ' ')), 'base alone: it has no result');

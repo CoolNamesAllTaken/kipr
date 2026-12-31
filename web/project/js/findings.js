@@ -229,9 +229,9 @@ export function createChecksView(project, container, ctx) {
     const sure = all.checked.filter((c) => !all.noBase.some((b) => b.toLowerCase() === c.toLowerCase()));
     if (fresh.length) head.append(el('h3', { class: 'bad' }, many(fresh.length, 'new finding'), ' ', el('span', { class: 'muted' }, perCheck(fresh))));
     else if (sure.length) head.append(el('h3', { class: 'good' }, '✓ No new findings ', el('span', { class: 'muted' }, `${list(sure)} checked`)));
-    else head.append(el('h3', {}, all.checked.length ? 'New findings are not known' : 'No check results'));
+    else head.append(el('h3', {}, all.checked.length ? 'Which findings are new is not known' : 'No check results'));
     if (noResult) head.append(noResult);
-    if (all.noBase.length) head.append(el('p', { class: 'warn-text' }, `Base has no ${list(all.noBase)} result, so nothing says which ${list(all.noBase)} findings are new.`));
+    if (all.noBase.length) head.append(el('p', { class: 'warn-text' }, `Base has no ${list(all.noBase)} result to compare with.`));
     if (fresh.length) table(head, fresh);
     fold('unknown', 'finding that may be new or old', 'findings that may be new or old', true);
     fold('existing', 'existing finding', 'existing findings', !fresh.length && all.list.filter((f) => f.state === 'existing').length <= 12);
