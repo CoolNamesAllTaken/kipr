@@ -76,7 +76,7 @@ export function impedanceWorse(r) {
   const b = obj(r.base); const h = obj(r.head);
   if (!b || !h || b.within !== false || h.within !== false || Array.isArray(h.nets_out)) return false;
   return ['worst_deviation_pct', 'deviation_pct', 'length_out_mm'].some((k) => num(b[k]) && num(h[k]) && Math.abs(h[k]) > Math.abs(b[k]) + 0.05)
-    || arr(h.nets).some((n) => !arr(b.nets).includes(n));
+    || (Array.isArray(b.nets) && arr(h.nets).some((n) => !b.nets.includes(n)));
 }
 
 /**

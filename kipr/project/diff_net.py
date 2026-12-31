@@ -166,7 +166,7 @@ def _norm(s: str) -> str:
 
 # KiCad's item descriptions: "Pad 1 [GND] of R7 on B.Cu", "Footprint R7", "Reference field of R7", "Via [GND] on F.Cu - B.Cu"
 _ON = re.compile(r"\bon ([^,]+?)(?:, (?:length|priority) .*)?$")
-_OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on | \(|$)")
+_OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on | \(|$)|^Symbol (\S+)")
 
 
 def locate_drc(violations: list[dict], board) -> None:
@@ -196,7 +196,8 @@ def locate_drc(violations: list[dict], board) -> None:
                     v["side"] = "top" if layer[0] == "F" else "bottom"
                 break
             own = _OWNER.search(text)
-            side = sides.get(own.group(1)) if own and own.group(1) not in twice and not re.match(r"(PTH|NPTH|Through)", text) else None
+            ref = own and (own.group(1) or own.group(2))
+            side = sides.get(ref) if ref and ref not in twice and not re.match(r"(PTH|NPTH|Through)", text) else None
             if side in ("top", "bottom"):
                 v["side"] = side
                 break
@@ -301,12 +302,13 @@ def _was(b: dict, h: dict) -> str:
     return ", ".join(out)
 
 
-def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2.0, base_ids=None, head_ids=None):
+def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2.0, base_ids=None, head_ids=None, parts=frozenset()):
     """Which of head's violations are new, worse than in base, or were there before; and which of base's are gone.
 
     A violation is the same one when it is about the same items: the same uuids, wherever they are now; or, for
-    items that were drawn again and have new uuids, the same descriptions within `tol` mm. `base_ids`, `head_ids`:
-    all uuids of the two versions' files, to tell a new item from one that was there before (without them it isn't
+    items that were drawn again and have new uuids, the same descriptions within `tol` mm, or anywhere when every
+    item is of a part in `parts`, the references that each version has exactly once. `base_ids`, `head_ids`: all
+    uuids of the two versions' files, to tell a new item from one that was there before (without them it isn't
     asked). Anything less certain is not matched: it is called new, and the old one fixed. One that got worse
     (`worse`) is among the new ones, with `was`: what base said that is different, and `base`: all of it."""
     base, head = list(base or []), list(head or [])
@@ -327,6 +329,10 @@ def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2
     def by_text(v):
         return v["type"], v.get("sheet_id") or v["sheet"], texts(v)
 
+    def by_parts(v):
+        own = [_OWNER.search(i) for i in v["items"]]
+        return by_text(v) if own and all(m and (m.group(1) or m.group(2)) in parts for m in own) else None
+
     def redrawn(b, h):
         """Whether the items that differ can be the same things drawn again: the old ones gone, the others new."""
         if base_ids is None or head_ids is None:
@@ -338,7 +344,7 @@ def check_delta(base: list[dict] | None, head: list[dict] | None, tol: float = 2
         return v["severity"], v["description"]
 
     # the same words first, so that of several alike the unchanged ones find each other
-    passes = [(by_uuid, math.inf, lambda b, h: True), (by_text, tol, redrawn)]
+    passes = [(by_uuid, math.inf, lambda b, h: True), (by_text, tol, redrawn), (by_parts, math.inf, redrawn)]
     rem_b, rem_h = list(range(len(base))), list(range(len(head)))
     same = {}  # head index -> base index
     for key, max_d, may in passes:

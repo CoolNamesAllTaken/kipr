@@ -220,8 +220,9 @@ def text_lines(b: str, h: str) -> tuple[list, int, bool]:
             continue
         if len(old) == len(new):  # line by line, each cut to where it differs, at every place
             pairs = [p for x, y in zip(old, new) if x != y for p in edits_in(x, y)]
+            a_, z_ = old, new
             old, new = [p[0] for p in pairs], [p[1] for p in pairs]
-            if any(len(x) >= MAX_TEXT // 2 for x in old + new):  # long ones: each edit's before and after together
+            if len(pairs) > sum(x != y for x, y in zip(a_, z_)):  # several edits of a line: each one's before and after together
                 out += [ln for x, y in pairs for ln in (["-", clip(x)], ["+", clip(y)])]
                 continue
         out += [["-", clip(x)] for x in old] + [["+", clip(x)] for x in new]

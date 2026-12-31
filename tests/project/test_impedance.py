@@ -298,6 +298,62 @@ def test_not_called_new_when_base_is_not_known(tmp_path, monkeypatch):
     assert impedance_state({"flags": ["new_violation"], "base": None, "head": {"within": False}}) == "new"
 
 
+@pytest.fixture
+def fresh(tmp_path_factory):
+    return lambda: tmp_path_factory.mktemp("side")
+
+
+def test_further_out_of_tolerance_is_not_an_old_finding(tmp_path, fresh):
+    """Out of tolerance in base and worse in head: among the new ones, with base's figures. As far out, or less: not."""
+    rf, neck = ("SE_50_MS", "F.Cu"), seg(10, 14, 20, 14, 0.2, "F.Cu", "/RF")
+    more = json.loads(json.dumps(PRO))
+    more["net_settings"]["netclass_patterns"].append({"netclass": "SE_50_MS", "pattern": "/NEWRF"})
+
+    def row(b, h, pro=PRO):
+        z = im.check({"base": side(fresh(), "b", **b), "head": side(fresh(), "h", pro=pro, **h)}, solver="closedform")
+        return z, rows(z)[rf]
+    for name, b, h, pro in (("narrower", {"w_rf": 0.24}, {"w_rf": 0.10}, PRO),
+                            ("more of it", {"extra": neck}, {"extra": neck + seg(10, 16, 40, 16, 0.1, "F.Cu", "/RF")}, PRO),
+                            ("another net, no farther out", {"extra": neck}, {"extra": neck + seg(10, 16, 20, 16, 0.2, "F.Cu", "/NEWRF")}, more)):
+        z, r = row(b, h, pro)
+        assert "worse_violation" in r["flags"] and impedance_state(r) == "new" and r["severity"] == "bad", name
+        assert z["count"]["new_violations"] == 1
+        doc = review_doc()
+        doc["projects"][0]["checks"] = {"impedance": z}
+        body = make_comment.build_comment(load_review(write(tmp_path, doc)))
+        assert "**impedance newly or further out of tolerance on 1 layer**" in body and f"(worse, in base {r['base']['Z']:.1f} Ω" in body, name
+        old = {**r, "flags": ["violation"], "base": {k: v for k, v in r["base"].items() if k != "nets_out"},
+               "head": {k: v for k, v in r["head"].items() if k != "nets_out"}}
+        assert impedance_state(old) == "new", name  # an older review: its figures say it
+    for b, h in (({"extra": neck}, {"extra": neck}), ({"w_rf": 0.10}, {"w_rf": 0.24})):
+        _, r = row(b, h)
+        assert "violation" in r["flags"] and impedance_state(r) == "existing"
+
+
+def test_a_result_that_head_lost_is_said(tmp_path, fresh):
+    """A pair that is no longer coupled, a class without its target, a board that can't be read: no result in head."""
+    dp = ("DP_90_MS", "F.Cu")
+    nogap = json.loads(json.dumps(PRO))
+    nogap["net_settings"]["classes"][2]["diff_pair_gap"] = 0
+    b = side(fresh(), "b", pro=nogap, gap=0.15)
+    z = im.check({"base": b, "head": side(fresh(), "h", pro=nogap, gap=6.0)}, solver="closedform")
+    r = rows(z)[dp]
+    assert r["flags"] == ["no_result"] and impedance_state(r) == "noresult" and z["count"]["no_result"] == 1
+    doc = review_doc()
+    doc["projects"][0]["checks"] = {"impedance": z}
+    body = make_comment.build_comment(load_review(write(tmp_path, doc)))
+    assert "**no impedance result on 1 layer**" in body and "Impedance of <code>DP_90_MS</code> on F.Cu: no result in head" in body
+    lost = json.loads(json.dumps(PRO))
+    lost["net_settings"]["classes"][2]["name"] = "DIFF"
+    lost["net_settings"]["netclass_patterns"][1]["netclass"] = "DIFF"
+    z = im.check({"base": side(fresh(), "b"), "head": side(fresh(), "h", pro=lost)}, solver="closedform")
+    assert impedance_state(rows(z)[dp]) == "noresult"
+    broken = tmp_path / "broken.kicad_pcb"
+    broken.write_text("(kicad_pcb")
+    z = im.check({"base": side(fresh(), "b"), "head": (str(broken), None, "(kicad_pcb")}, err=lambda *_: None, solver="closedform")
+    assert z["rows"] and all(impedance_state(r) == "noresult" for r in z["rows"])
+
+
 def test_impedance_text_is_escaped():
     p = {"checks": {"impedance": {"rows": [{"class": "<b>@x</b>", "layer": "F.Cu|", "severity": "bad",
                                             "target": {"kind": "single", "target": 50, "tolerance_pct": 10},

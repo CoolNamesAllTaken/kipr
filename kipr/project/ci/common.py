@@ -22,25 +22,38 @@ SEVERITY_ICON = {"error": "🔴", "warning": "🟠"}
 _MARKUP = re.compile(r"[&<>\\`*~\[\]|#@]|(?<!\w)_|_(?!\w)|:(?=/)|(?<=mailto):|(?<=xmpp):", re.I)  # an _ within a word is only that
 
 
-def _characters(v, maxlen: int) -> str:
-    s = truncate(re.sub(r"\s+", " ", str(v if v is not None else "")).strip(), maxlen)
+ZWSP = "&#8203;"  # a zero-width space: what stands on both sides of it is not read as one
+
+
+def _one_line(v, maxlen: int) -> str:
+    return truncate(re.sub(r"\s+", " ", str(v if v is not None else "").replace("\0", "")).strip(), maxlen)
+
+
+def _characters(s: str) -> str:
     s = _MARKUP.sub(lambda m: f"&#{ord(m.group())};", s)
-    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;&#8203;", s)  # GitHub makes a link of an e-mail address, also in <code>,
+    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;" + ZWSP, s)  # GitHub makes a link of an e-mail address, also in <code>,
     return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # and of a bare www.
 
 
 def code(v, maxlen: int = 120) -> str:
     """A name or a text of the design as <code>: one line, no markup, no links, and GitHub looks for neither
     mentions nor issue numbers inside (a markdown code span would keep `<` and `|`)."""
-    s = _characters(v, maxlen)
+    s = _characters(_one_line(v, maxlen))
     return f"<code>{s}</code>" if s else ""
 
 
 def plain(v, maxlen: int = 200) -> str:
-    """Untrusted words in the running text: as code(), with a zero-width space after @ and # and in GH-1, for
-    GitHub resolves mentions and issue numbers in the finished page, where a character reference is the character."""
-    s = _characters(v, maxlen).replace("&#64;&#8203;", "&#64;").replace("&#64;", "&#64;&#8203;").replace("&#35;", "&#35;&#8203;")
-    return re.sub(r"\bGH-(?=\d)", "GH-&#8203;", s, flags=re.I)
+    """Untrusted words in the running text, on one line: as code(), with a zero-width space where GitHub would make a
+    mention, an issue or a commit of them, and every $ by itself (two make a formula). GitHub looks for these in
+    the finished page, where a character reference is the character."""
+    s = _one_line(v, maxlen)
+    # commit hashes first, while there are no character references with digits in them; digits alone are a date or a part number
+    s = re.sub(r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])", lambda m: "\0".join(re.findall(".{1,6}", m.group())), s, flags=re.I)
+    s = _characters(s).replace("$", "<span>$</span>").replace("&#64;" + ZWSP, "&#64;")
+    s = s.replace("&#64;", "&#64;" + ZWSP).replace("&#35;", "&#35;" + ZWSP)
+    s = re.sub(r"\b(GH-)(?=\d)", "\\1\0", s, flags=re.I)
+    s = re.sub(r"/(issues?|pulls?|discussions)/(?=\d)", "/\\1/\0", s, flags=re.I)
+    return s.replace("\0", ZWSP)
 
 
 def d(v) -> dict:
@@ -128,7 +141,7 @@ def impedance_worse(r: dict) -> bool:
     if b.get("within") is not False or h.get("within") is not False or isinstance(h.get("nets_out"), list):
         return False
     old, new = [n for n in lst(b.get("nets")) if isinstance(n, str)], [n for n in lst(h.get("nets")) if isinstance(n, str)]
-    return bool(set(new) - set(old)) or any(
+    return bool(isinstance(b.get("nets"), list) and set(new) - set(old)) or any(
         abs(fnum(h.get(k)) or 0) > abs(fnum(b.get(k)) or 0) + 0.05 for k in ("worst_deviation_pct", "deviation_pct", "length_out_mm")
         if fnum(b.get(k)) is not None)
 

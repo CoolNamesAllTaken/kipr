@@ -86,10 +86,10 @@ def test_comment_schematic_and_layout_disagree(tmp_path):
 
 
 def test_comment_same_part_number_and_other_news(tmp_path):
-    c = change(is_=[("", "10k", "4.7k"), ("footprint", "R_0402", "R_0603"), ("pads changed", None, None), ("unlocked", None, None)])
+    c = change(is_=[("", "10k", "4.7k"), ("footprint", "R_0402", "R_0603"), ("pads changed", None, None), ("unlocked", None, None), ("attributes changed", None, None)])
     c["say"]["note"] = "X1 (same part number)"
     body = comment(tmp_path, changed_doc([c], [change("footprint", "J1", "flipped", [("side", "top", "bottom")])]))
-    assert ("<code>4.7k</code>, same part number<br>footprint <code>R_0402</code> → <code>R_0603</code><br>pads changed<br>and 1 more |") in body
+    assert ("<code>4.7k</code>, same part number<br>footprint <code>R_0402</code> → <code>R_0603</code><br>pads changed<br>unlocked<br>and 1 more |") in body
     assert "| <code>J1</code> side | <code>top</code> | <code>bottom</code> |" in body
 
 
@@ -109,7 +109,37 @@ def test_comment_never_guesses_what_is_new(tmp_path):
     body = comment(tmp_path, d)
     assert "no ERC result" in body and "7 DRC findings, new or old not known (base has no DRC result)" in body
     assert "no new" not in body and "new DRC finding**" not in body and "Not new" not in body
-    assert "DRC" not in make_comment.ping_line(load_review(write(tmp_path, d)), SHA)
+    ping = make_comment.ping_line(load_review(write(tmp_path, d)), SHA)
+    assert "DRC of 1 board not compared" in ping and "0 DRC" not in ping
+    d["projects"].append(json.loads(json.dumps(review_doc()["projects"][0])))
+    d["projects"][1]["checks"]["drc"] = {"new": [], "fixed": []}  # another board, compared, without new ones
+    ping = make_comment.ping_line(load_review(write(tmp_path, d)), SHA)
+    assert "DRC not known" in ping and "0 DRC" not in ping
+
+
+def test_comment_names_what_got_worse(tmp_path):
+    d = review_doc()
+    d["projects"][0]["checks"]["drc"]["new"][0]["was"] = "warning, actual 0.1700 mm"
+    body = comment(tmp_path, d)
+    assert "**1 new or worse DRC finding**" in body and "(worse, in base: warning, actual 0.1700 mm)" in body
+    (line,) = job_summary.annotations(load_review(write(tmp_path, d)), None)
+    assert "title=Worse DRC error" in line
+
+
+def test_comment_part_number_that_changed_with_dnp_only(tmp_path):
+    def row(*is_):
+        return next(x for x in comment(tmp_path, changed_doc([], [change("footprint", "R1", is_=is_)])).splitlines() if x.startswith("| <code>R1"))
+    number = ("part number", "A1", "B2")
+    assert "part number <code>A1</code> → <code>B2</code>" in row(("", "DNP", "10k"), number)
+    assert "part number" not in row(("", "10k", "20k"), number)  # another value has another number
+
+
+def test_comment_keeps_its_end_when_the_list_is_cut(tmp_path):
+    d = review_doc()
+    d["projects"] = [dict(d["projects"][0], slug=f"b{i}", name=f"board-{i}" + "x" * 60) for i in range(600)]
+    body = comment(tmp_path, d)
+    assert len(body) <= make_comment.MAX_COMMENT and body.endswith(f"<!-- kipr-sha:{SHA} -->\n") and "The list is cut." in body
+    assert body.count("<code>") == body.count("</code>")
 
 
 def test_comment_counts_existing_findings(tmp_path):
@@ -138,7 +168,7 @@ def test_comment_of_an_older_review(tmp_path):
 
 
 def test_comment_escapes_untrusted_text(tmp_path):
-    evil = EVIL + " [click](https://evil.example) https://evil.example www.evil.example a@evil.example #12 GH-12 **b** _i_ ~~s~~"
+    evil = EVIL + " [click](https://evil.example) https://evil.example www.evil.example a@evil.example #12 GH-12 o/r/issues/12 $z$ 7fd1a60b01f91b314f59955a4e4d4e80d8edf11d **b** _i_ ~~s~~"
     v = violation()
     v.update(description=evil, items=[evil], font_dependent=[evil])
     say = {"title": evil, "is": [["", evil, evil + "2"], [evil, evil, None], [evil, None, None]], "note": evil, "lines": [["+", evil]], "fields": [[evil, evil, evil]]}
@@ -152,6 +182,7 @@ def test_comment_escapes_untrusted_text(tmp_path):
         assert bad not in body, bad
     # GitHub looks for mentions and issue numbers in the finished page, but not in <code>
     outside = re.sub(r"<code>.*?</code>", "", body)
+    assert "7fd1a60b01f91b" not in outside and "issues/12" not in outside and "$z$" not in outside
     assert "GH-12" not in outside and "GH-&#8203;12" in outside and not re.search(r"&#(64|35);(?!&#8203;)", outside)
     assert "&#60;script&#62;" in body and "&#64;&#8203;octocat" in body and "a&#64;evil" not in body
     rows = [x for x in body.splitlines() if x.startswith("| <code>")]

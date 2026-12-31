@@ -231,9 +231,11 @@ await part('findings', async () => {
   await open(`${P}/checks`);
   const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
   const side = () => page.locator('.seg[aria-label="Board view"] [aria-selected="true"]').textContent();
-  check(/^7 new findings 1 ERC, 2 DRC, 2 Grid, 2 Impedance/.test(await text('.findings-new')), `new ones first: ${(await text('.findings-new')).slice(0, 80)}`);
+  check(/^7 new or worse findings 1 ERC, 2 DRC, 2 Grid, 2 Impedance/.test(await text('.findings-new')), `new ones first: ${(await text('.findings-new')).slice(0, 80)}`);
   same(await page.locator('.tabs .tab[data-tab="checks"] .tab-count').textContent(), '7', 'the tab counts the new ones');
   same([await text('.findings-existing summary'), await page.locator('.findings-existing').getAttribute('open')], ['3 existing findings 1 ERC, 2 DRC', null], 'existing ones are folded');
+  check(/Worse, in base: warning, actual 0.18 mm/.test(await text('.findings-new tr:has-text("Clearance")')), 'a worse one is among them, with what base said');
+  check(/sheet Sensors or Connectors \(same file\)/.test(await text('.findings-new tr:has-text("Pin not connected")')), 'a file used by two sheets: both named');
   await shot('findings');
   await page.locator('.findings-new tr', { hasText: 'Pin not connected' }).locator('a').click();
   await settle(page);
