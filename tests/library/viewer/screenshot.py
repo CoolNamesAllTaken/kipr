@@ -92,8 +92,11 @@ def shoot(a, manifest, base):
 
         for item in manifest["items"]:
             slug = item["slug"]
+            # Start each item fresh, by way of an empty page: a hash-only goto doesn't re-run the page, and a
+            # reload() right after it cuts off what the page has begun to load. Playwright reports such requests
+            # as failed (net::ERR_ABORTED) since 1.65; before, it said nothing.
+            page.goto("about:blank")
             page.goto(f"{base}#{slug}")
-            page.reload()  # a hash-only goto doesn't re-run the page; start each item fresh
             page.wait_for_selector(".item-title h1")
             page.wait_for_timeout(400)
             modes = page.eval_on_selector_all(".view-box .seg-btn", "els => els.map(e => e.dataset.mode)")
