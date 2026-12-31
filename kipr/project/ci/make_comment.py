@@ -88,10 +88,13 @@ def ping_line(doc: dict, head_sha: str, results_url=None, run_url=None, failed: 
         parts = []
         for kind in ("drc", "erc"):
             cs = [p for p in projects if compared(p, kind)]
+            blind = sum(1 for p in projects if compared(p, kind) is False)
             if cs:
                 new, fixed = sum(count_of(p, kind, "new") for p in cs), sum(count_of(p, kind, "fixed") for p in cs)
                 parts.append(f"{new} new / {fixed} fixed {kind.upper()}" if fixed else
-                             f"{new} new {kind.upper()}" if new else f"0 {kind.upper()}")
+                             f"{new} new {kind.upper()}" if new else f"{kind.upper()} not known" if blind else f"0 {kind.upper()}")
+            if blind and (not cs or parts[-1:] != [f"{kind.upper()} not known"]):
+                parts.append(f"{kind.upper()} of {blind} board{'s' if blind != 1 else ''} not compared")
         comps = sum(num(d(d(p.get("summary")).get("components")).get(k))
                     for p in projects for k in ("added", "removed", "moved", "changed"))
         parts.append(f"{comps} component{'s' if comps != 1 else ''} changed")

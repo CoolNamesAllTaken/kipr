@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from kipr.project import say
 
-from .common import (CHECK_KINDS, SEVERITY_ICON, code, d, grid_findings, grid_line, impedance_lines, impedance_rows, kind_note,
+from .common import (CHECK_KINDS, SEVERITY_ICON, code, d, grid_findings, grid_line, impedance_lines, impedance_rows, impedance_worse, kind_note,
                      lst, missing_models_line, num, plain, status_of, text, violation_line)
 
 MAX_ROWS = 25  # parts in the table
@@ -71,12 +71,13 @@ def part_row(r: dict, twice: bool, both: bool) -> str:
     else:
         before, after = code(b, 80), code(h, 80)
         who += f" {plain(of, 40)}" if of else ""
-    if not of:  # the new value says it; the viewer has the part numbers
-        rest = [x for x in rest if x[0] != "part number"]
-        if r["note"].endswith("(same part number)"):
-            after += ", same part number"
-    after += "".join("<br>" + _news(x) for x in rest[:2]) + (f"<br>and {len(rest) - 2} more" if len(rest) > 2 else "")
-    if len(r["in"]) == 1 and (twice or both and of in ("", "added", "removed", "footprint", "part number", "reference")):
+    if not of and not twice and b and h and b.removesuffix(" DNP") != h.removesuffix(" DNP") and "DNP" not in (b, h):
+        # another value has another part number; the viewer has them. With the same value a new number is news
+        rest = [x for x in rest if x[0] not in ("part number", "supplier number")]
+    if not of and r["note"].endswith("(same part number)"):
+        after += ", same part number"
+    after += "".join("<br>" + _news(x) for x in rest[:3]) + (f"<br>and {len(rest) - 3} more" if len(rest) > 3 else "")
+    if len(r["in"]) == 1 and (twice or both and of in ("", "added", "removed", "footprint", "part number", "supplier number", "reference")):
         who += f" ({plain(r['in'][0], 20)} only)"
     return f"| {who} | {before} | {after} |"
 
@@ -144,7 +145,8 @@ def findings_text(p: dict) -> list[str]:
         elif ok is False:
             out.append(many(count_of(p, kind, "unsorted"), f"{name} finding") + f", new or old not known (base has no {name} result)")
         elif n := count_of(p, kind, "new"):
-            out.append("**" + many(n, f"new {name} finding") + "**")
+            worse = any(text(d(v).get("was")) for v in lst(d(d(p.get("checks")).get(kind)).get("new")))
+            out.append("**" + many(n, f"new {'or worse ' if worse else ''}{name} finding") + "**")
         else:
             none.append(name)
     grid = [f for f in grid_findings(p) if f.get("change") not in ("unchanged", "unknown")]
@@ -152,7 +154,10 @@ def findings_text(p: dict) -> list[str]:
         out.append(f"**{many(len(grid), 'item')} off the grid**")
     z = len(impedance_rows(p, "new"))
     if z:
-        out.append(f"**impedance newly out of tolerance on {many(z, 'layer')}**")
+        out.append(f"**impedance {'newly' if not any(map(impedance_worse, impedance_rows(p, 'new'))) else 'newly or further'} out of tolerance on {many(z, 'layer')}**")
+    lost = len(impedance_rows(p, "noresult"))
+    if lost:
+        out.append(f"**no impedance result on {many(lost, 'layer')}**")
     if none:
         out.append(f"no new {' or '.join(none)} findings")
     return out
@@ -168,7 +173,8 @@ def existing_text(p: dict) -> str:
         out.append(f"{many(g, 'item')} off the grid")
     z = len(impedance_rows(p, "existing"))
     if z:
-        out.append(f"impedance out of tolerance on {many(z, 'layer')}")
+        out.append(f"impedance out of tolerance or without a result on {many(z, 'layer')}" if any(
+            not isinstance(d(r.get("head")).get("within"), bool) for r in impedance_rows(p, "existing")) else f"impedance out of tolerance on {many(z, 'layer')}")
     return ", ".join(out)
 
 
@@ -233,6 +239,7 @@ def block(p: dict, details: bool = True, max_rows: int = MAX_ROWS, name: str | N
     if st != "removed":
         new = new_lines(p)
         lines += new[:MAX_SHOWN]
+        lines += impedance_lines(impedance_rows(p, "noresult"), SEVERITY_ICON["warning"])
         fixed = [f"{n} {kind.upper()}" for kind in CHECK_KINDS if (n := count_of(p, kind, "fixed"))]
         if fixed:
             lines.append(f"- ✅ **Fixed:** {joined(fixed)}")

@@ -6,7 +6,7 @@ one time however many files it touches (`changes_once`).
 
 A say is {"title", "is": [[of, before, after], ...], "note", "fields": [[name, before, after], ...],
 "lines": [["-" | "+", text], ...], "more_lines"}; empty keys are left out. `is[0]` is the news: a part's value
-and DNP have no `of` ("360k DNP" -> "100k"), everything else names what differs ("footprint", "R_0402" -> "R_0603")
+and DNP have no `of` ("10K DNP" -> "4.7K"), everything else names what differs ("footprint", "R_0402" -> "R_0603")
 or is only words ("moved 1.20 mm", None, None). Every text is shortened around the difference, so a before and an
 after never read the same.
 """
@@ -14,6 +14,7 @@ after never read the same.
 from __future__ import annotations
 
 import difflib
+import itertools
 import re
 
 from . import classify
@@ -84,7 +85,7 @@ def value_text(value: str, dnp: bool) -> str:
 
 
 def value_pair(b_value, b_dnp, h_value, h_dnp) -> tuple[str, str]:
-    """"360k DNP" / "100k"; with the same value on both sides the DNP side is only that: "DNP" / "3.9nH"."""
+    """"10K DNP" / "4.7K"; with the same value on both sides the DNP side is only that: "DNP" / "4.7K"."""
     if _value(b_value) == _value(h_value) and _value(b_value) and bool(b_dnp) != bool(h_dnp):
         return ("DNP", _value(h_value)) if b_dnp else (_value(b_value), "DNP")
     return value_text(b_value, b_dnp), value_text(h_value, h_dnp)
@@ -135,6 +136,9 @@ def part(b, h, extra=(), title: str = "") -> dict:
     bm, hm = squash(mpn_of(b.fields)), squash(mpn_of(h.fields))
     if bm.lower() != hm.lower():
         is_.append(["part number", bm or "none", hm or "none"])
+    bs, hs = supplier_of(b.fields), supplier_of(h.fields)
+    if bs.lower() != hs.lower():
+        is_.append(["supplier number", bs or "none", hs or "none"])
     if b.ref != h.ref:
         is_.append(["reference", b.ref or "none", h.ref or "none"])
     if getattr(b, "side", None) != getattr(h, "side", None):
@@ -159,7 +163,7 @@ def part(b, h, extra=(), title: str = "") -> dict:
     note = " · ".join(_numbers(h.fields))
     if note and new_value and hm and bm.lower() == hm.lower():
         note += " (same part number)"  # a new value on the old order code is worth a look
-    if not (new_value or b.dnp != h.dnp or bm.lower() != hm.lower() or (is_ and is_[0][0] == "footprint")):
+    if not (new_value or b.dnp != h.dnp or bm.lower() != hm.lower() or bs.lower() != hs.lower() or (is_ and is_[0][0] == "footprint")):
         note = None
     if not is_ and fields:
         is_.append([f"{len(fields)} fields changed" if len(fields) > 1 else f"{clip(fields[0][0], 60)} changed", None, None])
@@ -173,6 +177,31 @@ def text_title(text: str) -> str:
     """What a text is called in a list: its first line."""
     first = next((squash(ln) for ln in (text or "").split("\n") if ln.strip()), "")
     return clip(first, 40)
+
+
+def edits_in(a: str, b: str, around: int = 30) -> list[tuple[str, str]]:
+    """The edits of one line as (before, after): the whole line when it is short, else a piece around each edit."""
+    if len(a) <= MAX_TEXT and len(b) <= MAX_TEXT:
+        return [(a, b)]
+    x, y = re.findall(r"\s+|\S+", a), re.findall(r"\s+|\S+", b)
+    if len(x) * len(y) > 4_000_000:
+        return [clip_pair(a, b)]
+    spans = []  # [i0, i1, j0, j1] in characters
+    at = lambda w: [0, *itertools.accumulate(map(len, w))]  # noqa: E731
+    px, py = at(x), at(y)
+    for op, i0, i1, j0, j1 in difflib.SequenceMatcher(None, x, y, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        s = [px[i0], px[i1], py[j0], py[j1]]
+        if spans and s[0] - spans[-1][1] < 2 * around:
+            spans[-1] = [spans[-1][0], s[1], spans[-1][2], s[3]]
+        else:
+            spans.append(s)
+
+    def piece(t, i, j):
+        return ("…" if i > around else "") + t[max(0, i - around):j + around] + ("…" if j + around < len(t) else "")
+
+    return [clip_pair(piece(a, i0, i1), piece(b, j0, j1)) for i0, i1, j0, j1 in spans]
 
 
 def text_lines(b: str, h: str) -> tuple[list, int, bool]:
@@ -189,9 +218,12 @@ def text_lines(b: str, h: str) -> tuple[list, int, bool]:
         if old == new:
             blank = True
             continue
-        if len(old) == len(new):  # line by line, cut where each differs
-            pairs = [clip_pair(x, y) for x, y in zip(old, new)]
-            old, new = [p[0] for p, x, y in zip(pairs, old, new) if x != y], [p[1] for p, x, y in zip(pairs, old, new) if x != y]
+        if len(old) == len(new):  # line by line, each cut to where it differs, at every place
+            pairs = [p for x, y in zip(old, new) if x != y for p in edits_in(x, y)]
+            old, new = [p[0] for p in pairs], [p[1] for p in pairs]
+            if any(len(x) >= MAX_TEXT // 2 for x in old + new):  # long ones: each edit's before and after together
+                out += [ln for x, y in pairs for ln in (["-", clip(x)], ["+", clip(y)])]
+                continue
         out += [["-", clip(x)] for x in old] + [["+", clip(x)] for x in new]
     return out[:MAX_LINES], max(0, len(out) - MAX_LINES), blank and not out
 
@@ -233,6 +265,10 @@ def words(title: str, *text: str) -> dict:
 # --- one list for a project ------------------------------------------------------------------------
 
 PLACED = re.compile(r"^(moved|rotated|mirrored)\b")
+# what only the schematic, or only the layout, can say of a part: no news about the other one
+OWN = {"symbol", "in BOM", "on board", "simulation setting changed", "unit changed", "symbol drawing changed",
+       "side", "pads changed", "drawing changed", "3D model changed", "attributes changed", "locked", "unlocked",
+       "footprint library renamed", "3D model format changed"}
 
 
 def valid(v) -> dict | None:
@@ -279,8 +315,8 @@ def once(project: dict) -> dict:
     """The changes of a project, each said one time: {"parts", "moved", "texts", "other"}.
 
     parts  [{"title", "is", "note", "in": ["schematic", "layout"]}] by reference: what is different about them, not
-           where they sit. The same news from the schematic and the layout is one row; different news about the
-           same thing stays two rows, and `in` says whose each is.
+           where they sit. One row only when the schematic and the layout say the same (what only one of them can
+           say, OWN, may stand beside it); else a row for each, and `in` says whose it is.
     moved  the references that only moved, turned or were mirrored
     texts  [{"kind": "text" | "label" | "sheet", "title", "is", "lines", "more_lines", "in"}]
     other  [[kind, what, count], ...] of everything else in the layout (["track", "rerouted", 3]); the schematic's
@@ -302,11 +338,14 @@ def once(project: dict) -> dict:
         rows = parts.setdefault(ref, [])
         if rows and not valid(c.get("say")):  # an older review: the same part again, in other words
             return
+        shared = lambda xs: sorted((x for x in xs if x[0] not in OWN), key=str)  # noqa: E731
         for r in rows:
-            mine = {x[0]: x for x in r["is"]}
-            if all(x[0] not in mine or mine[x[0]] == x for x in news):
-                r["is"] += [x for x in news if x[0] not in mine]
-                r["note"] = r["note"] or s["note"]
+            if where in r["in"]:  # another unit of the part, on this sheet or another
+                same = r["is"] == news
+            else:
+                same = shared(r["is"]) == shared(news) and shared(news) and r["note"] == s["note"]
+            if same:
+                r["is"] += [x for x in news if x not in r["is"]]
                 if where not in r["in"]:
                     r["in"].append(where)
                 return

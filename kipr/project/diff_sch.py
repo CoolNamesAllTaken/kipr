@@ -304,6 +304,36 @@ def pin_net_map(nets: dict | None) -> dict | None:
     return {p: n for n, pins in nets.items() for p in pins} if nets else None
 
 
+def _same_part_elsewhere(sheets: list[dict], base: SchematicSet | None, head: SchematicSet | None) -> None:
+    """An added or removed symbol that is not an added or removed part: another unit of a part that was there before
+    and still is, or the same one, now on another sheet. Their `say` says that instead."""
+    if base is None or head is None:
+        return
+    where: dict = {}
+    for side, schem in (("base", base), ("head", head)):
+        for s in schem.sheets:
+            for sym in s.symbols:
+                if sym.ref and not sym.power and not sym.ref.startswith("#") and not sym.ref.endswith("?"):
+                    where.setdefault((side, sym.ref), {}).setdefault(sym.unit, []).append((sym, s))
+    for sh in sheets:
+        for c in sh["changes"]:
+            if c["kind"] != "symbol" or c["what"] not in ("added", "removed"):
+                continue
+            here, there = ("head", "base") if c["what"] == "added" else ("base", "head")
+            mine = [(u, sym) for u, xs in where.get((here, c.get("ref")), {}).items() for sym, s in xs
+                    if s.id == sh["id"] and geom.to_xywh(sym.box, 0.5) == c["bbox_mm"]]
+            others = where.get((there, c.get("ref")))
+            if not mine or not others:
+                continue
+            unit, sym = mine[0]
+            if unit in others:
+                o, s = others[unit][0]
+                b, h = (o, sym) if c["what"] == "added" else (sym, o)
+                c["say"] = say.part(b, h, [f"moved from sheet {s.name}" if c["what"] == "added" else f"moved to sheet {s.name}"])
+            else:
+                c["say"] = say.make(c["ref"], [[f"unit {chr(64 + unit) if 0 < unit < 27 else unit} {c['what']}", None, None]])
+
+
 def diff_schematics(base: SchematicSet | None, head: SchematicSet | None, nets: dict | None = None):
     """-> list of sheet dicts (without SVG paths), in head order then removed sheets. `nets`: the
     netlists {"base": {net: pins}, "head": ...} (kicad-cli's), to name local nets; without them nets
@@ -322,6 +352,7 @@ def diff_schematics(base: SchematicSet | None, head: SchematicSet | None, nets: 
         out.append({"id": sid, "title": s.name, "file": s.file, "page": s.page, "status": status,
                     "size_mm": list(s.size_mm), "base_file": b.file if b else None, "head_file": h.file if h else None,
                     "changes": changes, **sheet_counts(changes)})
+    _same_part_elsewhere(out, base, head)
     return out
 
 

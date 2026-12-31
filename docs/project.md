@@ -150,7 +150,7 @@ diff and lists them in one collapsed "moved" group; the sheet list and counts le
 nothing else. A moved symbol whose value or connections changed stays a change. The report uses the
 smart diff too (moved items collapsed and counted); the PR comment leaves them out.
 
-**In the words of a reviewer.** A change is one line: "R16 360k DNP → 100k", with the part number below and the other
+**In the words of a reviewer.** A change is one line: "R7 10K DNP → 4.7K", with the part number below and the other
 fields behind *Show fields*. Of an edited text only the lines that changed are shown. The change lists, the report and the
 PR comment take these words from one place ([contract](CONTRACT-project.md#say)). The BOM has a DNP column
 ("DNP → populated"), and a reference in it leads to the part on the board.

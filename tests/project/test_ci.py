@@ -57,10 +57,10 @@ def changed_doc(sch=(), pcb=(), **over):
 
 
 def test_comment_says_each_change_once(tmp_path):
-    r16 = (("", "360k DNP", "100k"), ("part number", "A", "B"))
-    doc = changed_doc([change(ref="R16", is_=r16), change(ref="C1", what="added", is_=[("added", None, "1u")]),
+    r7 = (("", "10K DNP", "4.7K"), ("part number", "A", "B"))
+    doc = changed_doc([change(ref="R7", is_=r7), change(ref="C1", what="added", is_=[("added", None, "1u")]),
                        change(ref="#PWR01", power=True)],
-                      [change("footprint", "R16", is_=r16), change("footprint", "C1", "added", [("added", None, "1u")]),
+                      [change("footprint", "R7", is_=r7), change("footprint", "C1", "added", [("added", None, "1u")]),
                        change("footprint", "U1", "moved", [("moved 1.00 mm", None, None)]),
                        {"kind": "track", "what": "rerouted", "net": "A"}, {"kind": "track", "what": "rerouted", "net": "B"},
                        {"kind": "zone", "what": "fill", "net": "GND"}])
@@ -68,8 +68,8 @@ def test_comment_says_each_change_once(tmp_path):
     assert body.startswith(MARKER + "\n## KiCad project review")
     assert "**<code>board</code>**: 2 parts changed, 1 part moved, **1 new DRC finding**, no new ERC findings." in body
     assert "| Part | Before | After |" in body and "| <code>C1</code> | – | <code>1u</code> |" in body
-    assert "| <code>R16</code> | <code>360k DNP</code> | <code>100k</code> |" in body
-    assert body.count("R16") == 1 and body.count("U1") == 1 and "- **Moved:** <code>U1</code>" in body
+    assert "| <code>R7</code> | <code>10K DNP</code> | <code>4.7K</code> |" in body
+    assert body.count("R7") == 1 and body.count("U1") == 1 and "- **Moved:** <code>U1</code>" in body
     assert "- **Layout:** 2 tracks rerouted, zone refilled" in body
     assert "🔴 DRC <code>track_width</code>" in body and "@ (193.04, 66.04) mm" in body and "✅ **Fixed:** 1 ERC" in body
     assert "[report](https://github.com/o/r/actions/runs/5/artifacts/9) · [workflow run]" in body and "viewer (zip)" not in body

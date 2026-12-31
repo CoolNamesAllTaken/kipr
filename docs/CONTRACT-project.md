@@ -193,10 +193,10 @@ Every `SchChange` and `PcbChange` has a `say`: the change in the words every vie
 viewer's `js/say.js` draws it). Reviews made before it have none; their readers fall back on the other fields.
 
 ```jsonc
-{"title": "R16",                         // the reference, the net, "Text: <its first line>", "GND zone", …
- "is": [["", "360k DNP", "100k"],        // [of, before, after], the news first. of "": the value and DNP of a part
+{"title": "R7",                         // the reference, the net, "Text: <its first line>", "GND zone", …
+ "is": [["", "10K DNP", "4.7K"],        // [of, before, after], the news first. of "": the value and DNP of a part
         ["footprint", "R_0402", "R_0603"], ["added", null, "1u"], ["moved 1.20 mm", null, null]],   // both null: only words
- "note": "RC0402FR-07100KL · C60491",    // head's part and supplier number, when they matter; "(same part number)": a new value on the old one
+ "note": "RES-4K7 · X1042",    // head's part and supplier number, when they matter; "(same part number)": a new value on the old one
  "fields": [["MPN", "A", "B"]],          // every field that differs, significant ones first
  "lines": [["-", "old line"], ["+", "new line"]], "more_lines": 3}   // an edited text: only its changed lines, and how many more there are
 ```
@@ -208,7 +208,7 @@ read the same; so are the `base`, `head` and `detail` of an edited text.
 two say different things about it.
 
 ```jsonc
-{"parts": [{"title": "R16", "is": [["", "360k DNP", "100k"]], "note": "…", "in": ["schematic", "layout"]}],   // by reference
+{"parts": [{"title": "R7", "is": [["", "10K DNP", "4.7K"]], "note": "…", "in": ["schematic", "layout"]}],   // by reference
  "moved": ["C5"],                        // parts that only moved, turned or were mirrored
  "texts": [{"kind": "text", "title": "Text", "is": […], "lines": […], "in": ["Power"]}],   // text | label | sheet; in: sheet titles or "layout"
  "other": [["zone", "refilled", 2]]}     // [kind, what, count] of the layout's other changes; the netlist has what wiring changed
@@ -383,7 +383,7 @@ From the schematic symbols (`in_bom` only; power symbols and `#` refs excluded; 
 ```jsonc
 {"rows": [{"key": "R5", "refs": ["R5"], "status": "changed",        // added | removed | changed | unchanged
            "base": {"value": "10k", "footprint": "…", "fields": {"MPN": "…"}, "dnp": false, "in_bom": true,
-                    "lib_id": "Device:R", "sheet": "root/power", "mpn": "…", "supplier": "C60491"},
+                    "lib_id": "Device:R", "sheet": "root/power", "mpn": "…", "supplier": "X1042"},
            "head": {…}, "what": ["value", "footprint", "dnp", "lib_id", "fields", "fields_minor"],
            "fields_changed": {"significant": ["MPN"], "minor": ["Standard Cost"]},   // only rows with field changes
            "minor": true}],                                         // only minor whats (below); omitted otherwise

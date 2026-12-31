@@ -29,6 +29,8 @@ export function sheetIdOf(project, v) {
   if (typeof v.sheet_id === 'string') return ids.has(v.sheet_id) ? v.sheet_id : null;
   if (typeof v.sheet !== 'string') return null;
   const slug = (n) => n.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'sheet';
+  // KiCad 10 lists the findings of every sheet under "/": without the backend's word that is no answer
+  if (v.sheet === '/' && ids.size > 1) return null;
   const id = ['root', ...v.sheet.split('/').filter(Boolean).map(slug)].join('/');
   return ids.has(id) && !ids.has(`${id}-2`) ? id : null; // two sheets of one name: which one is not known
 }
@@ -57,18 +59,37 @@ function drcWhere(project, v, state, version, onBase) {
 
 function ercWhere(project, v, state, version, onBase) {
   const id = sheetIdOf(project, v);
-  const sheet = arr(obj(project.schematic)?.sheets).find((s) => obj(s) && s.id === id);
-  const text = str(sheet?.title) || str(v.sheet);
-  if (id === null) return text ? { href: null, text: `sheet ${text}` } : null;
+  const sheets = arr(obj(project.schematic)?.sheets).filter(obj);
+  const title = (x) => str(sheets.find((s) => s.id === x)?.title);
+  if (id === null) return { href: null, text: str(v.sheet) && v.sheet !== '/' ? `sheet ${v.sheet}` : 'sheet not known' };
+  // a file used by several sheets: this one, or one of the others
+  const others = arr(v.sheet_ids).filter((x) => x !== id && title(x)).map(title);
+  const text = `${title(id) || str(v.sheet)}${others.length ? ` or ${list(others)} (same file)` : ''}`;
   return { href: sheetSpotHash(project.slug, id, null, point(onBase ? v.base_pos_mm : null) || v.pos_mm, onBase ? null : verFor(state, version)), label: 'Show in schematic', text: `sheet ${text}` };
 }
 
 const fx = (v, d = 1) => (num(v) ? v.toFixed(d) : '?');
 
-/** Whether an impedance row out of tolerance was so in base: 'new' | 'existing' | 'fixed' | 'unknown', null when it is fine. */
+/** Whether a row that was out of tolerance in base is further out: said by the backend, in an older review by the figures. */
+export function impedanceWorse(r) {
+  if (arr(r.flags).includes('worse_violation')) return true;
+  const b = obj(r.base); const h = obj(r.head);
+  if (!b || !h || b.within !== false || h.within !== false || Array.isArray(h.nets_out)) return false;
+  return ['worst_deviation_pct', 'deviation_pct', 'length_out_mm'].some((k) => num(b[k]) && num(h[k]) && Math.abs(h[k]) > Math.abs(b[k]) + 0.05)
+    || arr(h.nets).some((n) => !arr(b.nets).includes(n));
+}
+
+/**
+ * What an impedance row is for the reviewer: 'new' (newly out of tolerance, or worse than in base), 'existing',
+ * 'fixed', 'unknown' (out of tolerance, base has no result), 'noresult' (head has none), null when it is fine.
+ */
 export function impedanceState(r) {
   const flags = arr(r.flags);
-  if (obj(r.head)?.within === false) {
+  const b = obj(r.base); const h = obj(r.head);
+  if (flags.includes('no_result') || (typeof b?.within === 'boolean' && h && typeof h.within !== 'boolean')) return 'noresult';
+  if (str(h?.error) && typeof h.within !== 'boolean') return 'existing'; // no result in base either
+  if (h?.within === false) {
+    if (impedanceWorse(r)) return 'new';
     if (flags.includes('violation')) return 'existing';
     // base has this class on this layer, but no result for it: older reviews called that new
     if (flags.includes('new_violation') && !(obj(r.base) && typeof r.base.within !== 'boolean')) return 'new';
@@ -81,8 +102,8 @@ export function impedanceState(r) {
 export const gridState = (g, f) => (g.compared === false || f.change === 'unknown' ? 'unknown' : f.change === 'unchanged' ? 'existing' : 'new');
 
 /**
- * All findings of a project: [{state: 'new' | 'unknown' | 'existing' | 'fixed', check, severity, type, text, items, fonts,
- * where: {href, label, text} | null, nets, layer}], and what is not known: missing (checks without a result),
+ * All findings of a project: [{state: 'new' | 'noresult' | 'unknown' | 'existing' | 'fixed', check, severity, type, text, items, fonts,
+ * was: what base said of one that got worse (it is among the new ones), where: {href, label, text} | null, nets, layer}], and what is not known: missing (checks without a result),
  * noBase (checks whose base has none), unlisted ({check: n} existing ones an older or a long review does not list).
  */
 export function findingsOf(project, version = 'both') {
@@ -95,9 +116,12 @@ export function findingsOf(project, version = 'both') {
     checked.push(name);
     if (c.compared === false) noBase.push(name);
     const add = (state, rows) => {
-      for (const v of arr(rows).filter(obj)) {
+      for (const r of arr(rows).filter(obj)) {
+        const old = onBase && state === 'new' ? obj(r.base) : null; // one that got worse, as base has it
+        const v = old ? { ...r, severity: old.severity, description: old.description, base_pos_mm: old.pos_mm } : r;
         out.push({
           state, check: name, severity: str(v.severity), type: str(v.type), text: str(v.description), items: arr(v.items).filter((x) => typeof x === 'string'),
+          was: old ? '' : str(v.was), inBase: !!obj(r.base),
           fonts: arr(v.font_dependent).filter((x) => typeof x === 'string'), nets: [], where: (kind === 'drc' ? drcWhere : ercWhere)(project, v, state, version, onBase),
         });
       }
@@ -117,7 +141,7 @@ export function findingsOf(project, version = 'both') {
       out.push({
         state: gridState(g, f), check: 'Grid', severity: 'warning', type: '', text: `${str(f.kind).replace(/_/g, ' ')} ${who}: ${str(f.detail)}`.trim(),
         items: arr(f.related).filter(obj).map((r) => `${str(r.kind).replace(/_/g, ' ')}${str(r.text) ? ` ${r.text}` : ''}${Number.isInteger(r.line) ? ` (line ${r.line})` : ''}`),
-        fonts: [], nets: [], where: { href: sheetSpotHash(project.slug, f.sheet, f.bbox_mm, f.pos_mm, verFor('new', version)), label: 'Show in schematic', text: file },
+        was: '', fonts: [], nets: [], where: { href: sheetSpotHash(project.slug, f.sheet, f.bbox_mm, f.pos_mm, verFor('new', version)), label: 'Show in schematic', text: file },
       });
     }
   }
@@ -127,23 +151,32 @@ export function findingsOf(project, version = 'both') {
     for (const r of arr(z.rows).filter(obj)) {
       const state = impedanceState(r);
       if (!state) continue;
-      const d = obj(state === 'fixed' || onBase ? r.base : r.head) || {};
+      const none = state === 'noresult' || typeof obj(r.head)?.within !== 'boolean';
+      const d = obj(state === 'fixed' || onBase || !obj(r.head) ? r.base : r.head) || {};
       const t = obj(r.target) || {};
-      const part = num(d.length_out_mm) && num(d.length_mm) && d.length_out_mm < d.length_mm ? [`${fx(d.length_out_mm)} of ${fx(d.length_mm)} mm out of tolerance`] : [];
+      const out1 = (x) => (num(x.length_out_mm) && x.length_out_mm ? `, ${fx(x.length_out_mm)} mm out of tolerance` : '');
+      const b = obj(r.base) || {};
+      const why = str(obj(r.head)?.error) || (obj(r.head) ? 'no controlled length' : 'the class has no target or tracks in head');
+      const part = !none && num(d.length_out_mm) && num(d.length_mm) && d.length_out_mm < d.length_mm ? [`${fx(d.length_out_mm)} of ${fx(d.length_mm)} mm out of tolerance`] : [];
       out.push({
-        state, check: 'Impedance', severity: state === 'new' ? 'error' : 'warning', type: str(r.class), text: `on ${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
-        items: part, fonts: [], nets: arr(d.nets).filter((x) => typeof x === 'string'), layer: str(r.layer), where: null,
+        state, check: 'Impedance', severity: state === 'new' ? 'error' : 'warning', type: str(r.class),
+        text: none && state !== 'fixed' && !onBase ? `on ${str(r.layer)}: no result in head (${why})` : `on ${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
+        inBase: state === 'new' && impedanceWorse(r),
+        was: onBase ? '' : (state === 'new' && impedanceWorse(r)) || (state === 'noresult' && num(b.Z)) ? `${fx(b.Z)} Ω${out1(b)}` : '',
+        items: part, fonts: [], nets: (arr(d.nets_out).length ? arr(d.nets_out).map((o) => obj(o)?.net) : arr(d.nets)).filter((x) => typeof x === 'string'), layer: str(r.layer), where: null,
       });
     }
   }
-  const keep = { both: ['new', 'unknown', 'existing', 'fixed'], base: ['existing', 'fixed'], head: ['new', 'unknown', 'existing'] }[version];
-  return { list: out.filter((f) => keep.includes(f.state)), checked, missing, noBase, unlisted };
+  // what got worse was in base too
+  const inBase = (f) => ['existing', 'fixed'].includes(f.state) || !!f.inBase;
+  const keep = { both: () => true, base: inBase, head: (f) => f.state !== 'fixed' }[version];
+  return { list: out.filter(keep), checked, missing, noBase, unlisted };
 }
 
-/** How many findings a reviewer has to look at: the new ones, and those nobody can say it of. */
+/** How many findings a reviewer has to look at: the new and worse ones, those nobody can say it of, and checks without a result in head. */
 export function openCount(project) {
   const { list: all, unlisted } = findingsOf(project);
-  return all.filter((f) => f.state === 'new' || f.state === 'unknown').length + Object.values(unlisted).reduce((n, u) => n + (u.state === 'unknown' ? u.n : 0), 0);
+  return all.filter((f) => ['new', 'unknown', 'noresult'].includes(f.state)).length + Object.values(unlisted).reduce((n, u) => n + (u.state === 'unknown' ? u.n : 0), 0);
 }
 
 /** "2 DRC, 1 ERC" */
@@ -188,12 +221,12 @@ export function createChecksView(project, container, ctx) {
     tables.push(filteredTable(box, {
       rows: rows.map((f) => ({ ...f, status: by(f) })).sort((a, b) => rank(a) - rank(b)), ctx: quiet, emptyText: 'No findings.', limit: ROWS, tools: rows.length > 12,
       statuses: ['error', 'warning', 'info', 'exclusion'],
-      hay: (f) => `${f.check} ${f.severity} ${f.type} ${f.text} ${f.items.join(' ')} ${f.nets.map(plainName).join(' ')} ${f.where?.text || ''}${f.fonts.length ? ' font-dependent' : ''}`,
+      hay: (f) => `${f.check} ${f.severity} ${f.type} ${f.text} ${f.items.join(' ')} ${f.nets.map(plainName).join(' ')} ${f.where?.text || ''}${f.fonts.length ? ' font-dependent' : ''}${f.was ? ` was ${f.was}` : ''}`,
       columns: [
         { title: 'Check', get: (f) => f.check, sort: (f) => f.check },
         ...(state ? [{ title: 'State', get: (f) => badge('status', f.state), sort: (f) => f.state }] : []),
         { title: 'Severity', get: (f) => badge('sev', f.severity), sort: (f) => SEV_ORDER[f.severity] ?? 9 },
-        { title: 'Finding', get: (f) => [f.check === 'Impedance' ? [el('code', {}, f.type), ' ', f.text] : [f.text, f.type ? [' ', el('code', { class: 'muted small' }, f.type)] : null], fontBadge(f),
+        { title: 'Finding', get: (f) => [f.check === 'Impedance' ? [el('code', {}, f.type), ' ', f.text] : [f.text, f.type ? [' ', el('code', { class: 'muted small' }, f.type)] : null], fontBadge(f), f.was ? el('div', { class: 'was' }, f.state === 'noresult' ? `In base: ${f.was}` : `Worse, in base: ${f.was}`) : null,
           f.items.length ? el('ul', { class: 'items' }, f.items.map((i) => el('li', {}, i))) : null], sort: (f) => `${f.type} ${f.text}` },
         { title: 'Where', get: where, sort: (f) => f.where?.text || f.layer || '' },
       ],
@@ -227,12 +260,15 @@ export function createChecksView(project, container, ctx) {
   } else {
     const fresh = all.list.filter((f) => f.state === 'new');
     const sure = all.checked.filter((c) => !all.noBase.some((b) => b.toLowerCase() === c.toLowerCase()));
-    if (fresh.length) head.append(el('h3', { class: 'bad' }, many(fresh.length, 'new finding'), ' ', el('span', { class: 'muted' }, perCheck(fresh))));
-    else if (sure.length) head.append(el('h3', { class: 'good' }, '✓ No new findings ', el('span', { class: 'muted' }, `${list(sure)} checked`)));
+    const lost = all.list.filter((f) => f.state === 'noresult').length;
+    const worse = fresh.some((f) => f.was) ? 'new or worse' : 'new';
+    if (fresh.length) head.append(el('h3', { class: 'bad' }, many(fresh.length, `${worse} finding`), ' ', el('span', { class: 'muted' }, perCheck(fresh))));
+    else if (sure.length) head.append(el('h3', { class: lost ? null : 'good' }, `${lost ? '' : '✓ '}No new findings `, el('span', { class: 'muted' }, `${list(sure)} checked`)));
     else head.append(el('h3', {}, all.checked.length ? 'Which findings are new is not known' : 'No check results'));
     if (noResult) head.append(noResult);
     if (all.noBase.length) head.append(el('p', { class: 'warn-text' }, `Base has no ${list(all.noBase)} result to compare with.`));
     if (fresh.length) table(head, fresh);
+    fold('noresult', 'check without a result in head', 'checks without a result in head', true);
     fold('unknown', 'finding that may be new or old', 'findings that may be new or old', true);
     fold('existing', 'existing finding', 'existing findings', !fresh.length && all.list.filter((f) => f.state === 'existing').length <= 12);
     fold('fixed', 'fixed finding', 'fixed findings', false);

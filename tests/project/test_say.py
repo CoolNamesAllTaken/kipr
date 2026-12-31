@@ -22,11 +22,11 @@ def edits(b, h):
 
 
 def test_a_part_in_one_line():
-    c = one(sch_diff([sym(value="360k").replace("(dnp no)", "(dnp yes)")], [sym(value="100k")])[0]["changes"])
+    c = one(sch_diff([sym(value="10K").replace("(dnp no)", "(dnp yes)")], [sym(value="4.7K")])[0]["changes"])
     s = c["say"]
-    assert s["title"] == "R1" and s["is"][0] == ["", "360k DNP", "100k"]
-    assert s["is"][1] == ["part number", "RC0603FR-360k", "RC0603FR-100k"] and s["note"] == "RC0603FR-100k"
-    assert s["fields"] == [["MPN", "RC0603FR-360k", "RC0603FR-100k"]]
+    assert s["title"] == "R1" and s["is"][0] == ["", "10K DNP", "4.7K"]
+    assert s["is"][1] == ["part number", "RC0603FR-10K", "RC0603FR-4.7K"] and s["note"] == "RC0603FR-4.7K"
+    assert s["fields"] == [["MPN", "RC0603FR-10K", "RC0603FR-4.7K"]]
 
 
 def test_only_dnp_changed():
@@ -49,11 +49,11 @@ def test_added_removed_moved_footprint():
 
 def test_an_edit_deep_in_a_long_text_is_in_every_text_of_the_change():
     old = "Revision history\n" + "\n".join(f"Rev {i}: something was changed on this day" for i in range(40))
-    c = edits(old, old + "\nRev B: R16 populated\nRev C: L16 added")
+    c = edits(old, old + "\nRev B: R7 populated\nRev C: C9 added")
     assert len(old) > 1000 and c["base"] != c["head"] and "Rev B" in c["head"] and "Rev B" in c["detail"]
-    assert c["say"] == {"title": "Text: Revision history", "lines": [["+", "Rev B: R16 populated"], ["+", "Rev C: L16 added"]]}
+    assert c["say"] == {"title": "Text: Revision history", "lines": [["+", "Rev B: R7 populated"], ["+", "Rev C: C9 added"]]}
     page = "".join("".join(r) for r in report.change_rows([c]))
-    assert "+ <ins>Rev B: R16 populated</ins>" in page and "something was changed" not in page
+    assert "+ <ins>Rev B: R7 populated</ins>" in page and "something was changed" not in page
 
 
 def test_one_long_line_is_cut_around_the_edit():

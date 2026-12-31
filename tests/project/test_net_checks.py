@@ -162,13 +162,13 @@ def test_erc_findings_know_their_sheet():
 
     def sheet(sid, path, *names):
         return sch.Sheet(id=sid, name=(names or ("Root",))[-1], file="x", path=path, page="1", size_mm=(297, 210), names=["Root", *names])
-    sheets = [sheet("root", "/r"), sheet("root/mcu_and_power", "/r/a", "mcu_and_power"), sheet("root/amp-l-r", "/r/b", "Amp L/R"),
+    sheets = [sheet("root", "/r"), sheet("root/pic_sockets", "/r/a", "pic_sockets"), sheet("root/amp-l-r", "/r/b", "Amp L/R"),
               sheet("root/x", "/r/c", "X"), sheet("root/x-2", "/r/d", "X")]
     rep = json.dumps({"sheets": [{"path": p, "uuid_path": u, "violations": [{"type": "t", "items": []}]}
-                                 for p, u in (("/", "/r"), ("/mcu_and_power/", "/r/a"), ("/Amp L/R/", None), ("/X/", "/r/d"), ("/X/", None), ("/gone/", "/r/z"))]})
+                                 for p, u in (("/", "/r"), ("/pic_sockets/", "/r/a"), ("/Amp L/R/", None), ("/X/", "/r/d"), ("/X/", None), ("/gone/", "/r/z"))]})
     vs = diff_net.parse_report(rep, "erc")
     diff_net.locate_erc(vs, sheets)
-    assert [v.get("sheet_id") for v in vs] == ["root", "root/mcu_and_power", "root/amp-l-r", "root/x-2", None, None]
+    assert [v.get("sheet_id") for v in vs] == ["root", "root/pic_sockets", "root/amp-l-r", "root/x-2", None, None]
     assert not any("sheet_uuids" in v for v in vs)
 
 

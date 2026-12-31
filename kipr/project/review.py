@@ -522,6 +522,13 @@ class ProjectReview:
                 self.err(f"part and net index of {s.name} failed: {e}")
         return out
 
+    @staticmethod
+    def uuids(s: Side, kind: str) -> set[str] | None:
+        """The uuids of everything in a side's schematic (ERC) or board (DRC); None without the file."""
+        if kind == "erc":
+            return set(diff_net.sheet_uuids(s.schem.sheets)) if s.schem is not None else None
+        return set(re.findall(r'\(uuid "?([0-9a-fA-F-]{36})', s.pcb_text)) if s.pcb_text else None
+
     def checks(self, font_missing=()):
         """ERC/DRC deltas. DRC violations with text in a face from `font_missing` (not available to
         kicad-cli) get font_dependent: [faces]. When only head has a result nothing is called new
@@ -564,7 +571,8 @@ class ProjectReview:
             if "head" in unknown or all(report[n] is None for n in SIDES):
                 out[kind] = None
                 continue
-            d = diff_net.not_compared(parsed["head"]) if "base" in unknown else diff_net.check_delta(parsed["base"], parsed["head"])
+            d = diff_net.not_compared(parsed["head"]) if "base" in unknown else diff_net.check_delta(
+                parsed["base"], parsed["head"], base_ids=self.uuids(self.sides["base"], kind), head_ids=self.uuids(self.sides["head"], kind))
             d["report"] = report
             if kind == "drc" and font_missing:
                 n = 0
