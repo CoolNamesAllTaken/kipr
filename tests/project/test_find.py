@@ -81,3 +81,9 @@ def test_groups_of_one_name_stay_apart_only_when_asked():
     s = load({"demo.kicad_sch": root(gnd(10, 10, uuid="g1"), gnd(50, 50, "#PWR02", "g2"))}).sheets[0]
     assert len(sch.Connectivity(s).anchors) == 1
     assert len(sch.Connectivity(s, join_names=False).anchors) == 2
+
+
+def test_net_names_of_a_board_file():
+    # KiCad 10 writes the name on every object, older files a number and a list at the top
+    assert find.net_names('(pad "1" (net "GND")) (segment (net "/A{slash}B"))(zone (net 3) (net_name "X"))') == {"GND", "/A{slash}B"}
+    assert find.net_names('(net 0 "") (net 5 "say \\"hi\\" \\\\") (net_class "D" (add_net "Y"))') == {'say "hi" \\'}

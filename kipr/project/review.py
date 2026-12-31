@@ -506,6 +506,8 @@ class ProjectReview:
                 continue
             try:
                 on_board = diff_net.netlist_from_board(s.board) if s.board is not None else {}
+                for n in find.net_names(s.pcb_text or "") if s.board is not None else ():
+                    on_board.setdefault(n, set())  # copper that no pad is on
                 data = find.index(s.schem, nets.get(s.name) or on_board, on_board)
                 rel = self.rel("find", f"{s.name}.json")
                 dst = os.path.join(self.out, rel)

@@ -125,6 +125,16 @@ def test_review_without_kicad_cli(repo, tmp_path):
     assert doc["tool"]["grid_check"] == "changed" and doc["tool"]["sch_grid_mil"] == 50.0
 
 
+def test_index_has_a_net_that_no_pad_is_on(repo, tmp_path):
+    r, base = repo
+    write(r, "boards/a/a.kicad_pcb", HEADER.replace('(net 2 "VCC")', '(net 2 "VCC") (net 3 "GUARD")') + fp()
+          + '(segment (start 1 1) (end 9 1) (width 0.25) (layer "In1.Cu") (net 3) (uuid "g"))\n)')
+    doc = review.run(str(r), base, commit(r, "guard track"), str(tmp_path / "out"), no_export=True, log=lambda *_: None)
+    found = [json.loads((tmp_path / "out" / doc["projects"][0]["find"][s]).read_text())["nets"] for s in ("base", "head")]
+    assert "GUARD" not in found[0] and found[1]["GUARD"] == {"pins": [], "at": []}
+    assert found[1]["GND"]["pins"] == ["R1.1"]
+
+
 def test_review_missing_kicad_cli_is_reported_not_fatal(repo, tmp_path, monkeypatch):
     r, base = repo
     monkeypatch.setattr("kipr.common.kicad_cli.shutil.which", lambda *_: None)

@@ -219,7 +219,8 @@ the rest in head order, then base-only layers), followed by
 `PTH` and `NPTH` when the board has such holes. A layer's `status` compares the exported gerber
 (or drill) files ignoring creation dates and the revision in `%TF.ProjectId`; without exports it
 falls back to "some semantic change touches this layer". Files that differ only in the order of
-their objects, aperture numbers or attributes count as unchanged (a regenerated panel).
+their objects, aperture numbers or attributes count as unchanged (a regenerated panel): an unchanged copper layer can
+still name its nets and parts differently in base and head.
 
 `PcbChange`:
 
@@ -282,7 +283,8 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
     "base": {"x": 1.0, "y": 2.0, "rot": 90, "side": "top", "footprint": "Lib:Fp", "value": "…",
              "model": "${KICAD10_3DMODEL_DIR}/….step",   // first model; all of them in "models"
              "models": [{"path": "…", "offset": [0, 0, 0], "scale": [1, 1, 1], "rotate": [0, 0, 0], "hide": true}],
-             "dnp": false, "bbox_mm": [x, y, w, h], "uuid": "…"},
+             "dnp": false, "bbox_mm": [x, y, w, h], "uuid": "…",
+             "ref": "U7", "designator": "U7"},   // only when this side calls the part something else (see below)
     "head": {…},
     "what": ["position", "rotation", "footprint", "value", "model", "side", "dnp", "pads", "graphics", "fields",
              "footprint_library", "model_format", "fields_minor"],   // subset; other footprint whats (attributes, …) when none of these apply
@@ -298,6 +300,11 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
   }
 }
 ```
+
+**References.** Parts pair up by uuid first, so one can have another reference in base than in head. `ref` (and
+`designator`) are head's, base's for a removed part. A side that calls the part something else says so in its own `ref`,
+with a `designator` when that is a copy label. The side's GLB node has that side's name. Two components may have the same
+`ref`: a part removed as R5 and another one renumbered to R5.
 
 **3D model fallback.** Before the GLB/STEP export, every model path of the board is resolved like
 KiCad does (`${KIPRJMOD}` and relative paths against the project directory, relative ones also against the
@@ -398,7 +405,7 @@ A net has a place for every piece of wiring whose parts touch: pieces joined onl
 sheet pins are places of their own (GND has many). They are in sheet order, on a sheet the one with the most
 pins first. `wires`, `pins` and `boxes` are left out when empty. Nets are named by kicad-cli's netlist (by the
 board's pads without one); a net only the board has is listed with `at: []`, as are all nets of a board without a
-schematic. Buses are not followed.
+schematic, and with `pins: []` when only tracks, vias or zones carry it. Buses are not followed.
 
 ### CheckDelta
 

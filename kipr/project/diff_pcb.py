@@ -208,12 +208,12 @@ def diff_footprints(base: Board, head: Board):
         changes.append(_change("footprint", "removed", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
                                base_bbox_mm=geom.to_xywh(f.box)))
-        components.append(component("removed", f, None, [], name(f)))
+        components.append(component("removed", f, None, [], name))
     for f in added:
         changes.append(_change("footprint", "added", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
                                head_bbox_mm=geom.to_xywh(f.box)))
-        components.append(component("added", None, f, [], name(f)))
+        components.append(component("added", None, f, [], name))
     for b, h in pairs:
         whats, details = fp_whats(b, h)
         comp_what = [w for w in ("position", "rotation", "footprint", "value", "model", "side", "dnp", "pads",
@@ -221,7 +221,7 @@ def diff_footprints(base: Board, head: Board):
                      if {"position": "moved", "rotation": "rotated", "side": "flipped"}.get(w, w) in whats]
         minor = classify.is_minor(whats)
         if not whats:
-            components.append(component("unchanged", b, h, [], name(h)))
+            components.append(component("unchanged", b, h, [], name))
             continue
         geo = any(w in FP_GEOMETRIC for w in whats)
         layers = sorted(b.layers | h.layers) if geo else []
@@ -243,7 +243,7 @@ def diff_footprints(base: Board, head: Board):
             st = "rotated"
         else:
             st = "changed"  # minor only (marked below)
-        c = component(st, b, h, comp_what or whats, name(h) if h.ref else name(b))
+        c = component(st, b, h, comp_what or whats, name)
         if minor:
             c["minor"] = True
         components.append(c)
@@ -277,11 +277,20 @@ def fp_side(f: Footprint | None):
             "bbox_mm": geom.to_xywh(f.box), "uuid": f.uuid}
 
 
-def component(status, b: Footprint | None, h: Footprint | None, what, ref: str | None = None):
-    """`ref`: a copy label ("R7·2", see copy_labels); the footprint's own reference is then `designator`."""
-    c = {"ref": ref or (h or b).ref, "status": status, "base": fp_side(b), "head": fp_side(h), "what": list(what)}
-    if c["ref"] != (h or b).ref:
-        c["designator"] = (h or b).ref
+def component(status, b: Footprint | None, h: Footprint | None, what, name=lambda f: f.ref):
+    """One part of both boards. `name(footprint)`: what it is listed as on its board, a copy label ("R7·2", see
+    copy_labels) or its reference. The part's `ref` is head's name (base's when head has none); the footprint's
+    own reference is then `designator`. A side that calls the part something else (it was renumbered) says so
+    in its own `ref` (and `designator`)."""
+    named = h if h is not None and h.ref else b if b is not None and b.ref else h or b
+    c = {"ref": name(named), "status": status, "base": fp_side(b), "head": fp_side(h), "what": list(what)}
+    if c["ref"] != named.ref:
+        c["designator"] = named.ref
+    for side, f in (("base", b), ("head", h)):
+        if f is not None and (name(f), f.ref) != (c["ref"], named.ref):
+            c[side]["ref"] = name(f)
+            if name(f) != f.ref:
+                c[side]["designator"] = f.ref
     return c
 
 

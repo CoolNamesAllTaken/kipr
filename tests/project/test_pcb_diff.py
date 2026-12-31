@@ -227,3 +227,33 @@ def test_gerber_extent():
     assert export.gerber_extent("%FSLAX24Y24*%\n%MOIN*%\nX10000Y-10000D03*\n") == [25.4, 25.4, 0.0, 0.0]
     assert export.gerber_extent("%FSLAX46Y46*%\n%MOMM*%\nM02*\n") is None
     assert export.union_box([None, [0, 0, 1, 1], [2, -1, 1, 1]]) == [0, -1, 3, 2]
+
+
+def sides(c):
+    """(ref, designator) of a component and what its sides say themselves."""
+    own = [{k: v for k, v in (c[s] or {}).items() if k in ("ref", "designator")} for s in ("base", "head")]
+    return (c["ref"], c.get("designator"), *own)
+
+
+def test_a_renumbered_part_keeps_its_base_reference_on_the_base_side():
+    _, comps = diff([fp("R9", uuid="a"), fp("C3", x=20, uuid="b"), fp("C5", x=30, uuid="c"), fp("R1", x=40, uuid="d")],
+                    [fp("R90", uuid="a"), fp("C5", x=20, uuid="b"), fp("C3", x=30, uuid="c"), fp("R1", x=40, uuid="d")])
+    assert [sides(c) for c in comps] == [("C3", None, {"ref": "C5"}, {}), ("C5", None, {"ref": "C3"}, {}),
+                                         ("R1", None, {}, {}), ("R90", None, {"ref": "R9"}, {})]
+    assert [c["base"]["x"] for c in comps] == [30, 20, 40, 10]
+
+
+def test_references_of_added_removed_and_unnamed_parts():
+    # R5 goes and another part is renumbered to R5: two components of one name, each side says its own
+    _, comps = diff([fp("R5", uuid="a"), fp("R6", x=20, uuid="b")], [fp("R5", x=20, uuid="b")])
+    assert sorted((c["status"], *sides(c)) for c in comps) == [("changed", "R5", None, {"ref": "R6"}, {}), ("removed", "R5", None, {}, {})]
+    _, (c,) = diff([fp("R7", uuid="a")], [fp("", uuid="a")])  # head took the reference away
+    assert sides(c) == ("R7", None, {}, {"ref": ""})
+
+
+def test_copies_of_a_repeated_reference_say_what_each_side_lists_them_as():
+    _, comps = diff([fp("C1", uuid="a"), fp("C1", x=20, uuid="b")], [fp("C1", uuid="a"), fp("C2", x=20, uuid="b")])
+    assert [sides(c) for c in comps] == [("C1", None, {"ref": "C1·0", "designator": "C1"}, {}),
+                                         ("C2", None, {"ref": "C1·1", "designator": "C1"}, {})]
+    _, comps = diff([fp("C1", uuid="a"), fp("C1", x=20, uuid="b")], [fp("C1", uuid="a"), fp("C1", x=20, uuid="b")])
+    assert [sides(c) for c in comps] == [("C1·0", "C1", {}, {}), ("C1·1", "C1", {}, {})]

@@ -8,12 +8,19 @@ has several. The copper is not repeated here: KiCad's gerbers name the net of ev
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 
 from . import geom
 from .sch import Connectivity, SchematicSet, is_pin_anchor
 
 LABEL_SUBS = ("label", "global_label", "hierarchical_label")
+_NET = re.compile(r'\(net\s+(?:\d+\s+)?"((?:[^"\\]|\\.)*)"\s*\)')
+
+
+def net_names(pcb_text: str) -> set[str]:
+    """Every net a board file names: on pads, tracks, vias and zones, so also one that no pad is on."""
+    return {re.sub(r"\\(.)", r"\1", n) for n in set(_NET.findall(pcb_text))} - {""}
 
 
 def _num(v: float):
@@ -112,8 +119,8 @@ def _pieces(sheet, c: Connectivity) -> dict:
 
 
 def index(schem: SchematicSet | None, nets: dict[str, set[str]] | None, board_nets: dict[str, set[str]] | None = None) -> dict:
-    """The index of one side. `nets`: {net: {"REF.PIN"}} of the schematic, `board_nets` of the board's pads
-    (a net only the board has is listed too, without a place)."""
+    """The index of one side. `nets`: {net: {"REF.PIN"}} of the schematic, `board_nets` of the board (a net
+    only the board has is listed too, without a place; without pins when no pad is on it)."""
     nets, board_nets = nets or {}, board_nets or {}
     out_nets: dict[str, dict] = {}
     for source in (nets, board_nets):
