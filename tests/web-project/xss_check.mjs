@@ -110,7 +110,7 @@ async function checkPages(base, list, tag) {
       noModel: document.querySelectorAll('.kp3d-nomodel li').length,
     }));
     if (r.pwned) problems.push(`${tag} ${hash}: script ran`);
-    if (hash.endsWith('/pcba3d') && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
+    if (hash === `#/p/${review.projects[0].slug}/pcba3d` && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
     if (r.injected.length) problems.push(`${tag} ${hash}: injected elements ${r.injected.join(' | ')}`);
     if (r.scripts.length) problems.push(`${tag} ${hash}: unexpected scripts ${r.scripts.join(', ')}`);
     if (r.links.length) problems.push(`${tag} ${hash}: unsafe URLs ${r.links.join(', ')}`);
