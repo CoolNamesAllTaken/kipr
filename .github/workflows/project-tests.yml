@@ -15,6 +15,8 @@ on:
       - "kipr/cli.py"
       - "kipr/common/**"
       - "kipr/project/**"
+      - "kipr/library/__init__.py"
+      - "kipr/library/ci/**"  # the comment's shared helpers
       - "web/project/**"
       - "web/vendor/**"
       - "tests/project/**"
