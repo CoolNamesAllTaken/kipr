@@ -65,7 +65,7 @@ class TestValidation(unittest.TestCase):
                            ("7fd1a60b01f9", f"7fd1a6{z}0b01f9"), ("www.x.example", "www&#46;x.example"), ("https://x.example", "https&#58;//x.example")):
             self.assertEqual(common.plain(text), want)
         # what a library's names and texts really look like stays as it is
-        for text in ("R_0402_1005Metric", "SOIC-8-1EP_3.9x4.9mm", "LQW15AN3N9B00D", "0.5 mm (min. 0.2)", "Custom_Audio:NS4168", "10 µF ±10 %"):
+        for text in ("R_0402_1005Metric", "SOIC-8-1EP_3.9x4.9mm", "LQW15AN3N9B00D", "0.5 mm (min. 0.2)", "format 20231120 → 20251024", "Custom_Audio:NS4168", "10 µF ±10 %"):
             self.assertEqual(common.plain(text), text)
         self.assertEqual(common.plain("a\0b"), "ab")
 

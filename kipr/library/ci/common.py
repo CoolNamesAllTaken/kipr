@@ -143,8 +143,8 @@ def code(v, maxlen: int = 120) -> str:
 
 
 def _words(s: str) -> str:
-    # commit hashes first, while there are no character references with digits in them
-    s = re.sub(r"(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])", lambda m: "\0".join(re.findall(".{1,6}", m.group())), s, flags=re.I)
+    # commit hashes first, while there are no character references with digits in them; digits alone are a date or a part number
+    s = re.sub(r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])", lambda m: "\0".join(re.findall(".{1,6}", m.group())), s, flags=re.I)
     s = _characters(s).replace("$", "<span>$</span>").replace("&#64;" + ZWSP, "&#64;")
     s = s.replace("&#64;", "&#64;" + ZWSP).replace("&#35;", "&#35;" + ZWSP)
     s = re.sub(r"\b(GH-)(?=\d)", "\\1\0", s, flags=re.I)
