@@ -24,16 +24,16 @@ SYM_WHAT_ORDER = ("symbol", "reference", "value", "footprint", "fields", "dnp", 
 # the differences of a symbol that say.part() has no before and after for
 _SYM_WORDS = {"exclude_from_sim": "simulation setting changed", "moved": "moved", "rotated": "rotated", "mirrored": "mirrored",
               "unit": "unit changed", "library": "symbol drawing changed"}
-_WIRE_WORDS = {"no_connect": "no-connect flag", "bus_entry": "bus entry", "junction": "junction", "text_box": "text box"}
+# one, several: of the items whose KiCad name is not the word for them
+_DRAWN = {"no_connect": ("no-connect flag", "no-connect flags"), "bus": ("bus", "buses"), "bus_entry": ("bus entry", "bus entries")}
 
 
 def _counts(grp) -> str:
     """The items of a cluster in words: "+3 wires, −1 junction"."""
     out = []
     for (side, sub), n in sorted(Counter((s, e.sub) for s, e in grp).items()):
-        name = _WIRE_WORDS.get(sub, sub.replace("_", " "))
-        out.append(f"{'+' if side == 'added' else '−'}{n} {name}{'' if n == 1 else 'es' if name.endswith(('s', 'y')) and name != 'bus entry' else 's'}"
-                   .replace("bus entrys", "bus entries"))
+        one, more = _DRAWN.get(sub, (sub.replace("_", " "), sub.replace("_", " ") + "s"))
+        out.append(f"{'+' if side == 'added' else '−'}{n} {one if n == 1 else more}")
     return ", ".join(out)
 
 

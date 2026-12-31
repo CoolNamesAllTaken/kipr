@@ -111,3 +111,10 @@ def test_once_says_a_text_of_two_sheets_one_time():
     o = say.once({"schematic": {"sheets": [{"title": "left", "changes": [t]}, {"title": "right", "changes": [t]}]}})
     assert o["texts"] == [{"kind": "text", "title": "Text", "is": [["", "A", "B"]], "in": ["left", "right"]}]
     assert say.once({}) == {"parts": [], "moved": [], "texts": [], "other": []}
+
+
+def test_wiring_in_words():
+    from types import SimpleNamespace as E
+    from kipr.project.diff_sch import _counts
+    grp = [("added", E(sub="wire"))] * 3 + [("removed", E(sub="junction"))] + [("added", E(sub="bus_entry"))] * 2
+    assert _counts(grp) == "+2 bus entries, +3 wires, −1 junction"
