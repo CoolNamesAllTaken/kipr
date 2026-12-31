@@ -460,7 +460,9 @@ def demo_board(out: Path) -> dict:
     slug = "demo_board"
     sch = write_sheets(out, slug, ["base", "head"], [
         ("root", "Root", "demo_board.kicad_sch", "1", "modified", [
-            {"kind": "symbol", "ref": "R2", "what": "value", "base": "10k", "head": "4.7k", "bbox_mm": [58.5, 87.5, 13, 11]},
+            {"kind": "symbol", "ref": "R2", "what": "value", "base": "10k", "head": "4.7k", "bbox_mm": [58.5, 87.5, 13, 11],
+             "say": {"title": "R2", "is": [["", "10k DNP", "4.7k"], ["part number", "RC0603FR-0710KL", "RC0603FR-074K7L"], ["footprint", "R_0402", "R_0603"]],
+                     "note": "RC0603FR-074K7L · C99782", "fields": [["MPN", "RC0603FR-0710KL", "RC0603FR-074K7L"], ["Datasheet", "", "https://example.com/r.pdf"]]}},
             {"kind": "symbol", "ref": "U1", "what": "moved", "base": [120, 80], "head": [135, 80], "bbox_mm": [118, 77.5, 29, 11]},
             {"kind": "wire", "what": "rerouted", "bbox_mm": [69, 61, 67, 22]},
             {"kind": "symbol", "ref": "R3", "what": "moved", "whats": ["moved"], "move_only": True, "detail": "moved (165, 32) -> (185, 32)",
@@ -473,6 +475,8 @@ def demo_board(out: Path) -> dict:
         ("root/power", "Power", "power.kicad_sch", "2", "modified", [
             {"kind": "wire", "what": "added", "bbox_mm": [159, 101, 42, 30]},
             {"kind": "label", "ref": "+3V3", "what": "added", "bbox_mm": [199, 129.5, 8, 3.5]},
+            {"kind": "text", "what": "edited", "base": "…rev A", "head": "…rev B", "bbox_mm": [20, 20, 60, 30],
+             "say": {"title": "Text: Revision history", "lines": [["-", "Rev A: first board"], *(["+", f"Rev B: note {i}"] for i in range(1, 12))], "more_lines": 3}},
         ]),
         ("root/connectors", "Connectors", "connectors.kicad_sch", "3", "unchanged", []),
         ("root/sensors", "Sensors", "sensors.kicad_sch", "4", "added", [
@@ -533,8 +537,12 @@ def demo_board(out: Path) -> dict:
                                      "missing_models": [{"path": "${MOCK_LIBS}/3d/<b>no_such_file.step", "refs": ["R1"], **extra}]}
                               for side, extra in (("base", {}), ("head", {"also_on_base": True}))}},
         "bom": {"rows": [
-            {"key": "R2", "refs": ["R2"], "status": "changed", "base": {"value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric", "fields": {"MPN": "RC0603FR-0710KL"}},
-             "head": {"value": "4.7k", "footprint": "Resistor_SMD:R_0603_1608Metric", "fields": {"MPN": "RC0603FR-074K7L"}}, "what": ["value", "MPN"]},
+            {"key": "R2", "refs": ["R2"], "status": "changed",
+             "base": {"value": "10k", "footprint": "Resistor_SMD:R_0603_1608Metric", "dnp": True, "mpn": "RC0603FR-0710KL", "supplier": "C98220",
+                      "fields": {"MPN": "RC0603FR-0710KL", "LCSC": "C98220", "Tolerance": "5%"}},
+             "head": {"value": "4.7k", "footprint": "Resistor_SMD:R_0603_1608Metric", "dnp": False, "mpn": "RC0603FR-074K7L", "supplier": "C99782",
+                      "fields": {"MPN": "RC0603FR-074K7L", "LCSC": "C99782", "Tolerance": "1%"}},
+             "what": ["value", "dnp", "fields", "fields_minor"], "fields_changed": {"significant": ["MPN", "LCSC"], "minor": ["Tolerance"]}},
             {"key": "C2", "refs": ["C2"], "status": "added", "base": None, "head": {"value": "1u", "footprint": "Capacitor_SMD:C_0603_1608Metric", "fields": {"MPN": "GRM188R61A105KA61D"}}, "what": []},
             {"key": "U9", "refs": ["U9"], "status": "removed", "base": {"value": "OLD", "footprint": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "fields": {}}, "head": None, "what": []},
             {"key": "C1", "refs": ["C1"], "status": "changed", "minor": True, "what": ["fields_minor"],
@@ -553,12 +561,16 @@ def demo_board(out: Path) -> dict:
             {"net": "/SCL", "status": "renamed", "added": [], "removed": [], "renamed_from": "/I2C_CLK"},
         ]},
         "checks": {
-            "erc": {"base_count": 3, "head_count": 3,
-                    "new": [{"severity": "warning", "type": "pin_not_connected", "description": "Pin not connected", "items": ["U5 pin 3 (SDO)"], "pos_mm": [85.0, 72.0], "sheet": "root/sensors"}],
-                    "fixed": [{"severity": "error", "type": "power_pin_not_driven", "description": "Input power pin not driven", "items": ["U9 pin 8"], "pos_mm": [80.0, 70.0], "sheet": "root/legacy"}],
+            "erc": {"base_count": 2, "head_count": 2, "compared": True,
+                    "new": [{"severity": "warning", "type": "pin_not_connected", "description": "Pin not connected", "items": ["U5 pin 3 (SDO)"], "pos_mm": [85.0, 72.0], "sheet": "/", "sheet_id": "root/sensors", "sheet_ids": ["root/sensors", "root/connectors"]}],
+                    "existing": [{"severity": "warning", "type": "pin_to_pin", "description": "Pins of type Output and Output are connected", "items": ["U2 pin 3"], "pos_mm": [180.0, 115.0], "sheet": "/Power/"}],
+                    "fixed": [{"severity": "error", "type": "power_pin_not_driven", "description": "Input power pin not driven", "items": ["U9 pin 8"], "pos_mm": [80.0, 70.0], "sheet": "/Legacy/", "sheet_id": "root/legacy"}],
                     "report": {"base": None, "head": None}},
-            "drc": {"base_count": 5, "head_count": 6,
-                    "new": [{"severity": "error", "type": "clearance", "description": "Clearance violation (0.15 mm < 0.2 mm)", "items": ["Track /SDA", "Pad C2.1"], "pos_mm": [135.3, 91.6]},
+            "drc": {"base_count": 3, "head_count": 4, "compared": True,
+                    "existing": [{"severity": "error", "type": "track_width", "description": "Track width (0.1 mm < 0.15 mm)", "items": ["Track [GND] on bottom_copper, length 9.4 mm"], "pos_mm": [106.0, 95.0], "layer": "B.Cu", "side": "bottom"},
+                                 {"severity": "warning", "type": "lib_footprint_issues", "description": "The library 'Mock' is not installed", "items": ["Footprint R10"], "pos_mm": [140.0, 100.0], "side": "bottom"}],
+                    "new": [{"severity": "error", "type": "clearance", "description": "Clearance violation (0.15 mm < 0.2 mm)", "items": ["Track /SDA", "Pad C2.1"], "pos_mm": [135.3, 91.6],
+                             "was": "warning, actual 0.18 mm", "base": {"severity": "warning", "description": "Clearance violation (0.18 mm < 0.2 mm)", "pos_mm": [135.3, 91.6]}},
                             {"severity": "warning", "type": "silk_overlap", "description": "Silkscreen overlap", "items": ["U1 silk", "PCB text 'SENSORS' on F.Silkscreen"], "pos_mm": [124.0, 84.0],
                              "font_dependent": ["Poppins"]}],
                     "fixed": [{"severity": "warning", "type": "track_dangling", "description": "Track has unconnected end", "items": ["Track /OLD"], "pos_mm": [126.0, 86.0]}],
@@ -745,10 +757,13 @@ def renumbered(out: Path) -> dict:
         comps.append(c)
     return {"slug": slug, "name": slug, "path": "boards/renumbered", "status": "modified", "kind": "board",
             "summary": {"sheets_changed": 0, "layers_changed": 0, "components": {"added": 0, "removed": 0, "moved": 0, "changed": 3}, "nets_changed": 1,
-                        "erc": None, "drc": {"new": 0, "fixed": 0}},
+                        "erc": None, "drc": None},
             "schematic": None, "pcb": pcb, "find": find,
             "pcba3d": {"base": {"glb": f"p/{slug}/3d/base.glb"}, "head": {"glb": f"p/{slug}/3d/head.glb"}, "components": comps},
-            "bom": None, "netlist": None, "checks": {"erc": None, "drc": {"base_count": 0, "head_count": 0, "new": [], "fixed": [], "report": {"base": None, "head": None}}},
+            "bom": None, "netlist": None, "checks": {"erc": None, "drc": {  # base has no DRC result: nobody knows which of head's are new
+                "base_count": None, "head_count": 2, "new": [], "fixed": [], "compared": False, "report": {"base": None, "head": None},
+                "unsorted": [{"severity": "error", "type": "track_dangling", "description": "Track has unconnected end", "items": ["Track [/GUARD] on B.Cu"], "pos_mm": [124.0, 74.0], "side": "bottom", "layer": "B.Cu"},
+                             {"severity": "warning", "type": "silk_overlap", "description": "Silkscreen overlap", "items": ["Reference field of D1"], "pos_mm": [112.0, 76.0]}]}},
             "errors": []}
 
 

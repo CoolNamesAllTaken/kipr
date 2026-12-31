@@ -1,5 +1,5 @@
-// BOM, netlist and ERC/DRC delta tables with text + status filters and sortable columns. With one version
-// picked (version.js) the BOM and the netlist list all of that version, ERC/DRC what only that version has.
+// BOM and netlist tables with text + status filters and sortable columns, and the impedance table. With one
+// version picked (version.js) the BOM and the netlist list all of that version. ERC/DRC: findings.js.
 import { el, clear, badge, arr, obj, cellText } from './util.js';
 import { formatHash } from './route.js';
 import { versionOf } from './version.js';
@@ -23,9 +23,10 @@ export function statusCounts(rows, key = 'status') {
 
 /**
  * Generic filtered table. columns: [{title, get(row) -> Node|string, sort(row) -> string|number, cls}]
- * rows carry .status; hay(row) is the text searched by the filter box.
+ * rows carry .status; hay(row) is the text searched by the filter box; at most `limit` rows are
+ * shown at once; `tools`: with the filter box and the status buttons above.
  */
-function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText, rowClass, changesFilter = false }) {
+export function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText, rowClass, changesFilter = false, limit = Infinity, tools = true }) {
   // changesFilter: a first "Changes" option (every status but unchanged and minor), the default
   const state = { q: ctx.route.params.q || '', st: ctx.route.params.st || (changesFilter ? 'changes' : ''), sort: null, dir: 1 };
   const isChange = (r) => r.status !== 'unchanged' && r.status !== 'minor';
@@ -39,7 +40,8 @@ function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText
   }
   const shown = el('span', { class: 'muted small' });
   const table = el('table', { class: 'grid' });
-  container.append(el('div', { class: 'table-tools' }, input, seg, el('span', { class: 'spacer' }), shown), el('div', { class: 'scroll-x' }, table));
+  const bar = el('div', { class: 'table-tools' }, input, seg, el('span', { class: 'spacer' }), shown);
+  container.append(...(tools ? [bar] : []), el('div', { class: 'scroll-x' }, table));
   input.addEventListener('input', () => { state.q = input.value; sync(); });
 
   function sync() {
@@ -62,10 +64,10 @@ function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText
         return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * state.dir;
       });
     }
-    const body = el('tbody', {}, list.map((r) => el('tr', { class: rowClass ? rowClass(r) : null }, columns.map((c) => el('td', { class: c.cls || null }, c.get(r))))));
+    const body = el('tbody', {}, list.slice(0, limit).map((r) => el('tr', { class: rowClass ? rowClass(r) : null }, columns.map((c) => el('td', { class: c.cls || null }, c.get(r))))));
     if (!list.length) body.append(el('tr', {}, el('td', { colspan: columns.length, class: 'muted' }, rows.length ? 'No rows match.' : emptyText)));
     table.append(el('thead', {}, head), body);
-    shown.textContent = `${list.length} of ${rows.length}`;
+    shown.textContent = `${Math.min(list.length, limit)} of ${list.length > limit && list.length < rows.length ? `${list.length} matching` : rows.length}${list.length > limit ? '. Type to narrow the list.' : ''}`;
   }
   render();
   return { focus() { input.focus(); } };
@@ -81,29 +83,57 @@ function delta(b, h) {
   return [bs ? el('del', {}, bs) : null, bs && hs ? ' → ' : null, hs ? el('ins', {}, hs) : null];
 }
 
-/** A part's or net's name in a table: selects it (selection.js); the line above the table leads to it. */
+/** A net's name in a table: selects it (selection.js); the line above the table leads to it. */
 const pickButton = (kind, id, text = id) => el('button', { class: 'pick', title: `Select ${kind} ${text}`, onclick: () => select({ kind, id }) }, text);
-const refButtons = (r) => {
-  const refs = arr(r.refs).map(String);
-  return refs.length ? refs.flatMap((ref, i) => (i ? [', ', pickButton('part', ref)] : [pickButton('part', ref)])) : String(r.key ?? '');
-};
+
+/** ref -> the tab that shows the part: the layout when it is on the board, else the schematic. */
+function partTabs(project) {
+  const onBoard = new Set();
+  for (const c of arr(obj(project.pcba3d)?.components).filter(obj)) {
+    for (const x of [c, obj(c.base), obj(c.head)]) for (const k of ['ref', 'designator']) if (typeof x?.[k] === 'string') onBoard.add(x[k]);
+  }
+  return (ref) => (obj(project.pcb) && onBoard.has(ref) ? 'layout' : obj(project.schematic) ? 'schematic' : null);
+}
+
+/** The references of a BOM row, each a link to the part. */
+function refLinks(project) {
+  const tabOf = partTabs(project);
+  const link = (ref) => {
+    const tab = tabOf(ref);
+    return tab ? el('a', { class: 'pick', href: formatHash({ slug: project.slug, tab, params: { part: ref } }), title: `Show ${ref} in ${tab}`, onclick: () => select({ kind: 'part', id: ref }) }, ref)
+      : pickButton('part', ref);
+  };
+  return (r) => { const refs = arr(r.refs).map(String); return refs.length ? refs.flatMap((ref, i) => (i ? [', ', link(ref)] : [link(ref)])) : String(r.key ?? ''); };
+}
+
+const field = (r, side, k) => obj(r[side])?.[k];
+/** A field of a BOM row as text; "~" is KiCad's empty value. */
+const val = (r, side, k) => { const t = cellText(field(r, side, k)).trim(); return t === '~' ? '' : t; };
+const text = (r, k) => val(r, 'head', k) || val(r, 'base', k);
+
+/** "DNP → populated" for a part of both versions, "DNP" for one that is not fitted. */
+export function dnpWords(r) {
+  const b = obj(r.base); const h = obj(r.head);
+  const dnp = (s) => s.dnp === true;
+  if (b && h && dnp(b) !== dnp(h)) return dnp(b) ? ['DNP', 'populated'] : ['populated', 'DNP'];
+  return [b && dnp(b) ? 'DNP' : '', h && dnp(h) ? 'DNP' : ''];
+}
 
 /** The BOM of one version alone: every part it has, with that version's values. */
-function bomOfVersion(container, rows, ctx, side) {
+function bomOfVersion(container, rows, ctx, side, refs) {
   const list = rows.filter((r) => obj(r[side]));
-  const get = (r, k) => cellText(r[side][k]);
+  const get = (r, k) => val(r, side, k);
   return filteredTable(container, {
     rows: list, ctx, emptyText: `The ${side} version has no BOM.`,
     statuses: ['added', 'removed', 'changed', 'minor', 'unchanged'],
     hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${JSON.stringify(r[side])}`,
     columns: [
       { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
-      { title: 'Refs', get: refButtons, sort: (r) => arr(r.refs)[0] || r.key || '' },
-      { title: 'Qty', get: (r) => String(arr(r.refs).length || 1), cls: 'num', sort: (r) => arr(r.refs).length },
+      { title: 'Ref', get: refs, sort: (r) => arr(r.refs)[0] || r.key || '' },
       { title: 'Value', get: (r) => get(r, 'value'), sort: (r) => get(r, 'value') },
+      { title: 'DNP', get: (r) => (r[side].dnp === true ? 'DNP' : ''), sort: (r) => (r[side].dnp === true ? 0 : 1) },
+      { title: 'Part number', get: (r) => [get(r, 'mpn'), get(r, 'supplier') ? el('div', { class: 'small muted' }, get(r, 'supplier')) : null], sort: (r) => get(r, 'mpn') || get(r, 'supplier') },
       { title: 'Footprint', get: (r) => get(r, 'footprint'), sort: (r) => get(r, 'footprint') },
-      { title: 'MPN', get: (r) => get(r, 'mpn'), sort: (r) => get(r, 'mpn') },
-      { title: 'DNP', get: (r) => (r[side].dnp === true ? 'yes' : ''), sort: (r) => (r[side].dnp === true ? 0 : 1) },
     ],
   });
 }
@@ -114,36 +144,39 @@ export function createBomView(project, container, ctx) {
   const rows = arr(bom?.rows).filter(obj).map((r) => ({ ...r, status: r.minor === true ? 'minor' : typeof r.status === 'string' ? r.status : 'unknown' }));
   if (!bom) { container.append(el('div', { class: 'empty' }, 'No BOM in this project.')); return { destroy() {} }; }
   const version = versionOf(project);
+  const refs = refLinks(project);
   if (version !== 'both') {
-    const one = bomOfVersion(container, rows, ctx, version);
+    const one = bomOfVersion(container, rows, ctx, version, refs);
     return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), one.focus(), true) : false) };
   }
-  const field = (r, side, k) => obj(r[side])?.[k];
-  const fieldsDelta = (r) => {
+  // the fields that differ and have no column: behind a click, a changed part has up to a dozen
+  const otherFields = (r) => {
     const b = obj(field(r, 'base', 'fields')) || {}; const h = obj(field(r, 'head', 'fields')) || {};
     const fc = obj(r.fields_changed);
-    // the backend's classification when present (noise such as empty Sim.* fields is never listed);
-    // older data: every key that differs
+    // the backend's classification when present (noise such as empty Sim.* fields is never listed)
     // (added/removed rows and older data: every non-empty field that differs, minus Sim.* / ki_* noise)
-    const sig = fc ? arr(fc.significant).map(String) : [...new Set([...Object.keys(b), ...Object.keys(h)])]
+    const keys = fc ? [...arr(fc.significant), ...arr(fc.minor)].map(String) : [...new Set([...Object.keys(b), ...Object.keys(h)])]
       .filter((k) => !/^(sim\.|ki_)/i.test(k) && cellText(b[k]).trim() !== cellText(h[k]).trim());
-    const minor = fc ? arr(fc.minor).map(String) : [];
-    return [...sig.map((k) => el('div', { class: 'small' }, el('span', { class: 'muted' }, `${k}: `), delta(b[k], h[k]))),
-      ...minor.map((k) => el('div', { class: 'small muted', title: 'minor: not counted as a change' }, `${k}: `, delta(b[k], h[k])))];
+    const inColumn = (k) => ['mpn', 'supplier'].some((c) => (val(r, 'base', c) || val(r, 'head', c)) && cellText(b[k]).trim() === val(r, 'base', c) && cellText(h[k]).trim() === val(r, 'head', c));
+    const left = keys.filter((k) => !inColumn(k));
+    return left.length ? el('details', {}, el('summary', {}, `Show ${left.length} field${left.length === 1 ? '' : 's'}`),
+      left.map((k) => el('div', { class: 'small' }, el('span', { class: 'muted' }, `${k}: `), delta(b[k], h[k])))) : null;
   };
+  // a design without part numbers, DNP parts or other fields has no column for them
+  const some = (f) => rows.some(f);
   const t = filteredTable(container, {
     rows, ctx, emptyText: 'The BOM is empty.', rowClass, changesFilter: true,
     statuses: ['added', 'removed', 'changed', 'minor', 'unchanged'],
-    hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${JSON.stringify(r.base || {})} ${JSON.stringify(r.head || {})}`,
+    hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${dnpWords(r).join(' ')} ${JSON.stringify(r.base || {})} ${JSON.stringify(r.head || {})}`,
     columns: [
       { title: 'Status', get: (r) => badge('status', r.status), sort: (r) => r.status },
-      { title: 'Refs', get: refButtons, sort: (r) => arr(r.refs)[0] || r.key || '' },
-      { title: 'Qty', get: (r) => delta(obj(r.base) ? arr(r.refs).length || 1 : '', obj(r.head) ? arr(r.refs).length || 1 : ''), cls: 'num', sort: (r) => arr(r.refs).length },
-      { title: 'Value', get: (r) => delta(field(r, 'base', 'value'), field(r, 'head', 'value')), sort: (r) => String(field(r, 'head', 'value') ?? field(r, 'base', 'value') ?? '') },
-      { title: 'Footprint', get: (r) => delta(field(r, 'base', 'footprint'), field(r, 'head', 'footprint')), sort: (r) => String(field(r, 'head', 'footprint') ?? '') },
-      { title: 'Fields changed', get: fieldsDelta },
-      { title: 'What', get: (r) => arr(r.what).map(String).join(', ') },
-    ],
+      { title: 'Ref', get: refs, sort: (r) => arr(r.refs)[0] || r.key || '' },
+      { title: 'Value', get: (r) => delta(val(r, 'base', 'value'), val(r, 'head', 'value')), sort: (r) => text(r, 'value') },
+      some((r) => dnpWords(r).some(Boolean)) && { title: 'DNP', get: (r) => delta(...dnpWords(r)), sort: (r) => { const [b, h] = dnpWords(r); return b !== h ? 0 : b ? 1 : 2; } },
+      some((r) => text(r, 'mpn') || text(r, 'supplier')) && { title: 'Part number', get: (r) => [el('div', {}, delta(val(r, 'base', 'mpn'), val(r, 'head', 'mpn'))), el('div', { class: 'small muted' }, delta(val(r, 'base', 'supplier'), val(r, 'head', 'supplier')))], sort: (r) => text(r, 'mpn') || text(r, 'supplier') },
+      { title: 'Footprint', get: (r) => delta(val(r, 'base', 'footprint'), val(r, 'head', 'footprint')), sort: (r) => text(r, 'footprint') },
+      some(otherFields) && { title: 'Other fields', get: otherFields },
+    ].filter(Boolean),
   });
   return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), t.focus(), true) : false) };
 }
@@ -193,130 +226,16 @@ function netsOfVersion(project, container, ctx, side, changes, pins) {
   return { destroy() { gone = true; }, onKey: (e) => (e.key === '/' && t ? (e.preventDefault(), t.focus(), true) : false) };
 }
 
-const SEV_ORDER = { error: 0, warning: 1, info: 2, exclusion: 3 };
-
-/** "font-dependent" badge for a violation whose items are text in a font kicad-cli didn't have. */
-function fontBadge(r) {
-  const faces = arr(r.font_dependent).filter((x) => typeof x === 'string');
-  if (!faces.length) return null;
-  return [' ', badge('sev', 'font-dependent', `text in ${faces.join(', ')}, which was not available: KiCad substituted another font`)];
-}
-
-export function createChecksView(project, container, ctx) {
-  const checks = obj(project.checks) || {};
-  const version = versionOf(project);
-  if (version !== 'both') {
-    container.append(el('p', { class: 'muted' }, `Only violations that the ${version} version has and the ${version === 'base' ? 'head' : 'base'} version does not have. Violations in both are not listed.`));
-  }
-  let any = false;
-  for (const [kind, label] of [['drc', 'DRC (layout)'], ['erc', 'ERC (schematic)']]) {
-    const d = obj(checks[kind]);
-    const sec = el('section', { class: 'card' });
-    container.append(sec);
-    if (!d) { sec.append(el('h3', {}, label), el('p', { class: 'muted' }, 'Not run.')); continue; }
-    any = true;
-    const newRows = version === 'base' ? [] : arr(d.new).filter(obj).map((r) => ({ ...r, status: 'new' }));
-    const fixedRows = version === 'head' ? [] : arr(d.fixed).filter(obj).map((r) => ({ ...r, status: 'fixed' }));
-    const n = (v) => (typeof v === 'number' ? String(v) : '?');
-    sec.append(el('h3', {}, label, ' ', el('span', { class: 'muted' }, version === 'both' ? `${n(d.base_count)} → ${n(d.head_count)}` : `${n(d[`${version}_count`])} in ${version}`), ' ',
-      newRows.length ? badge('delta', `+${newRows.length} new`) : null, ' ', fixedRows.length ? badge('delta', `${fixedRows.length} fixed`) : null));
-    const where = (r) => {
-      const p = r.pos_mm;
-      if (!Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)) return typeof r.sheet === 'string' ? r.sheet : '';
-      const at = `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
-      const href = kind === 'drc'
-        ? formatHash({ slug: project.slug, tab: 'layout', params: { at } })
-        : formatHash({ slug: project.slug, tab: 'schematic', item: typeof r.sheet === 'string' ? r.sheet : null, params: {} });
-      return el('a', { href, title: 'Show on the board / sheet' }, `(${p[0].toFixed(2)}, ${p[1].toFixed(2)})`, typeof r.sheet === 'string' ? ` ${r.sheet}` : '');
-    };
-    const sub = el('div');
-    sec.append(sub);
-    filteredTable(sub, {
-      rows: [...newRows, ...fixedRows], ctx: { ...ctx, route: { ...ctx.route, params: {} }, setRoute: () => {} }, emptyText: 'No new or fixed violations.',
-      rowClass: (r) => (r.status === 'new' ? 'row-removed' : 'row-added'),
-      statuses: ['new', 'fixed'],
-      hay: (r) => `${r.severity} ${r.type} ${r.description} ${arr(r.items).join(' ')} ${r.sheet || ''}${arr(r.font_dependent).length ? ' font-dependent' : ''}`,
-      columns: [
-        { title: '', get: (r) => badge('status', r.status), sort: (r) => r.status },
-        { title: 'Severity', get: (r) => badge('sev', r.severity), sort: (r) => SEV_ORDER[r.severity] ?? 9 },
-        { title: 'Type', get: (r) => [el('code', {}, String(r.type ?? '')), fontBadge(r)], sort: (r) => String(r.type ?? '') },
-        { title: 'Description', get: (r) => [String(r.description ?? ''), arr(r.items).length ? el('ul', { class: 'items' }, arr(r.items).map((i) => el('li', {}, String(i)))) : null] },
-        { title: 'Where', get: where },
-      ],
-    });
-  }
-  const grid = obj(checks.grid);
-  if (grid && version !== 'base') container.append(gridCard(project, grid));
-  const imp = obj(checks.impedance);
-  if (imp) container.append(impedanceCard(version === 'both' ? imp : impedanceOf(imp, version)));
-  if (!any && !obj(checks.drc) && !obj(checks.erc)) container.prepend(el('p', { class: 'muted' }, 'ERC/DRC were not run for this project.'));
-  return { destroy() {} };
-}
-
 const num = (v) => typeof v === 'number' && Number.isFinite(v);
-const box4 = (b) => Array.isArray(b) && b.length === 4 && b.every(num) && b[2] > 0 && b[3] > 0;
-
-/** Link to a spot on a schematic sheet: #/p/<slug>/schematic/<sheet>?at=x,y,w,h (or x,y). */
-export function sheetSpotHash(slug, sheet, bboxMm, posMm) {
-  let at = null;
-  if (box4(bboxMm)) at = bboxMm.map((v) => +v.toFixed(3)).join(',');
-  else if (Array.isArray(posMm) && posMm.length === 2 && posMm.every(num)) at = posMm.map((v) => +v.toFixed(3)).join(',');
-  return formatHash({ slug, tab: 'schematic', item: typeof sheet === 'string' ? sheet : null, params: { at } });
-}
-
-/** Group grid findings by sheet, in the backend's (hierarchy) order. */
-export function gridGroups(items) {
-  const groups = new Map();
-  for (const f of arr(items).filter(obj)) {
-    const k = typeof f.sheet === 'string' ? f.sheet : '';
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(f);
-  }
-  return [...groups].map(([sheet, list]) => ({ sheet, items: list }));
-}
-
-// checks.grid: schematic items off the connection grid, one block per sheet; a row links to the spot
-function gridCard(project, g) {
-  const items = arr(g.items).filter(obj);
-  const mil = num(g.grid_mil) ? g.grid_mil : '?';
-  const scope = g.mode === 'all' ? 'all items' : 'items the PR added or moved';
-  const sec = el('section', { class: 'card grid-check' });
-  sec.append(el('h3', {}, `Schematic grid (${mil} mil)`, ' ',
-    el('span', { class: 'muted' }, `${scope}${num(g.checked) ? `, ${g.checked} points checked` : ''}`), ' ',
-    items.length ? badge('sev', 'warning') : null, ' ', items.length ? badge('delta', `${items.length} off grid`) : null));
-  if (!items.length) { sec.append(el('p', { class: 'muted' }, 'Everything checked is on the grid.')); return sec; }
-  const sheets = new Map(arr(obj(project.schematic)?.sheets).filter(obj).map((s) => [s.id, s]));
-  for (const { sheet, items: list } of gridGroups(items)) {
-    const sh = sheets.get(sheet);
-    const rows = list.map((f) => {
-      const who = typeof f.ref === 'string' && f.ref ? f.ref : typeof f.text === 'string' ? f.text : '';
-      const pos = Array.isArray(f.pos_mm) && f.pos_mm.length === 2 && f.pos_mm.every(num) ? f.pos_mm : null;
-      const file = typeof f.file === 'string' ? `${f.file}${Number.isInteger(f.line) ? `:${f.line}` : ''}` : '';
-      const rel = arr(f.related).filter(obj);
-      return el('tr', {},
-        el('td', {}, badge('status', typeof f.change === 'string' ? f.change : null)),
-        el('td', {}, badge('kind', String(f.kind ?? '').replace(/_/g, ' '))),
-        el('td', {}, el('code', {}, who)),
-        el('td', {}, String(f.detail ?? ''), rel.length ? el('ul', { class: 'items' }, rel.map((r) => el('li', {},
-          `${String(r.kind ?? '').replace(/_/g, ' ')}${typeof r.text === 'string' ? ` ${r.text}` : ''}${Number.isInteger(r.line) ? ` (line ${r.line})` : ''}`))) : null),
-        el('td', {}, el('a', { href: sheetSpotHash(project.slug, sheet, f.bbox_mm, f.pos_mm), title: 'Show on the sheet' },
-          pos ? `(${pos[0].toFixed(2)}, ${pos[1].toFixed(2)})` : 'sheet'), file ? el('div', { class: 'small muted path' }, file) : null));
-    });
-    sec.append(el('h4', {}, el('a', { href: formatHash({ slug: project.slug, tab: 'schematic', item: sheet || null }) }, sh?.title || sheet || '?'),
-      ' ', el('span', { class: 'muted' }, `${sheet} · ${list.length} item${list.length === 1 ? '' : 's'}`)),
-    el('div', { class: 'scroll-x' }, el('table', { class: 'grid' },
-      el('thead', {}, el('tr', {}, ['', 'Kind', 'Item', 'Detail', 'Where'].map((t) => el('th', { scope: 'col' }, t)))),
-      el('tbody', {}, rows))));
-  }
-  return sec;
-}
-
 // checks.impedance: Z per net class x layer (field solver or closed form), base -> head, judged by the controlled
 // length out of tolerance. Compact: symbols in the table, the inputs (width groups, left-out stubs, stackup, model
 // parameters, notes) in tooltips.
 const IMP_FLAG = {
   new_violation: ['▲', 'newly out of tolerance', 'bad'],
+  worse_violation: ['▲', 'further out of tolerance than on base', 'bad'],
+  no_result: ['?', 'a result on base, none on head', 'warn'],
   violation: ['⚠', 'out of tolerance (also on base)', 'warn'],
+  unsorted_violation: ['⚠', 'out of tolerance (base has no result to compare with)', 'warn'],
   fixed: ['✓', 'back in tolerance', 'ok'],
   stackup_shift: ['≋', 'Z moved by a stackup change', 'warn'],
   width_change: ['↔', 'track width or pair gap changed', 'warn'],
@@ -362,15 +281,15 @@ export function impedanceOf(z, side) {
   return { ...z, rows, stackup_changes: [], count: { rows: rows.length, violations: rows.filter((r) => r.severity === 'warn').length, new_violations: 0 } };
 }
 
-function impedanceCard(z) {
+export function impedanceCard(z) {
   const rows = arr(z.rows).filter(obj);
   const c = obj(z.count) || {};
-  const sec = el('section', { class: 'card impedance-check' });
+  const sec = el('div', { class: 'impedance-check' });
   const field = z.solver === 'field';
   const method = `${z.method || 'closed-form estimate'}${z.boarddd ? `, boarddd ${z.boarddd}` : ''}. ${field
     ? 'Each Z carries the solver\'s own error estimate (hover a row).' : 'About ±2 % of a field solver inside the models\' validity ranges.'} Fab tolerance is ±10 %. Every track width (and pair gap) is evaluated and weighted by its length; launch stubs, breakouts and short pieces are left out. A review aid, not a sign-off.${z.solver_note ? `\n${z.solver_note}` : ''}`;
   sec.append(el('h3', {}, 'Impedance', ' ', el('span', { class: 'muted imp-method', title: method }, field ? 'field solver' : 'closed-form estimate'), ' ',
-    num(c.new_violations) && c.new_violations ? badge('sev', 'error', 'newly out of tolerance') : num(c.violations) && c.violations ? badge('sev', 'warning') : null, ' ',
+    num(c.new_violations) && c.new_violations ? badge('sev', 'error', 'newly out of tolerance, or worse') : num(c.violations) && c.violations ? badge('sev', 'warning') : null, ' ',
     rows.length ? badge('delta', `${num(c.violations) ? c.violations : 0} / ${num(c.rows) ? c.rows : 0} out of tol.`) : null));
   if (!rows.length) { sec.append(el('p', { class: 'muted' }, 'No net class has an impedance target.')); return sec; }
   const sc = arr(z.stackup_changes).filter(obj);
@@ -401,7 +320,7 @@ function impedanceCard(z) {
   sec.append(el('div', { class: 'scroll-x' }, el('table', { class: 'grid impedance' },
     el('thead', {}, el('tr', {}, ['', 'Class', 'Layer', 'Str.', 'w/gap mm', 'Z Ω', 'Target', 'Dev.', 'Out mm', ''].map((x) => el('th', { scope: 'col' }, x)))),
     el('tbody', {}, body))),
-  el('p', { class: 'small muted' }, 'w/gap, Z and Dev. are the longest-routed width; Out is the length (any width) out of tolerance. ▲ new violation · ⚠ out of tolerance / check · ≋ stackup change · ↔ width/gap change · * outside the model\'s range. Hover a row for every width and the inputs.'));
+  el('p', { class: 'small muted' }, 'w/gap, Z and Dev. are the longest-routed width; Out is the length (any width) out of tolerance. ▲ new or worse violation · ⚠ out of tolerance / check · ≋ stackup change · ↔ width/gap change · * outside the model\'s range. Hover a row for every width and the inputs.'));
   return sec;
 }
 

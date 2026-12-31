@@ -1,4 +1,7 @@
 import json
+from pathlib import Path
+
+import pytest
 
 from kipr.project import diff_net, export
 from kipr.project.sch import Sheet
@@ -125,3 +128,194 @@ def test_fast_checks_isolate_only_erc_drc_and_change_the_cache_key(tmp_path):
     home = export.isolated_home(str(tmp_path))
     with open(f"{home}/.config/kicad/10.0/fp-lib-table") as fh:
         assert "(lib " not in fh.read()
+
+
+# --- where a finding is, and what is known about it ----------------------------------------
+
+
+def vio(*items, **kw):
+    return {"severity": "error", "type": "clearance", "description": "d", "items": list(items), "uuids": ["u"], "pos_mm": [1.0, 2.0],
+            "sheet": None, "category": "violation", **kw}
+
+
+REPORTS = Path(__file__).with_name("reports")  # what kicad-cli 10.0.7 says of KiCad's demo complex_hierarchy with one thing changed
+
+
+def report(name, kind="drc"):
+    return diff_net.parse_report((REPORTS / f"{name}.json").read_text(encoding="utf-8"), kind)
+
+
+def compare(name, kind="drc"):
+    return diff_net.check_delta(report(f"{name}.base", kind), report(f"{name}.head", kind))
+
+
+class _Board:
+    layers = [{"name": "F.Cu", "user_name": "top_copper"}, {"name": "B.Cu", "user_name": "bottom_copper"}, {"name": "In1.Cu", "user_name": None},
+              {"name": "B.SilkS", "user_name": None}, {"name": "Edge.Cuts", "user_name": None}]
+
+    class _F:
+        def __init__(self, ref, side):
+            self.ref, self.side = ref, side
+    footprints = [_F("R1", "bottom"), _F("R2", "top"), _F("R3", "top"), _F("R3", "bottom")]
+
+
+def test_drc_findings_know_their_side():
+    want = [(("Track [GND] on bottom_copper, length 3.8 mm",), "bottom", "B.Cu"), (("Pad 1 [GND] of R1 on top_copper",), "top", "F.Cu"),
+            (("Footprint R1",), "bottom", None), (("Reference field of R1 on B.Silkscreen",), "bottom", "B.SilkS"),
+            (("Track [A] on In1.Cu, length 1 mm", "Pad 1 of R1 on bottom_copper"), None, "In1.Cu"),  # the marker is on the first
+            (("Via [GND] on top_copper - bottom_copper", "Track [A] on bottom_copper, length 2 mm"), "bottom", "B.Cu"),
+            (("Zone [GND] on In1.Cu, priority 0",), None, "In1.Cu"), (("Zone [GND] on bottom_copper, priority 12",), "bottom", "B.Cu"),
+            (("Footprint text of R1 (-)",), "bottom", None), (("PTH pad 1 [GND] of R1",), None, None), (("Footprint R3",), None, None), (("Segment on Edge.Cuts",), None, "Edge.Cuts"), ((), None, None)]
+    vs = [vio(*items) for items, _, _ in want]
+    diff_net.locate_drc(vs, _Board())
+    assert [(v.get("side"), v.get("layer")) for v in vs] == [(s, ly) for _, s, ly in want]
+    diff_net.locate_drc(vs, None)
+
+
+def _hierarchy():
+    """complex_hierarchy's sheets with only the symbols that the report below names, each under its own uuid."""
+    from kipr.project import sch
+
+    def file(*uuids, sheets=""):
+        return "(kicad_sch (version 20250114)" + "".join(f'(symbol (lib_id "x") (at 0 0 0) (uuid "{u}"))' for u in uuids) + sheets + ")"
+    sub = lambda name, uuid: f'(sheet (at 0 0) (size 9 9) (uuid "{uuid}") (property "Sheetname" "{name}") (property "Sheetfile" "ampli_ht.kicad_sch"))'  # noqa: E731
+    files = {"r.kicad_sch": file("00000000-0000-0000-0000-00004b3a12f4", "00000000-0000-0000-0000-00004b3a1564",
+                                 sheets=sub("ampli_ht_vertical", "a1") + sub("ampli_ht_horizontal", "a2")),
+             "ampli_ht.kicad_sch": file(*AMPLI)}
+    return sch.load_hierarchy(files.get, "r.kicad_sch", "x").sheets
+
+
+AMPLI = [v["uuids"][0] for v in report("all-under-root", "erc") if v["items"][0].split()[1] in ("P301", "R301", "P302")]
+
+
+def test_erc_findings_of_a_real_report_go_to_the_sheet_they_are_on():
+    """KiCad lists the findings of every sheet under "/". The item's uuid says where it is drawn."""
+    vs = report("all-under-root", "erc")
+    assert {v["sheet"] for v in vs} == {"/"} and len(AMPLI) == 3
+    diff_net.locate_erc(vs, _hierarchy())
+    got = {v["items"][0].split()[1]: (v.get("sheet_id"), v.get("sheet_ids")) for v in vs}
+    both = ["root/ampli_ht_vertical", "root/ampli_ht_horizontal"]
+    assert got["P101"] == ("root", None)
+    assert got["P301"] == got["R301"] == got["P302"] == (both[0], both)  # the file is used twice: one opened, both named
+    twice = [v for v in report("all-under-root", "erc") if v["uuids"][0] == AMPLI[0]] * 2
+    twice = [dict(v) for v in twice]
+    diff_net.locate_erc(twice, _hierarchy())  # one finding for each sheet: each has its own
+    assert [(v["sheet_id"], "sheet_ids" in v) for v in twice] == [(both[0], False), (both[1], False)]
+
+
+def test_erc_sheet_is_left_out_when_nothing_tells():
+    sheets = _hierarchy()
+    vs = [vio(sheet="/"), vio(sheet="/ampli_ht_horizontal/"), vio(sheet="/gone/"), vio(sheet="/ampli_ht_horizontal/", uuids=[AMPLI[0]]),
+          vio(sheet="/ampli_ht_horizontal/", uuids=["00000000-0000-0000-0000-00004b3a12f4"])]
+    diff_net.locate_erc(vs, sheets)
+    assert [v.get("sheet_id") for v in vs] == [None, "root/ampli_ht_horizontal", None, "root/ampli_ht_horizontal", "root"]
+    one = [vio(sheet="/")]
+    diff_net.locate_erc(one, sheets[:1])  # only one sheet: there it is
+    assert one[0]["sheet_id"] == "root"
+
+
+def test_real_reports_worse_findings_are_among_the_new_ones():
+    d = compare("narrower")  # the same track, 0.15 mm -> 0.05 mm
+    assert [(v["type"], v["was"]) for v in d["new"]] == [("track_width", "actual 0.1500 mm")] and not d["existing"] and not d["fixed"]
+    assert d["new"][0]["base"]["description"].endswith("actual 0.1500 mm)")
+    d = compare("stricter")  # the rule went from warning to error
+    assert [v["was"] for v in d["new"]] == ["warning"] and not d["existing"]
+    d = diff_net.check_delta(report("stricter.head"), report("stricter.base"))  # and back: nothing worse
+    assert not d["new"] and len(d["existing"]) == 1
+
+
+def test_real_reports_another_finding_is_new_and_the_old_one_fixed():
+    d = compare("another-track")  # the narrow track is cured, a new one of the same net is drawn beside it
+    assert sorted(v["type"] for v in d["new"]) == ["clearance", "track_width"] and len(d["fixed"]) == 1 and not any("was" in v for v in d["new"])
+    d = compare("another-wire", "erc")  # a dangling wire is cured, another is left 178 mm away
+    assert (len(d["new"]), len(d["fixed"]), len(d["existing"])) == (3, 3, 0)
+
+
+CLEAR = "Clearance violation (netclass 'Default' clearance 0.2000 mm; actual {} mm)"
+PAIR = ("Pad 1 [GND] of R1 on F.Cu", "Track [N1] on F.Cu, length 3.2000 mm")
+
+
+@pytest.mark.parametrize("name, base, head, want", [  # want: new, worse among them, existing, fixed
+    ("the same", vio(*PAIR), vio(*PAIR), (0, 0, 1, 0)),
+    ("closer", vio(*PAIR, description=CLEAR.format("0.1900")), vio(*PAIR, description=CLEAR.format("0.0100")), (1, 1, 0, 0)),
+    ("farther", vio(*PAIR, description=CLEAR.format("0.0100")), vio(*PAIR, description=CLEAR.format("0.1900")), (0, 0, 1, 0)),
+    ("a stricter limit", vio(*PAIR, description=CLEAR.format("0.1900")), vio(*PAIR, description=CLEAR.replace("0.2000", "0.3000").format("0.1900")), (1, 1, 0, 0)),
+    ("other words", vio(*PAIR, description="a"), vio(*PAIR, description="b"), (1, 1, 0, 0)),
+    ("no longer excluded", vio(*PAIR, severity="exclusion"), vio(*PAIR), (1, 1, 0, 0)),
+    ("excluded now", vio(*PAIR), vio(*PAIR, severity="exclusion"), (0, 0, 1, 0)),
+    ("moved with its part", vio(*PAIR), vio(*PAIR, pos_mm=[90.0, 90.0]), (0, 0, 1, 0)),
+    ("part renumbered", vio("Footprint R1"), vio("Footprint R101"), (0, 0, 1, 0)),
+    ("the same words far away, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"], pos_mm=[90.0, 90.0]), (1, 0, 0, 1)),
+    ("the same words here, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"], pos_mm=[1.5, 2.0]), (0, 0, 1, 0)),
+    ("another net of a like name", vio(*PAIR), vio(PAIR[0], PAIR[1].replace("N1", "N2"), uuids=["w"]), (1, 0, 0, 1)),
+    ("other items at the same place", vio(*PAIR), vio("Via [VBUS] on F.Cu - B.Cu", "Pad 1 [GND] of U7 on F.Cu", uuids=["w"]), (1, 0, 0, 1)),
+    ("no position, other items", vio("Pin A of U1", pos_mm=None), vio("Pin B of U9", pos_mm=None, uuids=["w"]), (1, 0, 0, 1)),
+])
+def test_what_is_called_new(name, base, head, want):
+    d = diff_net.check_delta([base], [head])
+    assert (len(d["new"]), sum("was" in v for v in d["new"]), len(d["existing"]), len(d["fixed"])) == want, name
+
+
+def test_a_part_that_moved_and_was_made_again_is_the_same_one():
+    """A panel that KiKit made again has only new uuids; a reference that each board has once still names the part."""
+    b, h = vio("Footprint R1", uuids=["old"]), vio("Footprint R1", uuids=["new"], pos_mm=[90.0, 90.0])
+    ids = {"base_ids": {"old"}, "head_ids": {"new"}}
+    assert len(diff_net.check_delta([b], [h], parts={"R1"}, **ids)["existing"]) == 1
+    assert len(diff_net.check_delta([b], [h], parts=set(), **ids)["new"]) == 1  # several R1: which one is not known
+    track = [dict(v, items=["Track [A] on F.Cu, length 1 mm", *v["items"]]) for v in (b, h)]
+    assert len(diff_net.check_delta(track[:1], track[1:], parts={"R1"}, **ids)["new"]) == 1
+
+
+def test_a_new_item_beside_a_cured_one_is_new():
+    """The files say which: the old track is still there (and fine now), the new one was not in base."""
+    b, h = vio("Track [A] on F.Cu, length 3.2 mm", uuids=["old"]), vio("Track [A] on F.Cu, length 1.0 mm", uuids=["new"])
+    assert not diff_net.check_delta([b], [h], base_ids={"old"}, head_ids={"new"})["new"]  # drawn again
+    d = diff_net.check_delta([b], [h], base_ids={"old"}, head_ids={"old", "new"})
+    assert len(d["new"]) == len(d["fixed"]) == 1
+
+
+def test_the_same_finding_twice_then_three_times():
+    d = diff_net.check_delta([vio(*PAIR)] * 2, [vio(*PAIR)] * 3)
+    assert (len(d["new"]), len(d["existing"])) == (1, 2)
+
+
+def test_existing_findings_are_listed_with_both_places():
+    base = [vio("a", uuids=["1"]), vio("b", uuids=["2"], severity="warning"), vio("gone", uuids=["3"])]
+    head = [vio("b", uuids=["2"], severity="warning"), vio("a", uuids=["1"], pos_mm=[1.5, 2.0]), vio("new", uuids=["4"], pos_mm=[90.0, 90.0])]
+    d = diff_net.check_delta(base, head)
+    assert d["compared"] is True and [v["items"] for v in d["new"]] == [["new"]] and [v["items"] for v in d["fixed"]] == [["gone"]]
+    assert [(v["items"], v["pos_mm"], v.get("base_pos_mm")) for v in d["existing"]] == [(["a"], [1.5, 2.0], [1.0, 2.0]), (["b"], [1.0, 2.0], None)]
+    many = [vio(f"i{i}", uuids=[str(i)]) for i in range(700)]
+    d = diff_net.check_delta(many, many)
+    assert d["head_count"] == 700 and len(d["existing"]) == diff_net.MAX_LISTED and not d["new"]
+
+
+def test_without_a_base_result_nothing_is_new():
+    d = diff_net.not_compared([vio("w", severity="warning"), vio("e")])
+    assert (d["new"], d["fixed"], d["compared"], d["base_count"], d["head_count"]) == ([], [], False, None, 2)
+    assert [v["items"] for v in d["unsorted"]] == [["e"], ["w"]] and "existing" not in d
+
+
+def test_a_failed_check_in_base_is_not_an_empty_one(tmp_path):
+    """review.checks(): base without a result (kicad-cli failed, or the checkout did) is not a base without findings."""
+    from kipr.project.review import ProjectReview, Side
+    report = tmp_path / "drc.json"
+    report.write_text(json.dumps(
+        {"violations": [{"type": "clearance", "severity": "error", "items": [{"description": "Footprint R1", "pos": {"x": 1, "y": 2}}]}]}))
+
+    def run(have, base=None):
+        pr = ProjectReview.__new__(ProjectReview)
+        pr.out, pr.slug, pr.errors, pr.fast_checks, pr.log = str(tmp_path / "out"), "p", [], False, lambda *_: None
+        pr.sides = {n: Side(n, n * 8, root=str(tmp_path), pcb="b.kicad_pcb", board=_Board()) for n in ("base", "head")}
+        if base:
+            pr.sides["base"] = base
+        pr.result_file = lambda s, kind, name: str(report) if kind == "drc" and s.name in have else None
+        return pr.checks()["drc"]
+    both = run({"base", "head"})
+    assert both["compared"] and not both["new"] and both["existing"][0]["side"] == "bottom"
+    d = run({"head"})
+    assert d["compared"] is False and not d["new"] and len(d["unsorted"]) == 1
+    assert run({"head"}, Side("base", "x", unread=True))["compared"] is False  # could not be checked out
+    new = run({"head"}, Side("base", "x"))  # base has no such project: all of it is new
+    assert new["compared"] and len(new["new"]) == 1
+    assert run({"base"}) is None and run(set()) is None

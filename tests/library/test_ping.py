@@ -82,6 +82,7 @@ def project_doc(sha):
     p = {"slug": "board", "name": "board", "path": "hw/board", "status": "modified",
          "summary": {"components": {"added": 1, "removed": 0, "moved": 3, "changed": 1, "minor": 9},
                      "erc": {"new": 0, "fixed": 0}, "drc": {"new": 2, "fixed": 1}, "grid": {"count": 1}},
+         "checks": {"erc": {"new": [], "fixed": []}, "drc": {"new": [{}, {}], "fixed": [{}]}, "grid": {"items": [{"change": "added"}]}},
          "errors": []}
     return {"head": {"sha": sha, "short": sha[:7]}, "projects": [p], "errors": []}
 
@@ -133,7 +134,8 @@ def test_project_opt_out_and_escaping(run_project):
     assert gh.pings("project") == []
     gh = FakeGitHub()
     run_project(gh, SHA1)
-    run_project(gh, SHA2, doc={"projects": [{"summary": {"drc": {"new": "<b>9</b>"}, "components": {"added": True}}}]})
+    run_project(gh, SHA2, doc={"projects": [{"summary": {"drc": {"new": "<b>9</b>"}, "components": {"added": True}},
+                                               "checks": {"drc": {"new": "<b>9</b>"}}}]})
     line = gh.pings("project")[0]["body"]
     assert "0 DRC, 0 components changed" in line and "<b>" not in line
 

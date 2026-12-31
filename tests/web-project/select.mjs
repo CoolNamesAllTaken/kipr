@@ -1,12 +1,14 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,names,views,3d,xray]                             (OUT: make_mock.py --site)
+//                   [--only version,find,findings,changes,names,views,3d,xray]            (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
 //   other side of the board turned up, "only in head" said; a net is drawn and the rest dimmed, in every compare
 //   mode; a click on copper, a part, a wire, a symbol; on to the right sheet, through a net's places, and back.
+// findings: new, existing and fixed apart; each opens its sheet, or its side of the board, at its spot; a check
+//   without a base result says neither new nor old. changes: a change's words, its fields and lines; the BOM's columns.
 // names: base and head of one drawing with other names: a renumbered part and a renamed net are each version's own in
 //   the search, the outline, the line and the copper, in 2D and 3D; a reference used twice; a net no pad is on.
 // views: Real is the board as it is made, from either side, with parts and solder paste on request; Layers has the
@@ -41,6 +43,11 @@ page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${
 
 const P = '#/p/demo_board';
 const q = () => new URLSearchParams(page.url().split('?')[1] || '');
+/** [x, y, width] of the zoom in the address, once it is there: it is written when the view has settled. */
+const spot = async () => {
+  for (const end = Date.now() + 10000; Date.now() < end && !q().get('z'); await page.waitForTimeout(100));
+  return (q().get('z') || '').split(',').map(Number);
+};
 const open = async (hash) => { await page.goto('about:blank'); await page.goto(base + hash); await settle(page); };
 const tab = async (t) => { await page.locator(`.tabs .tab[data-tab="${t}"]`).click(); await settle(page); };
 const version = async (v) => { await page.locator(`.version-bar [data-version="${v}"]`).click(); await settle(page); };
@@ -230,10 +237,97 @@ await part('find', async () => {
   check(/Net \/SDA/.test(await bar()), 'a net picked in the netlist');
   await tab('bom');
   await page.locator('.pick', { hasText: /^R2$/ }).first().click();
-  check(/Part R2/.test(await bar()), 'a part picked in the BOM');
+  await settle(page);
+  check(/Part R2/.test(await bar()) && /\/layout/.test(page.url()) && q().get('part') === 'R2' && (await spot())[2] > 0, `a part picked in the BOM is shown on the board: ${page.url()}`);
+  await page.goBack();
+  await settle(page);
+  check(/\/bom/.test(page.url()), 'and back to the BOM');
   await page.locator('.item-link', { hasText: 'sensor_breakout' }).click();
   await settle(page);
   same(await bar(), null, 'another project: nothing selected');
+});
+
+await part('findings', async () => {
+  await open(`${P}/checks`);
+  const text = async (sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ');
+  const side = () => page.locator('.seg[aria-label="Board view"] [aria-selected="true"]').textContent();
+  check(/^7 new or worse findings 1 ERC, 2 DRC, 2 Grid, 2 Impedance/.test(await text('.findings-new')), `new ones first: ${(await text('.findings-new')).slice(0, 80)}`);
+  same(await page.locator('.tabs .tab[data-tab="checks"] .tab-count').textContent(), '7', 'the tab counts the new ones');
+  same([await text('.findings-existing summary'), await page.locator('.findings-existing').getAttribute('open')], ['3 existing findings 1 ERC, 2 DRC', null], 'existing ones are folded');
+  check(/Worse, in base: warning, actual 0.18 mm/.test(await text('.findings-new tr:has-text("Clearance")')), 'a worse one is among them, with what base said');
+  check(/sheet Sensors or Connectors \(same file\)/.test(await text('.findings-new tr:has-text("Pin not connected")')), 'a file used by two sheets: both named');
+  await shot('findings');
+  await page.locator('.findings-new tr', { hasText: 'Pin not connected' }).locator('a').click();
+  await settle(page);
+  check(/schematic\/root%2Fsensors/.test(page.url()) && await page.locator('svg.bd2-overlay .hl').count(), `ERC: the sheet it is on, zoomed: ${page.url()}`);
+  const z = await spot();
+  check(Math.hypot(z[0] - 85, z[1] - 72) < 3 && z[2] < 60, `ERC: the spot: ${z}`);
+  await tab('checks');
+  await page.locator('.findings-existing summary').click();
+  await page.locator('.findings-existing tr', { hasText: 'Pins of type' }).locator('a').click();
+  await settle(page);
+  check(/schematic\/root%2Fpower/.test(page.url()), `ERC without the viewer's id: KiCad's /Power/ is found: ${page.url()}`);
+  await open(`${P}/checks`); // Layout not opened before
+  await page.locator('.findings-existing summary').click();
+  await page.locator('.findings-existing tr', { hasText: 'Track width' }).locator('a').click();
+  await settle(page);
+  same([await side(), q().get('view')], ['Bottom', 'bottom'], 'DRC on the bottom opens the bottom');
+  const at = await spot();
+  check(Math.hypot(at[0] - 106, at[1] - 95) < 3, `DRC: the spot: ${at}`);
+  await tab('checks');
+  await page.locator('.findings-new tr', { hasText: 'Silkscreen overlap' }).locator('a').click();
+  await settle(page);
+  same(await side(), 'Top', "one without the backend's side: KiCad's F.Silkscreen says it");
+  await find('r1');
+  await tab('checks');
+  await page.locator('.findings-new tr', { hasText: 'Clearance' }).locator('a').click();
+  await settle(page);
+  const near = await spot();
+  check(Math.hypot(near[0] - 135.3, near[1] - 91.6) < 3, `a finding wins over the selected part: ${near}`);
+  await page.keyboard.press('Escape');
+  await tab('checks');
+  await page.locator('.findings-fixed summary').click();
+  await page.locator('.findings-fixed tr', { hasText: 'unconnected end' }).locator('a').click();
+  await settle(page);
+  same([await pressed(), await panes()], ['Base', ['base']], 'a fixed one is shown in base');
+  await version('both');
+  // base has no result: nothing is called new or existing
+  await open('#/p/renumbered/checks');
+  const all = (await page.locator('.view-box').innerText()).replace(/\s+/g, ' ');
+  check(/Which findings are new is not known/.test(all) && /Base has no DRC result/.test(all) && /2 findings that may be new or old 2 DRC/.test(all) && !/No new|existing/.test(all), `not compared: ${all.slice(0, 200)}`);
+  same(await page.locator('.view-box .findings-unknown tbody tr').count(), 2, 'they are listed all the same');
+  await version('base');
+  check(/No findings in base Base has no DRC result/.test((await page.locator('.view-box').innerText()).replace(/\s+/g, ' ')), 'base alone: it has no result');
+  await version('both');
+});
+
+await part('changes', async () => {
+  await open(`${P}/schematic/root`);
+  const row = page.locator('ol.change-list > li').first();
+  const line = async (l) => (await l.innerText()).replace(/\s+/g, ' ').trim();
+  same(await line(row.locator('.change')), 'R2 10k DNP → 4.7k footprint R_0402 → R_0603 RC0603FR-074K7L · C99782', 'a part: before and after, the rest below');
+  same([await row.locator('del').first().textContent(), await row.locator('ins').first().textContent(), await row.locator('.say-fields').isVisible()], ['10k DNP', '4.7k', false], 'old and new marked, fields hidden');
+  await row.locator('summary').click();
+  same(await row.locator('.say-fields tr').count(), 2, 'Show fields');
+  await row.locator('.change').click();
+  await page.waitForTimeout(300);
+  check(await row.locator('.say-fields').isVisible(), 'the fields stay open when the change is selected');
+  await shot('changes');
+  await open(`${P}/schematic/root%2Fpower`);
+  const note = page.locator('ol.change-list > li', { hasText: 'Revision history' });
+  same([await note.locator('.change .say-row').count(), (await note.locator('.say-row').first().innerText()).replace(/\s+/g, ' ')], [8, '−Rev A: first board'], 'an edited text: its changed lines');
+  same((await note.locator('summary').textContent()), 'Show 7 more lines', 'and the others behind a click');
+  await note.locator('summary').click();
+  check(/3 more changed lines are not in this review/.test(await line(note)), 'what the review left out is said');
+  await tab('bom');
+  const cells = async (ref) => (await page.locator('.view-box tbody tr', { has: page.locator('.pick', { hasText: new RegExp(`^${ref}$`) }) }).locator('td').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim());
+  same((await cells('R2')).slice(1), ['R2', '10k → 4.7k', 'DNP → populated', 'RC0603FR-0710KL → RC0603FR-074K7L C98220 → C99782', 'Resistor_SMD:R_0603_1608Metric', 'Show 1 field'], 'BOM: DNP and part number, old and new');
+  same((await page.locator('.view-box thead th').allInnerTexts()).map((t) => t.trim()), ['Status', 'Ref', 'Value', 'DNP', 'Part number', 'Footprint', 'Other fields'], 'BOM columns');
+  await shot('bom');
+  await page.locator('.pick', { hasText: /^U9$/ }).click(); // not on the board
+  await settle(page);
+  check(/\/schematic/.test(page.url()), `a part that is not on the board opens in the schematic: ${page.url()}`);
+  await page.keyboard.press('Escape');
 });
 
 const ready = async () => {

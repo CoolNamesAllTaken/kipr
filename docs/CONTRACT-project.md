@@ -94,7 +94,7 @@ Like the old kiri workflow, paths under `.history/`, `*-backups/` and `panelized
               "components": {"added": 1, "removed": 0, "moved": 3, "changed": 2,   // from the board (moved includes rotated); from the BOM if there is no board
                              "minor": 105},  // minor: true components (see PcbChange); not in "changed"
               "nets_changed": 4,
-              "erc": {"new": 0, "fixed": 1}, "drc": {"new": 2, "fixed": 0},       // null when the check could not run
+              "erc": {"new": 0, "fixed": 1}, "drc": {"new": 2, "fixed": 0},       // null when the check could not run, for head or for base
               "grid": {"count": 1, "points": 23},    // checks.grid count/points; null when off or no schematic
               "impedance": {"rows": 3, "violations": 1, "length_out_mm": 2.8,   // checks.impedance.count + solver; null without a board
                             "new_violations": 1, "stackup_shifts": 0, "width_changes": 1, "solver": "field"},
@@ -105,6 +105,7 @@ Like the old kiri workflow, paths under `.history/`, `*-backups/` and `panelized
   "pcba3d": Pcba3d | null,
   "bom": Bom | null,
   "netlist": Netlist | null,
+  "changes_once": ChangesOnce,           // every change one time, for one list or the PR comment (see Say)
   "find": {"base": "p/<slug>/find/base.json", "head": "…"} | null,   // part and net index, null on a side without one (see Find)
   "checks": {"erc": CheckDelta | null, "drc": CheckDelta | null, "grid": Grid | null, "impedance": Impedance | null},
   "fonts": {"faces": ["Poppins"], "missing": ["Poppins"],   // faces this project uses / kicad-cli didn't have
@@ -186,6 +187,34 @@ is listed), or when the rendered SVGs differ.
 | `graphic` | `added`, `removed`, `modified` | lines, rectangles, circles, arcs, images, clustered |
 | `sheet` | `added`, `removed`, `modified`, `moved` | sub-sheet boxes on this sheet (`moved`: same size, pins, fields and pin nets) |
 | `other` | `modified` | anything else; `bbox_mm: null` |
+
+### Say
+
+Every `SchChange` and `PcbChange` has a `say`: the change in the words every view uses (`kipr/project/say.py`; the
+viewer's `js/say.js` draws it). Reviews made before it have none; their readers fall back on the other fields.
+
+```jsonc
+{"title": "R7",                         // the reference, the net, "Text: <its first line>", "GND zone", …
+ "is": [["", "10K DNP", "4.7K"],        // [of, before, after], the news first. of "": the value and DNP of a part
+        ["footprint", "R_0402", "R_0603"], ["added", null, "1u"], ["moved 1.20 mm", null, null]],   // both null: only words
+ "note": "RES-4K7 · X1042",    // head's part and supplier number, when they matter; "(same part number)": a new value on the old one
+ "fields": [["MPN", "A", "B"]],          // every field that differs, significant ones first
+ "lines": [["-", "old line"], ["+", "new line"]], "more_lines": 3}   // an edited text: only its changed lines, and how many more there are
+```
+
+Empty keys are left out. A long before and after are cut around the place where they start to differ, so they never
+read the same; so are the `base`, `head` and `detail` of an edited text.
+
+`ChangesOnce` folds a project's changes. A part is one entry only when the schematic and the layout say the same about it (what only
+one of them can say, "3D model changed", may stand beside that); else each has its own, and `in` says whose it is. A unit that
+was added or removed while the part stays says so ("unit B removed").
+
+```jsonc
+{"parts": [{"title": "R7", "is": [["", "10K DNP", "4.7K"]], "note": "…", "in": ["schematic", "layout"]}],   // by reference
+ "moved": ["C5"],                        // parts that only moved, turned or were mirrored, or went to another sheet
+ "texts": [{"kind": "text", "title": "Text", "is": […], "lines": […], "in": ["Power"]}],   // text | label | sheet; in: sheet titles or "layout"
+ "other": [["zone", "refilled", 2]]}     // [kind, what, count] of the layout's other changes; the netlist has what wiring changed
+```
 
 ### Pcb
 
@@ -363,7 +392,7 @@ From the schematic symbols (`in_bom` only; power symbols and `#` refs excluded; 
 ```jsonc
 {"rows": [{"key": "R5", "refs": ["R5"], "status": "changed",        // added | removed | changed | unchanged
            "base": {"value": "10k", "footprint": "…", "fields": {"MPN": "…"}, "dnp": false, "in_bom": true,
-                    "lib_id": "Device:R", "sheet": "root/power", "mpn": "…"},
+                    "lib_id": "Device:R", "sheet": "root/power", "mpn": "…", "supplier": "X1042"},
            "head": {…}, "what": ["value", "footprint", "dnp", "lib_id", "fields", "fields_minor"],
            "fields_changed": {"significant": ["MPN"], "minor": ["Standard Cost"]},   // only rows with field changes
            "minor": true}],                                         // only minor whats (below); omitted otherwise
@@ -374,7 +403,7 @@ From the schematic symbols (`in_bom` only; power symbols and `#` refs excluded; 
  "csv": {"base": "p/<slug>/bom/base.csv", "head": "…"}}
 ```
 
-`mpn` is the first non-empty of the fields MPN, Manufacturer Part Number, Mfr. Part Number, MFN, …
+`supplier` is the first supplier number (LCSC, Digi-Key, …), "" without one. `mpn` is the first non-empty of the fields MPN, Manufacturer Part Number, Mfr. Part Number, MFN, …
 (case-insensitive).
 
 ### Netlist
@@ -423,16 +452,37 @@ schematic, and with `pins: []` when only tracks, vias or zones carry it. Buses a
           "uuids": ["…"],               // KiCad uuids of the items (locate them in the files)
           "pos_mm": [x, y],             // first item's position; board mm (DRC) or sheet mm (ERC)
           "sheet": "/",                 // ERC: sheet path as KiCad prints it; DRC: null
+          "sheet_id": "root/power",     // ERC: the sheet it is on (see Schematic; below); omitted when it is not known
+          "sheet_ids": ["…"],           // ERC: present when that sheet's file is used by several and the report doesn't say which: all of them
+          "was": "actual 0.1500 mm",    // present in `new` when base has the same one and it got worse: what base said that is different …
+          "base": {"severity": "error", "description": "…", "pos_mm": [x, y]},   // … and all of it
+          "side": "bottom",             // DRC: top | bottom; omitted for an inner layer, or something on both sides
+          "layer": "B.Cu",              // DRC: canonical layer name, also when the board calls it "bottom_copper"; omitted when KiCad names none
           "category": "violation",      // violation | unconnected | parity (DRC schematic parity)
           "font_dependent": ["Poppins"]}],   // DRC only, when present: items include text in a missing face
  "fixed": [ … ],
+ "existing": [ … ],                     // head's findings that base has too, without uuids; at most 500, errors first; "base_pos_mm" when base has it elsewhere
+ "compared": true,                      // false: base has no result (below)
  "report": {"base": "p/<slug>/checks/drc.base.json", "head": "…"},
  "pos_scale_fixed": 100,                // present when ERC positions were corrected (see below)
  "libraries": "project"}                // present with --fast-checks (see below)
 ```
 
-Matching base to head, in passes: type + items + description within 2 mm; then type + items
-anywhere; then type within 0.5 mm. Numbers in item descriptions (track lengths, …) are ignored.
+Nothing is called new or existing that is not known to be: when the check gave no result for base (it failed, or base
+could not be read), `compared` is false, `base_count` null, `new` and `fixed` are empty, `unsorted` has head's findings
+(at most 500) and `summary.erc` / `summary.drc` is null. A base that has no schematic or board is compared: all is new.
+Reviews made before these keys have no `existing`; their number is `head_count` minus the new ones.
+
+A finding is the same in base and head when it has the same type and is about the same items: the same uuids, wherever
+they are now. Items that were drawn again have new uuids: then the same descriptions (track lengths and zone priorities
+aside) within 2 mm, or anywhere when every item is of a part whose reference each version has once. It is asked, too, whether
+the old item is really gone from the file and the new one wasn't in base. Anything less certain is not matched: one new finding, one fixed.
+A matched finding that is worse is in `new`, with `was`: a higher severity, an actual value further from its limit, or a
+description that can't be compared. `existing` has the ones that are as bad as before, or better.
+
+KiCad 10.0 lists nearly every ERC finding under `"sheet": "/"`, whatever sheet it is on. `sheet_id` comes from the item's uuid, which is
+in the file of its sheet.
+
 KiCad 10.0.x writes ERC positions in its JSON 100x too small; when every position fits in 1/50
 of the page but x100 still lands on it, they are scaled and `pos_scale_fixed` is set. ERC/DRC run
 with the global KiCad libraries (library mismatch checks included), which is most of the run time
@@ -480,6 +530,7 @@ kind); points that existed in base are skipped. `all` checks every point.
 
 ```jsonc
 {"grid_mil": 50.0, "grid_mm": 1.27, "tolerance_mm": 0.001, "mode": "changed",
+ "compared": true,                      // false: base has a schematic that could not be read; then every point is checked and each item's `change` is "unknown"
  "checked": 412,                        // points checked (in "changed" mode: new or moved ones)
  "count": 2,                            // findings (items below)
  "points": 23,                          // off-grid points, related items included
@@ -579,7 +630,8 @@ Inputs, per side, from the committed files:
  "count": {"rows": 3,                // head rows
            "violations": 1,          // head rows with controlled length out of tolerance
            "length_out_mm": 2.8,     // their total length out of tolerance
-           "new_violations": 1,      // ... rows that were not out of tolerance on base (or are new)
+           "new_violations": 1,      // ... rows that were not out of tolerance on base, are new, or are worse than on base
+           "no_result": 0,           // rows with a result on base and none on head
            "stackup_shifts": 0, "width_changes": 1},
  "rows": [ImpedanceRow, …]}          // sorted by class, layer
 ```
@@ -594,8 +646,8 @@ Inputs, per side, from the committed files:
  "base": ImpedanceSide | null, "head": ImpedanceSide | null,
  "delta_pct": -1.2,                  // Z head vs base, %
  "shift_pct": -7.7,                  // what the stackup change alone did: Z on head's stackup at base's geometry vs base Z (null below 0.5 %)
- "flags": ["new_violation"],         // new_violation | violation (also on base) | fixed | stackup_shift | width_change (width or gap) | target_change
- "severity": "bad"}                  // bad: new violation; warn: violation, stackup shift, width/target change, validity flags or an error; ok
+ "flags": ["new_violation"],         // new_violation | violation (also on base) | worse_violation (also on base, and another net, more of a net or a larger deviation now) | unsorted_violation (base has no result to compare with) | no_result (base has one, or the tracks are new, and head has none) | fixed | stackup_shift | width_change (width or gap) | target_change
+ "severity": "bad"}                  // bad: new or worse violation; warn: violation, unsorted violation, no result, stackup shift, width/target change, validity flags or an error; ok
 ```
 
 **ImpedanceSide**:
@@ -619,6 +671,7 @@ Inputs, per side, from the committed files:
  "deviation_pct": 2.03,              // (Z - target) / target, longest group
  "worst_deviation_pct": 2.03,        // largest |deviation| of any group (signed)
  "length_out_mm": 0,                 // controlled length out of tolerance
+ "nets_out": [{"net": "/RF/ANT", "length_mm": 2.8, "worst_deviation_pct": 14.1}],   // the nets out of tolerance (a pair under its first net)
  "within": true,                     // length_out_mm == 0 (null: nothing controlled)
  "segments": [{"width": 0.26, "gap": null, "length_mm": 34.9, "Z": 51.01, "Zcommon": null, "deviation_pct": 2.03,
                "within": true, "error_pct": 0.43, "error": null}],   // one per (width, gap), longest first
