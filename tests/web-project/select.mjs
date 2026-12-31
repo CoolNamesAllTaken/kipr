@@ -66,6 +66,10 @@ async function spot(x, y, i = 0) {
     return [p.left + p.width / 2 + flip * (mx - cx) * s, p.top + p.height / 2 - (-my - cy) * s];
   }, [x, y, i]);
 }
+/** What `look` finds once it is `ok`, or after 10 s what it is then: a picture comes some frames after the click. */
+const soon = async (look, ok) => { for (const end = Date.now() + 10000; ; await page.waitForTimeout(100)) { const v = await look(); if (ok(v) || Date.now() > end) return v; } };
+/** What `look` finds once it is the same twice in a row: the picture to compare a later one with. */
+const still = async (look) => { let v = await look(); for (let k = 0; k < 30; k++) { await page.waitForTimeout(300); const w = await look(); if (JSON.stringify(w) === JSON.stringify(v)) break; v = w; } return v; };
 const pick = async (label, m) => { await page.locator(`.seg[aria-label="${label}"] [data-mode="${m}"]`).click(); await settle(page); };
 const on = (label) => page.locator(`.seg[aria-label="${label}"] [aria-selected="true"]`).evaluateAll((bs) => bs.map((b) => b.textContent).join());
 const boxes = () => page.locator('.bd2-pane').evaluateAll((ps) => ps.map((p) => p.querySelectorAll('.focus-box').length));
@@ -367,21 +371,21 @@ await part('views', async () => {
   // opaque: what is in front hides what is behind; from below it is the bottom. A via's rim is on every layer.
   const red = [199, 51, 51]; const blue = [77, 128, 196]; const rim = [112.22, 96];
   await near(112, 96);
-  const top = await colour(...rim);
+  const top = await soon(() => colour(...rim), (c) => far(c, red) < 60 && c[3] === 255);
   check(far(top, red) < 60 && top[3] === 255, `opaque from the top: F.Cu in front: ${top}`);
   await pick('Board side', 'bottom');
-  const bottom = await colour(...rim);
+  const bottom = await soon(() => colour(...rim), (c) => far(c, blue) < 60 && c[3] === 255);
   check(far(bottom, blue) < 60 && bottom[3] === 255, `opaque from below: B.Cu in front: ${bottom}`);
   await pick('Layer look', 'xray');
-  const through = await colour(...rim);
+  const through = await soon(() => colour(...rim), (c) => far(c, blue) > 60 && far(c, red) > 60);
   check(far(through, blue) > 60 && far(through, red) > 60, `X-ray: every layer shows through: ${through}`);
   await near(110, 89);
-  const zone = await colour(110, 89);
+  const zone = await soon(() => colour(110, 89), (c) => c[3] > 60 && c[3] < 230);
   check(zone[3] > 60 && zone[3] < 230, `X-ray: a layer alone is see-through: ${zone}`);
   same([q().get('look'), q().get('side'), q().get('on')], ['xray', 'bottom', null], 'look and side are in the address, the usual layers are not');
   await page.locator('#ly-In1_Cu').uncheck();
   await settle(page);
-  same((await colour(110, 89))[3], 0, 'an unticked layer is gone');
+  same((await soon(() => colour(110, 89), (c) => !c[3]))[3], 0, 'an unticked layer is gone');
   check(q().get('on')?.split(',').includes('In2.Cu') && !q().get('on').split(',').includes('In1.Cu'), `the ticked layers are in the address: ${q().get('on')}`);
   await shot('views-xray');
   const before = [page.url(), await ticked()];
@@ -399,34 +403,36 @@ await part('views', async () => {
     await page.keyboard.press('Escape');
   }
   // the pointer says what a click would select
-  const tip = async (x, y) => { await page.mouse.move(...await spot(x, y)); await page.waitForTimeout(700); return page.locator('.hover-tip').evaluate((t) => (t.hidden ? null : t.textContent)); };
+  const tip = async (x, y, want) => { await page.mouse.move(...await spot(x, y)); return soon(() => page.locator('.hover-tip').evaluate((t) => (t.hidden ? null : t.textContent)), (v) => v === want); };
   await page.keyboard.press('s'); await page.keyboard.press('f'); await settle(page);
   same(await on('Board side'), 'Top', 'key s: the other side');
-  same([await tip(108, 96), await page.locator('.bd2-overlay .hover-line').count()], ['Track · net /THROUGH · F.Cu · 0.25 mm', 1], 'the pointer over a track');
-  same(await tip(112.8, 78), 'Pad R1.2 · net /STEPS', 'over a pad');
-  same(await tip(112, 78), 'Part R1 · 10k', 'over a part');
-  same(await tip(112.2, 96), 'Via · net /THROUGH', 'over a via');
-  same(await tip(104, 104), null, 'over bare board');
+  const over = async (x, y, want, msg) => same(await tip(x, y, want), want, msg);
+  await over(108, 96, 'Track · net /THROUGH · F.Cu · 0.25 mm', 'the pointer over a track');
+  same(await page.locator('.bd2-overlay .hover-line').count(), 1, 'and outlines it');
+  await over(112.8, 78, 'Pad R1.2 · net /STEPS', 'over a pad');
+  await over(112, 78, 'Part R1 · 10k', 'over a part');
+  await over(112.2, 96, 'Via · net /THROUGH', 'over a via');
+  await over(104, 104, null, 'over bare board');
 
   // Real: parts and solder paste
   const box = (k) => page.locator(`input[data-show="${k}"]`);
   same([await box('parts').isChecked(), await box('paste').isChecked(), q().get('show')], [false, false, 'none'], 'the bare board first');
-  const under0 = await colour(146, 100);
+  const under0 = await still(() => colour(146, 100));
   await near(112, 78);
-  const [body0, pad0] = [await colour(112, 78.3), await colour(111.2, 78)];
+  const [body0, pad0] = [await still(() => colour(112, 78.3)), await still(() => colour(111.2, 78))];
   await box('paste').check(); await settle(page);
-  const pad1 = await colour(111.2, 78);
+  const pad1 = await soon(() => colour(111.2, 78), (c) => far(pad0, c) > 40);
   check(far(pad0, pad1) > 40, `solder paste on the pad: ${pad0} -> ${pad1}`);
   await box('parts').check();
   await page.waitForFunction(() => !document.querySelector('.loading-parts') && document.querySelectorAll('.bd2-pane')[0].querySelectorAll('.bd2-slot').length > 1);
   await settle(page);
-  const body1 = await colour(112, 78.3);
+  const body1 = await soon(() => colour(112, 78.3), (c) => far(body0, c) > 40);
   check(far(body0, body1) > 40, `the part's body on the board: ${body0} -> ${body1}`);
   await clickAt(112.8, 78.2);
   same(q().get('part'), 'R1', 'with parts on, a click on a body is the part, not the pad under it');
   await page.keyboard.press('Escape');
   await page.keyboard.press('f'); await settle(page);
-  same(await colour(146, 100), under0, 'a part on the other side is hidden by the board');
+  same(await soon(() => colour(146, 100), (c) => far(c, under0) === 0), under0, 'a part on the other side is hidden by the board');
   check(await page.evaluate(() => { // U9 has no model: its outline
     const c = [...document.querySelectorAll('.bd2-pane')[0].querySelectorAll('.bd2-slot')].pop().querySelector('canvas');
     const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0;
@@ -491,17 +497,19 @@ await part('xray', async () => {
   const legend = () => page.locator('.kp3d-legend.xray').evaluate((e) => (getComputedStyle(e).display === 'none' ? null : [...e.querySelectorAll('[data-layer]')].map((x) => x.textContent)));
   const button = page.locator('.selection-bar [data-xray]');
   const picture = () => page.evaluate(() => document.querySelector('.kp3d-canvas').toDataURL());
+  const all = () => soon(seen, (v) => v.every(Boolean));
   await open('#/p/stacked/pcba3d?ver=head');
   same(await button.count(), 0, 'no net selected: nothing to look at');
   await find('/steps');
   await page.waitForTimeout(500);
   check(/Also on inner layers In1\.Cu, In2\.Cu\./.test(await bar()), `the net goes on inside the board: ${await bar()}`);
   same([await legend(), (await seen()).slice(1, 3)], [null, [false, false]], 'the board as it is');
-  const solid = await picture();
+  await page.waitForSelector('.kp3d[data-painting="0"]');
+  const solid = await still(picture);
   await button.click();
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/STEPS');
   await page.waitForTimeout(500);
-  same([await legend(), await seen()], [['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], [true, true, true, true]], 'X-ray: the net on its four layers, each in its colour');
+  same([await legend(), await all()], [['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], [true, true, true, true]], 'X-ray: the net on its four layers, each in its colour');
   same([await button.getAttribute('aria-pressed'), q().get('xray'), /Also on/.test(await bar())], ['true', '1', false], 'the switch and the address');
   check(!/evenly spaced/.test(await page.locator('.kp3d-legend.xray').textContent()), 'heights from the stackup');
   await shot('xray');
@@ -513,13 +521,14 @@ await part('xray', async () => {
     const m = hits[Math.floor(hits.length / 2)]; const box = src.getBoundingClientRect();
     return [box.left + ((m % c.width) + 0.5) * box.width / c.width, box.top + (Math.floor(m / c.width) + 0.5) * box.height / c.height];
   }, LAYER['In1.Cu']);
-  await page.mouse.move(...at); await page.waitForTimeout(400);
-  same(await page.locator('.kp3d-tip').innerText(), 'In1.Cu', 'the pointer over inner copper names its layer');
+  await page.mouse.move(...at);
+  same(await soon(() => page.locator('.kp3d-tip').evaluate((e) => (e.hidden ? null : e.textContent)), (v) => v === 'In1.Cu'), 'In1.Cu', 'the pointer over inner copper names its layer');
   await page.mouse.click(...at); await page.waitForTimeout(400);
   same(q().get('net'), '/STEPS', 'a click on it keeps the net');
   await page.mouse.move(2, 2);
-  await page.keyboard.press('x'); await page.waitForTimeout(700);
-  same([await legend(), q().get('xray'), await picture() === solid], [null, null, true], 'off (key x): the board as it was, to the pixel');
+  await page.keyboard.press('x');
+  const back = await soon(picture, (v) => v === solid) === solid;
+  same([await legend(), q().get('xray'), back], [null, null, true], 'off (key x): the board as it was, to the pixel');
 
   await page.keyboard.press('x');
   await find('/through');
@@ -535,7 +544,7 @@ await part('xray', async () => {
   await page.goto('about:blank');
   await page.goto(`${base}#/p/stacked/pcba3d?ver=head&net=/STEPS&xray=1`); await settle(page);
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray')?.dataset.net === '/STEPS');
-  same(await seen(), [true, true, true, true], 'a link opens on it');
+  same(await all(), [true, true, true, true], 'a link opens on it');
 });
 
 await part('3d', async () => {
