@@ -25,29 +25,11 @@ export const OFFLINE_WASM_KEY = 'vendor/boarddd/third_party/wasm-gerber-renderer
 const WASM_URL = new URL(`../${OFFLINE_WASM_KEY}`, import.meta.url);
 export const FAB_KINDS = new Set(['copper', 'mask', 'silk', 'paste', 'outline', 'drill']);   // the layers a board is built from
 // boarddd/board takes the gerber implementation explicitly: the same module, so the bundle has one copy.
-// Each picture is finished, and the page has had a turn, before the next one is begun or this one is read (it is kept, see
-// makeRenderer): all of them in one go held the page for up to a minute and a half without a graphics card, and no tab took a click.
-const inTurn = (draw) => async (renderer, ...args) => {
-  const gl = renderer.getContext?.();
-  await drawingDone(gl);
-  const frame = await draw(renderer, ...args);
-  await drawingDone(gl);
-  return frame;
-};
-const GERBER = { ...gerber, renderFaceRaster: inTurn(gerber.renderFaceRaster), renderLayerDiff: inTurn(gerber.renderLayerDiff) };
+const GERBER = gerber;
 // The changed copper over the board: brighter than any solder mask, with a dark edge, so green shows on green.
 const CHANGE_STYLE = { removed: { color: [1, 0.25, 0.22], alpha: 1 }, added: { color: [0.24, 0.95, 0.4], alpha: 1 } };
 const CHANGE_EDGE = '#0b0f14';
 const NET_DIM = 'rgba(8, 10, 14, 0.68)';
-
-/** Until the graphics process has done all it was given, without holding the page as readPixels() or getError() do. */
-export async function drawingDone(gl) {
-  const fence = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!fence) return;
-  gl.flush();
-  while (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) await new Promise((r) => { setTimeout(r, 10); });
-  gl.deleteSync(fence);
-}
 
 function basename(path) {
   return String(path).split('/').pop();
@@ -179,7 +161,7 @@ export async function buildGerberBoards(project, assets, { onStatus = () => {}, 
       const pick = (f, face) => (f ? [f.grouped[face]?.copper?.source, f.edge, ...f.drills.map((d) => gerber.holesToGerber(d.holes))].filter(Boolean) : null);
       const out = {};
       for (const face of ['top', 'bottom']) {
-        await GERBER.renderLayerDiff(renderer, { base: pick(fab.base, face), head: pick(fab.head, face) },
+        await gerber.renderLayerDiff(renderer, { base: pick(fab.base, face), head: pick(fab.head, face) },
           { width: size.width, height: size.height, view, background: null, showUnchanged: false, style: CHANGE_STYLE });
         out[face] = gerber.copyScaled(renderer.canvas, maxTextureSize);
       }
