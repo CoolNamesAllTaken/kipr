@@ -125,7 +125,7 @@ def isolated_home(parent: str) -> str:
 class Exporter:
     def __init__(self, cli: KicadCli, cache_dir: str, jobs: int = 4):
         self.cli = cli
-        self.cache_dir = cache_dir
+        self.cache_dir = cache_dir = os.path.abspath(cache_dir)  # kicad-cli runs in another folder
         # set before the first submit: environment for every kicad-cli run (the fonts' FONTCONFIG_FILE)
         # and what it changes in the outputs (part of every cache key)
         self.env: dict[str, str] = {}

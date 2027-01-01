@@ -1,5 +1,7 @@
 """A board file for comparing: boarddd's items (`boarddd.io.kicad.pcb`), and what those leave out of a footprint or zone.
 
+Whatever boarddd leaves out (tables, barcodes, images) is in `others`, so that nothing of the file is lost.
+
 boarddd keeps a zone's fill as Python's hash(), another number in every process. An id made from it would be another one
 in every run, so `load` puts a fingerprint of the fill's text there. `node` reads a listed footprint again when more
 of it is wanted: where its texts stand, which the items don't say.
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import dataclass
 
 from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import Node, dumps, parse
@@ -16,28 +19,61 @@ from boarddd.io.kicad.sexpr import Node, dumps, parse
 from . import geom
 
 _STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-_BLOCK = re.compile(r"^([ \t]*)\((zone|footprint)\b", re.M)
+_TOP = re.compile(r"([ \t]+)\((\w+)")
+_VAR = re.compile(r"\$\{([^${}]+)\}")
 # not what a footprint is, but what it is connected or linked to (the netlist has that)
 LINKS = ("uuid", "tstamp", "path", "sheetname", "sheetfile", "net", "pinfunction", "pintype")
+# what of a board file is compared by itself (diff_pcb.py), or is no part of the board: the program that wrote it
+_READ = {"segment", "arc", "via", "zone", "footprint", "gr_text", "gr_text_box", "dimension", "gr_line", "gr_rect", "gr_circle", "gr_arc", "gr_poly",
+         "gr_curve", "gr_bbox", "layers", "title_block", "net", "version", "generator", "generator_version", "host", "general", "setup"}
+# the same in the plots of both sides
+_SAME = {"LAYER", "KICAD_VERSION", "CURRENT_DATE", "#", "##"}
+# a footprint's variables that are about itself: another value is another footprint
+_OWN = {"REFERENCE", "VALUE", "FOOTPRINT_NAME", "FOOTPRINT_LIBRARY", "LAYER"}
 
 
-def _blocks(text: str) -> dict[str, list[str]]:
-    """{"zone" | "footprint": the text of each on the board, in order}, from the line breaks KiCad writes."""
-    out: dict = {"zone": [], "footprint": []}
-    at = 0
-    for m in _BLOCK.finditer(text):
-        if m.start() < at:
-            continue  # a zone in a footprint
-        end = text.find(f"\n{m[1]})", m.end())
-        if end < 0:
-            return {"zone": [], "footprint": []}
-        at = end + len(m[1]) + 2
-        block = text[m.start():at]
+MAX_TEXT = 100_000  # characters that variables may add to one text
+
+
+@dataclass
+class Other:
+    """Something on the board that boarddd leaves out: a table, a barcode, an image, whatever a later KiCad adds."""
+    name: str
+    uuid: str
+    layers: list[str]  # empty: nothing that is drawn
+    key: str  # all of it, without uuids
+    box: list[float] | None
+    text: str  # what it says; a table's cells one per line
+
+
+def _blocks(text: str) -> list[tuple[str, str]] | None:
+    """[(name, text)] of everything directly on the board, from the line breaks KiCad writes; None when they are others."""
+    out = []
+    at = text.find("\n") + 1
+    first = _TOP.match(text, at)
+    if not text.startswith("(kicad_pcb") or not first:
+        return None
+    close = f"\n{first[1]})"
+    while m := _TOP.match(text, at):
+        if m[1] != first[1]:
+            return None
+        end = text.find("\n", at)
+        block = text[at:end if end >= 0 else len(text)]
         bare = _STRING.sub("", block)
         if bare.count("(") != bare.count(")"):
-            return {"zone": [], "footprint": []}
-        out[m[2]].append(block)
-    return out
+            end = text.find(close, at)
+            if end < 0:
+                return None
+            end += len(close)
+            block = text[at:end]
+            bare = _STRING.sub("", block)
+            if bare.count("(") != bare.count(")"):
+                return None
+        out.append((m[2], block))
+        at = end + 1
+        while text[at:at + 1] in ("\n", "\r"):
+            at += 1
+    return out if text[at:].strip() == ")" else None
 
 
 def _fill(zone: str | Node) -> str:
@@ -49,17 +85,87 @@ def _fill(zone: str | Node) -> str:
     return hashlib.sha256("\n".join(" ".join(f.split()) for f in fills).encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _walk(n: Node):
+    yield n
+    for c in n.children():
+        yield from _walk(c)
+
+
+def _other(n: Node) -> Other:
+    layers, pts, words = [], [], []
+    for c in _walk(n):
+        if c.name in ("layer", "layers"):
+            layers += [str(a) for a in c.atoms()]
+        elif c.name in ("start", "end", "at", "xy", "center", "mid") and len(c.nums()) >= 2:
+            pts.append(tuple(c.nums()[:2]))
+        elif c.name in ("table_cell", "text", "barcode") and c.atoms():
+            words.append(str(c.arg(0, "")))
+    if n.name == "property":  # a text variable of the project, kept in the board: its name and value
+        words = [str(n.arg(0, "")), str(n.arg(1, ""))]
+    drawn = n.name not in ("group", "generated")  # those only hold what is listed itself
+    return Other(n.name, str(n.value("uuid", "") or ""), sorted(set(layers)) if drawn else [], dumps(n, drop=("uuid", "tstamp")), geom.box_of(pts) if pts else None, "\n".join(words))
+
+
 def load(text: str) -> pcb.PcbFile:
     board = pcb.load(text)
-    blocks: dict = _blocks(text)
-    if len(blocks["zone"]) != len(board.zones) or len(blocks["footprint"]) != len(board.footprints):  # not as KiCad writes it
-        root = parse(text)
-        blocks = {k: root.children(k) for k in blocks}
-    for z, block in zip(board.zones, blocks["zone"]):
+    found: list = _blocks(text) or []
+    by = lambda name: [b for n, b in found if n == name]  # noqa: E731
+    if len(by("zone")) != len(board.zones) or len(by("footprint")) != len(board.footprints):  # not as KiCad writes it
+        found = [(c.name, c) for c in parse(text).children()]
+    for z, block in zip(board.zones, by("zone")):
         z.fill = _fill(block)
-    for f, block in zip(board.footprints, blocks["footprint"]):
+    for f, block in zip(board.footprints, by("footprint")):
         f.source = block
+    board.others = []
+    for name, block in found:
+        if name not in _READ:
+            board.others.append(_other(parse(block) if isinstance(block, str) else block))
+        elif name in ("general", "setup"):  # of these, what is not read
+            n = parse(block) if isinstance(block, str) else block
+            for c in n.children():
+                if (name, c.name) not in (("general", "thickness"),) and (name == "general" or c.name == "pcbplotparams"):
+                    board.others.append(Other(c.name, "", [], dumps(c), None, ""))
     return board
+
+
+def expand(text: str, values: dict[str, str]) -> tuple[str, bool]:
+    """A text with its variables replaced; and whether all of them are known."""
+    known, room = True, MAX_TEXT
+
+    def one(m):
+        nonlocal known, room
+        if m[1] in _SAME:
+            return m[0]
+        if m[1] in values and len(values[m[1]]) <= room:  # a variable of many variables would grow without end
+            room -= len(values[m[1]])
+            return values[m[1]]
+        known = False
+        return m[0]
+    for _ in range(4):  # a variable in a variable
+        known, was = True, text
+        text = _VAR.sub(one, text)
+        if text == was:
+            break
+    return text, known
+
+
+def resolve(board: pcb.PcbFile, project: dict[str, str]) -> None:
+    """Fill the text variables in, so that a text which reads differently is a different text. `project`: those of the
+    project. What no value is known for is in `board.unknown`: nobody can say whether it reads the same."""
+    values = {"REVISION": board.title.get("rev", ""), "ISSUE_DATE": board.title.get("date", ""), "TITLE": board.title.get("title", ""), "COMPANY": board.title.get("company", "")}
+    values |= {f"COMMENT{i}": board.title.get(f"comment{i}", "") for i in range(1, 10)} | project
+    for f in board.footprints:  # ${R1:VALUE}
+        values |= {f"{f.ref}:{k}": v for k, v in {**f.fields, "REFERENCE": f.ref, "VALUE": f.value}.items()} if f.ref else {}
+    board.values = values
+    board.unknown = []
+    for it in [*board.items, *board.others]:
+        if "${" not in it.key:
+            continue
+        shown, known = expand(it.key, {k: v.replace("\\", "\\\\").replace('"', '\\"') for k, v in values.items()})
+        if shown != it.key and (not isinstance(it, Other) or it.layers):
+            it.key, it.text = shown, expand(it.text, values)[0]
+        if not known:
+            board.unknown.append(it)
 
 
 def node(f) -> Node | None:
@@ -126,3 +232,15 @@ def reach(f) -> list[list[float]]:
             if pts:
                 out.append(geom.grow([f.x + min(p[0] for p in pts), f.y + min(p[1] for p in pts), f.x + max(p[0] for p in pts), f.y + max(p[1] for p in pts)], 0.5))
     return [b for b in out if b]
+
+
+# of a footprint, what no plot of a layer shows
+_UNPLOTTED = (*LINKS, "model", "attr", "locked", "descr", "tags", "embedded_fonts", "embedded_files", "layer", "at", "units")
+
+
+def reads(f, values: dict[str, str]) -> tuple[str, bool]:
+    """What plots can show of a footprint, with its variables filled in, and whether all of them are known."""
+    own = {**f.fields, **{k: "" for k in _OWN}}  # another value of these is another footprint
+    n = node(f)
+    shown = [] if n is None else [dumps(c, drop=LINKS) for c in n.children() if c.name not in _UNPLOTTED and not (c.name in ("property", "fp_text", "fp_text_box") and _hidden(c))]
+    return expand(" ".join(shown), {**values, **{k: f"\x00{k}" for k in own}})

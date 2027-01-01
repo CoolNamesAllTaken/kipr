@@ -242,9 +242,11 @@ and footprints it has; so are a text and the same wiring on two instances of a s
  "elsewhere": [{"tab": "netlist", "label": "3 nets changed"}]}   // what differs and is not in the list; tab: netlist | checks | null
 ```
 
-The list accounts for every difference in the review. What the plots of a layer show and no change says (a text with
-`${REVISION}`, a table, a field that is shown now: `kipr/project/unsaid.py`) is an entry of kind `layer`, "also differs in 2
-places", beside the others. Nets, findings and other files that differ are named in `elsewhere`.
+The list accounts for every difference in the review. Everything in the board's file is compared item by item, tables and
+barcodes too, and texts with their variables filled in (`kipr/project/board.py`). What the plots of a layer still show
+beyond that is an entry of kind `layer`, "also differs in 2 places", beside the others (`kipr/project/unsaid.py`). A difference
+counts as said only when it is certainly a listed change's own: it is that part's by name, runs along that track or
+outline, or stands in that text. Where a variable of unknown value or an unlisted difference of a part may reach, the layer is listed. Nets, findings and other files that differ are named in `elsewhere`.
 
 Groups hold routing, parts of which only fields or attributes differ, power symbols, and more than 30 changes that say
 the same ("400 parts added"). `quiet` ones need no look and count as no change: zones refilled without a visible change,
@@ -352,9 +354,9 @@ to a real change (a moved part whose model also went `.wrl -> .step`) is just li
 | `via` | `added`, `removed`, `modified` | per net, clustered; `layers` = every copper layer the via spans |
 | `zone` | `added`, `removed`, `outline`, `layers`, `net`, `settings`, `fill` | zones and rule areas, matched by uuid; `whats` lists all; `fill` alone means only the filled copper changed |
 | `text` | `added`, `removed`, `modified` | board texts; detail `'REV A' -> 'REV B'` |
-| `graphic` | `added`, `removed`, `modified` | board graphics and dimensions, per layer, clustered |
+| `graphic` | `added`, `removed`, `modified` | board graphics and dimensions, per layer, clustered; tables (with the cells that changed), barcodes, images and whatever else a board has, each by itself |
 | `outline` | `added`, `removed`, `modified` | Edge.Cuts graphics |
-| `board` | `stackup`, `setup`, `thickness`, `layers` | board-wide settings; `bbox_mm: null`, `layers: []` |
+| `board` | `stackup`, `setup`, `thickness`, `layers`, `modified` | board-wide settings; `modified` with `minor`: what of the file is not drawn (plot settings, groups, paper); `bbox_mm: null`, `layers: []` |
 | `fiducial`, `tooling` | as `footprint` | panels only (see Panel) |
 | `mousebites` | `added`, `removed`, `moved`, `modified` | panels only: the mousebite holes of one tab; `refs`, `holes: ["NPTH"]` |
 

@@ -137,7 +137,7 @@ project. A tick marks a change as reviewed (`e` ticks it and goes on), kept in y
 is gone. The viewer opens on the first change that isn't reviewed.
 
 Nothing that differs is left out. A layer whose drawing shows more than the changes say, such as a text with
-`${REVISION}`, has a line of its own, "also differs in 2 places". Under the list it says what other tabs have: nets, new findings,
+a variable that has no value, has a line of its own, "also differs in 2 places". Under the list it says what other tabs have: nets, new findings,
 changed files. A link to a change that a later push has altered says so.
 
 What needs no look is folded into one line at the end: "2 zones refilled, no visible change", items that only moved. KiCad fills zones

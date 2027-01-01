@@ -9,14 +9,33 @@ from pathlib import Path
 
 import pytest
 
-from kipr.project import areas, board, changelist, diff_pcb, diff_sch, refill, sch, unsaid
+from kipr.project import areas, board, changelist, diff_pcb, diff_sch, export, refill, review as rv, sch, unsaid
 
 U = "00000000-0000-0000-0000-{:012d}"
 LONG = " ".join(f"word{i}" for i in range(400))
+NOTE = "Fabrication notes\\nall copper 35 um\\nfinish "
+TABLE = f"""\t(table
+\t\t(column_count 2)
+\t\t(uuid "{U.format(410)}")
+\t\t(layer "F.SilkS")
+\t\t(cells
+\t\t\t(table_cell "Thickness"
+\t\t\t\t(start 100 40)
+\t\t\t\t(end 115 46)
+\t\t\t\t(layer "F.SilkS")
+\t\t\t)
+\t\t\t(table_cell "{{}}"
+\t\t\t\t(start 115 40)
+\t\t\t\t(end 130 46)
+\t\t\t\t(layer "F.SilkS")
+\t\t\t)
+\t\t)
+\t)
+"""
 PARTS = [f"R{i}" for i in range(1, 7)]
 # what can change, each in three versions: 0 the base, 1 the head, 2 after a later push
 BOARD = ([f"{r}.{k}" for r in PARTS for k in ("x", "value", "text", "pad", "nobom")] + [f"track{i}" for i in range(4)] + [f"via{i}" for i in range(3)]
-         + ["text", "line", "zone", "mask", "paste", "stack", "stackwords", "layername", "rev", "comment"])
+         + ["text", "line", "zone", "mask", "paste", "stack", "stackwords", "layername", "rev", "comment", "btable", "bcode", "frame", "note", "var", "later"])
 SHEETS = ([f"{r}.{k}" for r in PARTS for k in ("svalue", "mpn", "dnp")]
           + ["stext", "stitle", "wire", "label", "picture", "childtext", "childtitle", "childlabel", "boxname", "table"])
 ONE = [k for k in BOARD + SHEETS if k != "boxname"]  # a sheet with another name is another sheet: one gone, one new
@@ -85,6 +104,12 @@ def board_text(v) -> str:
         out.append(f'\t(via\n\t\t(at 80 {5 * i})\n\t\t(size {n(f"via{i}", 0.6, 0.7, 0.8)})\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n\t\t(net "V{i}")\n\t\t(uuid "{U.format(300 + i)}")\n\t)\n')
     out.append(f'\t(gr_text "{LONG} {n("text", "a", "b", "c")}"\n\t\t(at 100 0 0)\n\t\t(layer "F.SilkS")\n\t\t(uuid "{U.format(400)}")\n\t)\n')
     out.append(f'\t(gr_line\n\t\t(start 100 20)\n\t\t(end {n("line", 110, 111, 112)} 20)\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type solid)\n\t\t)\n\t\t(layer "F.SilkS")\n\t\t(uuid "{U.format(401)}")\n\t)\n')
+    out.append(TABLE.format(n("btable", "1.6 mm", "0.8 mm", "0.6 mm")))  # a frame around it, a long text under it
+    out.append(f'\t(barcode "{n("bcode", "A1", "A2", "A3")}"\n\t\t(at 150 60 0)\n\t\t(layer "F.SilkS")\n\t\t(size 5 5)\n\t\t(type qr)\n\t\t(uuid "{U.format(412)}")\n\t)\n')
+    out.append(f'\t(gr_rect\n\t\t(start 99 39)\n\t\t(end {n("frame", 131, 132, 133)} 61)\n\t\t(stroke\n\t\t\t(width 0.1)\n\t\t\t(type solid)\n\t\t)\n\t\t(layer "F.SilkS")\n\t\t(uuid "{U.format(413)}")\n\t)\n')
+    out.append(f'\t(gr_text "{NOTE}{n("note", "HASL", "ENIG", "OSP")}"\n\t\t(at 100 62 0)\n\t\t(layer "F.SilkS")\n\t\t(uuid "{U.format(414)}")\n\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t)\n\t\t\t(justify left top)\n\t\t)\n\t)\n')
+    out.append(f'\t(gr_text "${{CODE}}"\n\t\t(at 140 80 0)\n\t\t(layer "F.SilkS")\n\t\t(uuid "{U.format(415)}")\n\t)\n')
+    out.append(f'\t(hologram\n\t\t(at 150 90)\n\t\t(layer "F.SilkS")\n\t\t(shine {n("later", 1, 2, 3)})\n\t\t(uuid "{U.format(416)}")\n\t)\n')  # of a KiCad to come
     x = n("zone", 20, 21, 22)
     pts = lambda x: f"(xy 0 100) (xy {x} 100) (xy {x} 120) (xy 0 120)"  # noqa: E731
     out.append(f'\t(zone\n\t\t(net "GND")\n\t\t(layer "B.Cu")\n\t\t(uuid "{U.format(500)}")\n\t\t(polygon\n\t\t\t(pts {pts(30)})\n\t\t)\n\t\t(filled_polygon\n\t\t\t(layer "B.Cu")\n\t\t\t(pts {pts(x)})\n\t\t)\n\t)\n')
@@ -117,10 +142,19 @@ def sheet_texts(v) -> dict[str, str]:
 """}
 
 
+def boards(*versions) -> list:
+    """The boards, with the project's text variable."""
+    out = []
+    for v in versions:
+        out.append(board.load(board_text(v)))
+        board.resolve(out[-1], {"CODE": ("red", "green", "blue")[v.get("var", 0)]})
+    return out
+
+
 def review(b: dict, h: dict) -> dict:
     """The change list between two versions of everything."""
     texts = board_text(b), board_text(h)
-    changes = diff_pcb.diff_boards(*map(board.load, texts))[0]
+    changes = diff_pcb.diff_boards(*boards(b, h))[0]
     errors = []
     refill.annotate(changes, *texts, errors.append)
     assert not errors
@@ -196,21 +230,21 @@ def strokes(lines) -> str:
 
 def left(tmp_path, v, extra=((), ())):
     """F.Cu's entry in the list when its plots show the four tracks and `extra` strokes on each side."""
-    texts = board_text({}), board_text(v)
-    changes = diff_pcb.diff_boards(*map(board.load, texts))[0]
+    both = boards({}, v)
+    changes = diff_pcb.diff_boards(*both)[0]
     files = []
     for name, side, more in zip("bh", ({}, v), extra):
         files.append(tmp_path / f"{name}.gbr")
         files[-1].write_text(strokes([((50, 5 * i), ((60, 65, 66)[side.get(f"track{i}", 0)], 5 * i)) for i in range(4)] + list(more)))
     bits = areas.differences(*map(str, files))
-    layer = {"id": "F.Cu", "status": "modified", "_left": unsaid.layer(unsaid.Said(changes, None), "F.Cu", bits, lambda: [f.read_text() for f in files], (0.0, 0.0))}
+    layer = {"id": "F.Cu", "status": "modified", "_left": unsaid.layer(unsaid.Said(changes, None, both), "F.Cu", bits, lambda: [f.read_text() for f in files], (0.0, 0.0))}
     got = changelist.build({"pcb": {"changes": changes, "layers": [layer]}})
     return got, [x for x in got["items"] if x["kind"] == "layer"]
 
 
 @pytest.mark.parametrize("seed", range(20))
 def test_a_layer_that_differs_in_more_than_the_changes_say_is_listed(tmp_path, seed):
-    """A text with a variable, a table: no change of the board says so, the plot shows it."""
+    """A field that is shown now, a value nobody knows: no change of the board says so, the plot shows it."""
     r = random.Random(seed)
     v = {k: 1 for k in r.sample([f"track{i}" for i in range(4)], r.randint(1, 4))}
     assert left(tmp_path, v)[1] == []  # the tracks say it all
@@ -221,3 +255,98 @@ def test_a_layer_that_differs_in_more_than_the_changes_say_is_listed(tmp_path, s
     assert ids(got) - ids(left(tmp_path, v, (was, later))[0]) == {one["id"]}  # the tracks keep their ticks
     _, [alone] = left(tmp_path, {}, (was, now))
     assert alone["say"]["is"][0][0].startswith("drawing changed")
+
+
+def silk(tmp_path, before: str, after: str, lines, values=({}, {})) -> list[str]:
+    """What the change list says of two boards with these items on F.SilkS, whose plots draw `lines`, one list per side."""
+    both = []
+    for text, known in zip((before, after), values):
+        both.append(board.load(board_text({})[:-2] + text + ")\n"))
+        board.resolve(both[-1], {"CODE": "red", **known})
+    changes = diff_pcb.diff_boards(*both)[0]
+    files = [tmp_path / f"{n}.gbr" for n in "bh"]
+    for f, more in zip(files, lines):
+        f.write_text(strokes(more))
+    layer = unsaid.layer(unsaid.Said(changes, None, both), "F.SilkS", areas.differences(*map(str, files)), str)
+    return sorted(x["kind"] for x in changelist.build({"pcb": {"changes": changes, "layers": [{"id": "F.SilkS", "status": "modified", "_left": layer}]}})["items"])
+
+
+def text_at(text: str, x: float, y: float, justify="", layer="F.SilkS") -> str:
+    how = f"\n\t\t\t(justify {justify})" if justify else ""
+    return f'\t(gr_text "{text}"\n\t\t(at {x} {y} 0)\n\t\t(layer "{layer}")\n\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t){how}\n\t\t)\n\t)\n'
+
+
+def rect_at(x1, y1, x2, y2) -> str:
+    return f'\t(gr_rect\n\t\t(start {x1} {y1})\n\t\t(end {x2} {y2})\n\t\t(stroke\n\t\t\t(width 0.2)\n\t\t\t(type solid)\n\t\t)\n\t\t(layer "F.SilkS")\n\t)\n'
+
+
+def box(x1, y1, x2, y2) -> list:
+    return [((x1, y1), (x2, y1)), ((x2, y1), (x2, y2)), ((x2, y2), (x1, y2)), ((x1, y2), (x1, y1))]
+
+
+def test_a_frame_says_nothing_of_what_is_inside_it(tmp_path):
+    was, now = rect_at(200, 200, 240, 220), rect_at(200, 200, 241, 220)
+    frames = box(200, 200, 240, 220), box(200, 200, 241, 220)
+    assert silk(tmp_path, was, now, frames) == ["graphic"]
+    inside = [((210, 210), (212, 210))], [((210, 210), (213, 210))]
+    assert silk(tmp_path, was, now, [f + i for f, i in zip(frames, inside)]) == ["graphic", "layer"]
+
+
+@pytest.mark.parametrize("justify,own,other", [("left", 203, 195), ("right", 197, 205), ("", 201, 212), ("left mirror", 197, 205), ("right mirror", 203, 195)])
+def test_a_text_says_nothing_of_what_is_on_its_other_side(tmp_path, justify, own, other):
+    was, now = text_at("finish 1", 200, 200, justify), text_at("finish 2", 200, 200, justify)
+    word = lambda x, d: [((x, 200), (x + d, 200.3))]  # noqa: E731
+    assert silk(tmp_path, was, now, (word(own, 0.5), word(own, 0.6))) == ["text"]
+    assert silk(tmp_path, was, now, (word(own, 0.5) + word(other, 0.5), word(own, 0.6) + word(other, 0.6))) == ["layer", "text"]
+    above = lambda d: [((own, 190), (own + d, 190))]  # noqa: E731
+    assert silk(tmp_path, was, now, (word(own, 0.5) + above(0.5), word(own, 0.6) + above(0.6))) == ["layer", "text"]
+
+
+def test_a_variable_says_what_it_stands_for_or_leaves_the_layer_in_the_list(tmp_path):
+    text = text_at("made by ${WHO}", 200, 200)
+    drawn = [((200, 200), (200.5, 200))], [((200, 200), (200.6, 200))]
+    assert silk(tmp_path, text, text, drawn, ({"WHO": "ann"}, {"WHO": "bob"})) == ["text"]
+    assert silk(tmp_path, text, text, drawn) == ["layer"]
+    near = text_at("rev A", 200, 200), text_at("rev B", 200, 200)  # and a text that did change says nothing of it
+    assert silk(tmp_path, near[0] + text, near[1] + text, drawn) == ["layer", "text"]
+
+
+BODY = '\t\t(fp_rect\n\t\t\t(start -10 -10)\n\t\t\t(end 10 10)\n\t\t\t(stroke\n\t\t\t\t(width 0.1)\n\t\t\t\t(type solid)\n\t\t\t)\n\t\t\t(layer "F.Fab")\n\t\t)\n'
+
+
+def test_a_changed_part_says_nothing_of_the_table_under_it(tmp_path):
+    r = lambda v: board_text({"R1.value": v}).split("\t(footprint")[1]  # noqa: E731
+    part = lambda v: "\t(footprint" + r(v).replace('"R1"', '"U1"').replace("(at 10 0)", "(at 200 200)").replace("000000100", "000000900").replace("\t\t(attr", BODY + "\t\t(attr")  # noqa: E731
+    assert silk(tmp_path, part(0), part(1), ([((200, 208), (202, 208))], [((200, 208), (203, 208))])) == ["layer", "part"]
+
+
+def test_variables_of_variables_do_not_grow_without_end():
+    values = {f"A{i}": f"${{A{i + 1}}}" * 50 for i in range(9)} | {"LOOP": "${LOOP}${LOOP}"}
+    assert len(board.expand("${A0} ${LOOP}", values)[0]) < 10 * board.MAX_TEXT
+
+
+def test_a_page_with_many_changed_variables_loses_its_tick_with_any_of_them(tmp_path):
+    """The list has room for 20 of them."""
+    def page(last: str) -> dict:
+        values = {"base": {f"V{i:02}": "a" for i in range(40)}, "head": {f"V{i:02}": "b" for i in range(39)} | {"V39": last}}
+        me = object.__new__(rv.ProjectReview)
+        me.out, me.page_inputs = str(tmp_path), lambda side, sheet: values[side]
+        sh = {"id": "root", "base": "b.svg", "head": "h.svg", "changes": []}
+        me.drawn_page(sh)
+        return sh["changes"][0]
+    for name in "bh":
+        (tmp_path / f"{name}.svg").write_text(f"<svg>{name}</svg>")
+    assert page("b")["_fp"] == page("b")["_fp"] != page("c")["_fp"]
+
+
+def test_the_cache_may_be_a_relative_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    ex = export.Exporter(type("Cli", (), {"version": "10"})(), "cache", 1)
+    ex.close()
+    assert ex.cache_dir == str(tmp_path / "cache")
+
+
+def test_a_text_variable_kept_in_the_board_says_its_values():
+    kept = lambda v: board.load(board_text({})[:-2] + f'\t(property "CODE" "{v}")\n)\n')  # noqa: E731
+    (c,) = diff_pcb.diff_boards(kept("red"), kept("green"))[0]
+    assert c["minor"] and c["say"]["is"] == [["CODE", "red", "green"]]

@@ -241,7 +241,7 @@ def _labels(items: list[dict]) -> dict:
             out[g] = {"label": label(k), "quiet": quiet}
         elif g.startswith("minor "):
             why = g[6:]
-            out[g] = {"label": say.clip(f"{_n(k, 'item')}: title block, hidden fields or library names" if why in ("fields", "") else f"{_n(k, 'part')}: {why}", 120), "quiet": True}
+            out[g] = {"label": say.clip(f"{_n(k, 'item')}: title block, hidden fields or library names" if why in ("fields", "") else f"{_n(k, 'item' if why.startswith('other ') else 'part')}: {why}", 120), "quiet": True}
         else:
             kind, what = g.rsplit(" ", 1)
             out[g] = {"label": f"{_n(k, kind)} {what}", "quiet": False}

@@ -408,6 +408,39 @@ def _item_change(kind, layer, net, box, grp, copper):
     return c
 
 
+_OTHER = {"table": "Table", "barcode": "Barcode", "image": "Image", "target": "Target"}
+_UNDRAWN = {"pcbplotparams": "plot settings", "group": "groups", "generated": "tuning patterns", "embedded_files": "embedded files", "embedded_fonts": "embedded fonts",
+            "property": "text variables", "page": "paper", "net_class": "net classes"}
+
+
+def diff_others(base: Board, head: Board):
+    """What boarddd leaves out of a board (board.Other), each by itself: a table by its cells."""
+    b, h = ([o for o in getattr(x, "others", [])] for x in (base, head))
+    changes = []
+    removed, added = _counter_diff([o for o in b if o.layers], [o for o in h if o.layers])
+    pairs, removed, added = match(removed, added, [lambda o: (o.name, o.uuid) if o.uuid else None, lambda o: (o.name, tuple(o.layers), o.text), lambda o: (o.name, tuple(o.layers))])
+    for x, y in [*pairs, *((o, None) for o in removed), *((None, o) for o in added)]:
+        one = y or x
+        what = "modified" if x and y else "added" if y else "removed"
+        words = [[what, None, None]]
+        if x and y:
+            cells = x.text.split("\n"), y.text.split("\n")
+            words = [["", p or "empty", q or "empty"] for p, q in zip(*cells) if p != q] if len(cells[0]) == len(cells[1]) else [["cells", str(len(cells[0])), str(len(cells[1]))]]
+            words = words[:MAX_ROWS] + ([[f"and {len(words) - MAX_ROWS} more", None, None]] if len(words) > MAX_ROWS else []) or [["moved or drawn differently", None, None]]
+        title = _OTHER.get(one.name, one.name.replace("_", " ").capitalize())
+        changes.append(_change("graphic", what, sorted({*(x.layers if x else ()), *(y.layers if y else ())}), geom.union(*(o.box for o in (x, y) if o)) if x and y else one.box,
+                               detail=f"{one.name} {what}", say=say.make(title, words, note=say.text_title(one.text.replace("\n", " ")) if one.text and len(words) < 2 and words[0][0] else ""),
+                               _fp=of("other", one.name, x and x.key, y and y.key), _of=[o for o in (x, y) if o]))
+    removed, added = _counter_diff([o for o in b if not o.layers], [o for o in h if not o.layers])
+    if (removed or added) and base.layers and head.layers:  # nothing one sees on the board
+        b, h = (dict(o.text.split("\n", 1) for o in x if o.name == "property") for x in (removed, added))
+        rows = _rows(b, h)
+        names = sorted({_UNDRAWN.get(o.name, o.name.replace("_", " ")) for o in (*removed, *added) if o.name != "property" or not rows})
+        changes.append(_change("board", "modified", [], None, minor=True, detail="other settings in the board file", say=say.make("Board", [*rows, *([[f"{', '.join(names)} changed", None, None]] if names else [])]),
+                               _fp=of("other", sorted(o.key for o in removed), sorted(o.key for o in added))))
+    return changes
+
+
 def diff_zones(base: Board, head: Board):
     changes = []
     pairs, removed, added = match(base.zones, head.zones, [
@@ -573,7 +606,7 @@ def diff_boards(base: Board, head: Board):
     then routing, texts and graphics, property-only and minor changes; within a rank by kind, then
     reference or net. Collapsible buckets carry a `group`."""
     fp_changes, components = diff_footprints(base, head)
-    changes = fp_changes + diff_items(base, head) + diff_zones(base, head) + diff_setup(base, head)
+    changes = fp_changes + diff_items(base, head) + diff_others(base, head) + diff_zones(base, head) + diff_setup(base, head)
     return sort_changes(changes), components
 
 

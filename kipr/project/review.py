@@ -288,7 +288,8 @@ class ProjectReview:
         rows = diff_pcb._rows(b, h)
         if not rows and sh["changes"]:
             return  # they say it
-        fp = rows or [export.content(f) for f in plots]  # the same on every sheet: one entry
+        # the same on every sheet: one entry. All that differs, also what `rows` has no room for
+        fp = [[k, b.get(k), h.get(k)] for k in sorted({*b, *h}) if b.get(k) != h.get(k)] if rows else [export.content(f) for f in plots]
         only_number = bool(rows) and all(r[0].startswith("page") for r in rows)  # "2 of 5" -> "2 of 6"
         sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None, **({"minor": True} if only_number else {}),
                               "detail": "rendered page differs (e.g. page count or text variables in the title block)",
@@ -296,6 +297,18 @@ class ProjectReview:
                               "_fp": fingerprint.of("page", fp)})
         sh["status"] = "modified"
         sh.update(diff_sch.sheet_counts(sh["changes"]))
+
+    @staticmethod
+    def project_file(s) -> dict:
+        try:
+            data = json.loads(Path(s.root, s.pro).read_text(encoding="utf-8", errors="replace")) if s.pro else {}
+        except (OSError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def text_variables(self, s) -> dict[str, str]:
+        var = self.project_file(s).get("text_variables")
+        return {str(k): str(v) for k, v in var.items()} if isinstance(var, dict) else {}
 
     def page_inputs(self, side: str, sheet_id: str) -> dict[str, str]:
         """{what: value} of what a schematic page shows that is not in the sheet's file."""
@@ -305,11 +318,7 @@ class ProjectReview:
         if me is None:
             return {}
         out = {"page number": me.page, "pages": str(len(sheets))}
-        try:
-            data = json.loads(Path(s.root, s.pro).read_text(encoding="utf-8", errors="replace")) if s.pro else {}
-        except (OSError, ValueError):
-            data = {}
-        data = data if isinstance(data, dict) else {}
+        data = self.project_file(s)
         name = (data.get("schematic") or {}).get("page_layout_descr_file") if isinstance(data.get("schematic"), dict) else None
         frame = ""
         if isinstance(name, str) and name:
@@ -319,7 +328,7 @@ class ProjectReview:
             except OSError:
                 pass
             out["drawing sheet"] = name + (f" ({fingerprint.of(frame)[:6]})" if frame else "")
-        var = {str(k): str(v) for k, v in data["text_variables"].items()} if isinstance(data.get("text_variables"), dict) else {}
+        var = self.text_variables(s)
         text = "\n".join([frame, *(x.raw for x in [*me.symbols, *me.elements, *me.subsheets]), *(t for _, t in me.rest)])
         for _ in range(3):  # a variable in a variable
             text += "\n".join(v for k, v in var.items() if f"${{{k}}}" in text)
@@ -424,7 +433,7 @@ class ProjectReview:
                         bits = areas.differences(*plots)
                         at = areas.places(bits and [x for x in bits if x.edge not in skip], origin)
                         nonlocal said
-                        said = said or unsaid.Said(changes, self.zones)
+                        said = said or unsaid.Said(changes, self.zones, [s.board for s in self.sides.values() if s.board is not None])
                         e["_left"] = unsaid.layer(said, lid, bits, lambda: [export.content(f) for f in plots], origin)
                     except OSError:
                         pass
@@ -760,6 +769,10 @@ class ProjectReview:
         kind, pinfo = self.kind()
         pcb_changes, components = [], []
         if b.board is not None or h.board is not None:
+            for s in (b, h):
+                if s.board is not None:
+                    stem = s.pcb.rsplit("/", 1)[-1].removesuffix(".kicad_pcb") if s.pcb else ""
+                    board_file.resolve(s.board, {"FILENAME": stem + ".kicad_pcb", "PROJECTNAME": stem} | self.text_variables(s))
             empty = pcb.PcbFile([], [], {}, [], [], [], {}, None, {}, None, {})
             pcb_changes, components = diff_pcb.diff_boards(b.board or empty, h.board or empty)
             if kind == "panel":

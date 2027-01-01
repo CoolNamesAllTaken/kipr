@@ -112,7 +112,7 @@ const AMBER = [255, 194, 26]; const BLUE = [77, 184, 255];
 async function part(name, fn) {
   if (only && !only.has(name)) return;
   const from = Date.now(); const [n, bad] = [checks, problems.length];
-  try { await fn(); } catch (e) { problems.push(`${name}: stopped: ${e.message.split('\n')[0]}`); await shot(`${name}-stopped`).catch(() => {}); }
+  try { await fn(); } catch (e) { problems.push(`${name}: stopped after ${checks - n} checks: ${e.message.split('\n').slice(0, 8).join(' | ')}`); await shot(`${name}-stopped`).catch(() => {}); }
   console.log(`  ${name}: ${checks - n} checks, ${problems.length - bad} problems, ${Math.round((Date.now() - from) / 1000)} s`);
 }
 

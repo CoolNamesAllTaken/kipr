@@ -116,6 +116,7 @@ class Bit:
     parts: frozenset  # the references of the parts that draw it
     what: object  # all of it: which side, where, how wide
     edge: tuple | None = None  # edge_key of an edge
+    pts: tuple = ()  # where it runs, in mm: a point or the two ends; of an arc its ends
 
 
 def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bit]:
@@ -123,9 +124,9 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
     only = (base - head, head - base)
     out, solid = [], []  # solid: (index into out, points on the shape) of what may lie under a zone
 
-    def add(kind, what, pts, half=(0.0, 0.0), shape=False, parts=frozenset(), edge=None):
+    def add(kind, what, pts, half=(0.0, 0.0), shape=False, parts=frozenset(), edge=None, ends=None):
         xs, ys = [p[0] * scale for p in pts], [p[1] * scale for p in pts]
-        out.append(Bit([min(xs) - half[0], min(ys) - half[1], max(xs) + half[0], max(ys) + half[1]], kind, frozenset(parts), what, edge))
+        out.append(Bit([min(xs) - half[0], min(ys) - half[1], max(xs) + half[0], max(ys) + half[1]], kind, frozenset(parts), what, edge, tuple((p[0] * scale, p[1] * scale) for p in ends or pts)))
         if shape:  # along it and on its rim
             n = min(24, int(math.hypot(xs[-1] - xs[0], ys[-1] - ys[0]) / 0.5) + 2)
             mid = np.stack([np.linspace(xs[0], xs[-1], n), np.linspace(ys[0], ys[-1], n)], 1)
@@ -147,7 +148,7 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
                 _, p, q, i, j = o[3]
                 r = math.hypot(i or 0, j or 0)
                 c = (p[0] + (i or 0), p[1] + (j or 0))
-                add("draw", (side, *o[1:]), [p, q] if not r else [(c[0] - r, c[1] - r), (c[0] + r, c[1] + r)], _half(o[1]), parts=owners.get(o, ()))
+                add("draw", (side, *o[1:]), [p, q] if not r else [(c[0] - r, c[1] - r), (c[0] + r, c[1] + r)], _half(o[1]), parts=owners.get(o, ()), ends=[p, q])
     if lines:  # with all that lies on them: a track in two pieces draws the same as in one
         on: dict = {k: ([], []) for k in lines}
         for side, objs in enumerate((base, head)):
@@ -184,7 +185,7 @@ def _drill(base: Counter, head: Counter) -> list[Bit] | None:
                     return None  # coordinates without a decimal point: their scale is not known here
                 continue
             r = float(dia or 0) / 2
-            out.append(Bit([min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r], "hole", frozenset(), (side, dia, line)))
+            out.append(Bit([min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r], "hole", frozenset(), (side, dia, line), pts=tuple(zip(xs, ys))))
     return out
 
 
