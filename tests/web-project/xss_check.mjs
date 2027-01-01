@@ -99,6 +99,8 @@ function views(review) {
   return out;
 }
 
+const unfinished = []; // views looked at before they had loaded: what they show later is not checked
+
 async function checkPages(base, list, tag) {
   const problems = [];
   const browser = await launch();
@@ -115,8 +117,10 @@ async function checkPages(base, list, tag) {
       links: [...document.querySelectorAll('a[href], img[src], [href]:not(link[rel=icon]), [src]')].map((e) => e.getAttribute('href') || e.getAttribute('src'))
         .filter((u) => /^\s*(javascript|data|vbscript):/i.test(u || '') || /\.\.\/|secret\.txt|^\/etc/.test(u || '')),
       title: document.title,
+      loading: [...document.querySelectorAll('.loading')].some((e) => e.offsetParent !== null),
       noModel: document.querySelectorAll('.kp3d-nomodel li').length,
     }));
+    if (r.loading) unfinished.push(`${tag} ${hash}`);
     if (r.pwned) problems.push(`${tag} ${hash}: script ran`);
     if (hash === `#/p/${review.projects[0].slug}/pcba3d` && r.noModel !== 6) problems.push(`${tag} ${hash}: ${r.noModel} missing-model rows, expected 6`);
     if (r.injected.length) problems.push(`${tag} ${hash}: injected elements ${r.injected.join(' | ')}`);
@@ -151,13 +155,14 @@ if (rep.includes(SECRET)) problems.push('report embeds a file from outside the p
 
 const list = views(review);
 let server = null;
+const runs = []; // side by side, each in a browser of its own
 if (a.mode === 'http' || a.mode === 'both') {
   const s = await serve(work);
   server = s.server;
-  problems.push(...await checkPages(s.base, list, 'http'));
+  runs.push(checkPages(s.base, list, 'http'));
 }
-if (a.mode === 'file' || a.mode === 'both') problems.push(...await checkPages(`file://${work}/index.html`, list, 'file'));
-if (a.mode === 'file' || a.mode === 'both') problems.push(...await checkPages(singleFile(work), list, 'single'));
+if (a.mode === 'file' || a.mode === 'both') runs.push(checkPages(`file://${work}/index.html`, list, 'file'), checkPages(singleFile(work), list, 'single'));
+problems.push(...(await Promise.all(runs)).flat());
 // the report, as a browser parses it: no injected elements or handlers, no script ran
 {
   const browser = await launch();
@@ -175,7 +180,7 @@ if (a.mode === 'file' || a.mode === 'both') problems.push(...await checkPages(si
 }
 server?.close();
 fs.rmSync(work, { recursive: true, force: true });
-console.log(`xss_check: ${list.length} views x ${a.mode}`);
+console.log(`xss_check: ${list.length} views x ${a.mode}, ${unfinished.length} still loading when looked at${unfinished.length ? `:\n  ${unfinished.join('\n  ')}` : ''}`);
 if (problems.length) {
   console.error(`xss_check: FAIL\n  ${[...new Set(problems)].join('\n  ')}`);
   process.exit(1);
