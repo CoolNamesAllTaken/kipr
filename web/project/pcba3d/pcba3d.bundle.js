@@ -44741,10 +44741,26 @@ ${content}
   var OFFLINE_WASM_KEY = "vendor/boarddd/third_party/wasm-gerber-renderer/core/wasm/wasm_gerber_processor_bg.wasm";
   var WASM_URL = new URL(`../${OFFLINE_WASM_KEY}`, KIPR_PCBA3D_SCRIPT_URL);
   var FAB_KINDS = /* @__PURE__ */ new Set(["copper", "mask", "silk", "paste", "outline", "drill"]);
-  var GERBER = gerber_exports;
+  var inTurn = (draw2) => async (renderer, ...args) => {
+    const gl = renderer.getContext?.();
+    await drawingDone(gl);
+    const frame = await draw2(renderer, ...args);
+    await drawingDone(gl);
+    return frame;
+  };
+  var GERBER = { ...gerber_exports, renderFaceRaster: inTurn(renderFaceRaster), renderLayerDiff: inTurn(renderLayerDiff) };
   var CHANGE_STYLE = { removed: { color: [1, 0.25, 0.22], alpha: 1 }, added: { color: [0.24, 0.95, 0.4], alpha: 1 } };
   var CHANGE_EDGE = "#0b0f14";
   var NET_DIM = "rgba(8, 10, 14, 0.68)";
+  async function drawingDone(gl) {
+    const fence = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!fence) return;
+    gl.flush();
+    while (!gl.isContextLost() && gl.getSyncParameter(fence, gl.SYNC_STATUS) !== gl.SIGNALED) await new Promise((r) => {
+      setTimeout(r, 10);
+    });
+    gl.deleteSync(fence);
+  }
   function basename(path) {
     return String(path).split("/").pop();
   }
@@ -44850,7 +44866,7 @@ ${content}
         const pick2 = (f, face2) => f ? [f.grouped[face2]?.copper?.source, f.edge, ...f.drills.map((d) => holesToGerber(d.holes))].filter(Boolean) : null;
         const out = {};
         for (const face2 of ["top", "bottom"]) {
-          await renderLayerDiff(
+          await GERBER.renderLayerDiff(
             renderer,
             { base: pick2(fab.base, face2), head: pick2(fab.head, face2) },
             { width: size.width, height: size.height, view, background: null, showUnchanged: false, style: CHANGE_STYLE }
@@ -47547,6 +47563,7 @@ void main() {
       this.pointer = null;
       this.viewer = createViewer(host, { controls: "trackball", preserveDrawingBuffer: true });
       this.renderer = this.viewer.renderer;
+      this.renderer.debug.checkShaderErrors = false;
       this.scene = this.viewer.scene;
       this.camera = this.viewer.camera;
       this.canvas = this.viewer.canvas;
@@ -49121,7 +49138,7 @@ void main() {
     grow: () => grow,
     holesPath: () => holesPath2,
     image: () => image,
-    inTurn: () => inTurn,
+    inTurn: () => inTurn2,
     inkDiff: () => inkDiff,
     inkMask: () => inkMask,
     inkdiff: () => inkdiff,
@@ -49451,7 +49468,7 @@ void main() {
     return { minX, maxX, minY, maxY };
   }
   var locks = /* @__PURE__ */ new WeakMap();
-  function inTurn(renderer, work) {
+  function inTurn2(renderer, work) {
     const prev = locks.get(renderer) || Promise.resolve();
     const mine = prev.then(work, work);
     locks.set(renderer, mine.then(() => {
@@ -49481,7 +49498,7 @@ void main() {
   }
   async function glFrame(renderer, job, body) {
     const view = frameView(fitView(job.rect, job.width, job.height, 0));
-    return inTurn(renderer, async () => {
+    return inTurn2(renderer, async () => {
       let out = null;
       await renderer.withFrame({ width: job.width, height: job.height, background: null, compositeMode: "stack", view, renderDrills: true }, async () => {
         out = await body(view);
@@ -49596,7 +49613,7 @@ void main() {
   async function renderDiff(c, renderer, job) {
     const view = fitView(job.rect, job.width, job.height, 0);
     const pair = { base: emptySide(c.base) ? null : c.base, head: emptySide(c.head) ? null : c.head };
-    return inTurn(renderer, async () => {
+    return inTurn2(renderer, async () => {
       let report = null;
       const frame = { width: job.width, height: job.height, view: frameView(view) };
       if (c.regions) report = await analyzeLayerDiff(renderer, pair, { ...frame, skipIdentical: false, mergeDistance: Math.max(2, Math.round(1.5 * job.r)), minRegionPixels: 3, maxRegions: 200 });

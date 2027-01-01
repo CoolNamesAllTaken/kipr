@@ -69,6 +69,7 @@ export class Pcba3dView {
 
     this.viewer = createViewer(host, { controls: 'trackball', preserveDrawingBuffer: true });
     this.renderer = this.viewer.renderer;
+    this.renderer.debug.checkShaderErrors = false;   // asking waits for everything that is still to be drawn
     this.scene = this.viewer.scene;
     this.camera = this.viewer.camera;
     this.canvas = this.viewer.canvas;
