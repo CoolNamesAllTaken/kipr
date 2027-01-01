@@ -172,7 +172,8 @@ for (const p of review.projects || []) {
     await smart.click();
     if (p.schematic.sheets.length > 1) {
       const was = single.url();
-      await single.keyboard.press(p.schematic.sheets.indexOf(sheet) ? '[' : ']');
+      const on = decodeURIComponent(/\/schematic\/([^?]*)/.exec(was)?.[1] || ''); // the next change may have been on another one
+      await single.keyboard.press(p.schematic.sheets.findIndex((s) => s.id === on) > 0 ? '[' : ']');
       await settle(single);
       check(single.url() !== was, `${p.slug} schematic: other sheet ([ ])`);
     }
