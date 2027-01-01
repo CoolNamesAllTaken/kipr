@@ -26,7 +26,7 @@ export function statusCounts(rows, key = 'status') {
  * rows carry .status; hay(row) is the text searched by the filter box; at most `limit` rows are
  * shown at once; `tools`: with the filter box and the status buttons above.
  */
-export function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText, rowClass, changesFilter = false, limit = Infinity, tools = true }) {
+export function filteredTable(container, { rows, columns, hay, statuses, ctx, emptyText, rowClass, changesFilter = false, limit = Infinity, tools = true, current = () => false }) {
   // changesFilter: a first "Changes" option (every status but unchanged and minor), the default
   const state = { q: ctx.route.params.q || '', st: ctx.route.params.st || (changesFilter ? 'changes' : ''), sort: null, dir: 1 };
   const isChange = (r) => r.status !== 'unchanged' && r.status !== 'minor';
@@ -64,13 +64,25 @@ export function filteredTable(container, { rows, columns, hay, statuses, ctx, em
         return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })) * state.dir;
       });
     }
-    const body = el('tbody', {}, list.slice(0, limit).map((r) => el('tr', { class: rowClass ? rowClass(r) : null }, columns.map((c) => el('td', { class: c.cls || null }, c.get(r))))));
+    const body = el('tbody', {}, list.slice(0, limit).map((r) => el('tr', { class: [rowClass?.(r), current(r) ? 'current' : ''].filter(Boolean).join(' ') || null, 'aria-current': current(r) ? 'true' : null }, columns.map((c) => el('td', { class: c.cls || null }, c.get(r))))));
     if (!list.length) body.append(el('tr', {}, el('td', { colspan: columns.length, class: 'muted' }, rows.length ? 'No rows match.' : emptyText)));
     table.append(el('thead', {}, head), body);
     shown.textContent = `${Math.min(list.length, limit)} of ${list.length > limit && list.length < rows.length ? `${list.length} matching` : rows.length}${list.length > limit ? '. Type to narrow the list.' : ''}`;
   }
   render();
-  return { focus() { input.focus(); } };
+  return {
+    focus() { input.focus(); },
+    /** `current` says something else: mark that row and go to it, past the filters if they hide it. */
+    showCurrent(go) {
+      const r = rows.find(current);
+      if (r && go) {
+        if (!matchesQuery(hay(r), state.q)) { state.q = ''; input.value = ''; }
+        if (state.st && state.st !== 'all' && state.st !== r.status && !(state.st === 'changes' && isChange(r))) state.st = changesFilter ? 'all' : '';
+        sync();
+      } else render();
+      if (r && go) table.querySelector('tr.current')?.scrollIntoView({ block: 'center' });
+    },
+  };
 }
 
 const ROW_CLASS = { added: 'row-added', removed: 'row-removed', changed: 'changed', modified: 'changed', moved: 'changed' };
@@ -164,8 +176,9 @@ export function createBomView(project, container, ctx) {
   };
   // a design without part numbers, DNP parts or other fields has no column for them
   const some = (f) => rows.some(f);
+  let picked = null; // the part of the picked change
   const t = filteredTable(container, {
-    rows, ctx, emptyText: 'The BOM is empty.', rowClass, changesFilter: true,
+    rows, ctx, emptyText: 'The BOM is empty.', rowClass, changesFilter: true, current: (r) => !!picked && arr(r.refs).includes(picked),
     statuses: ['added', 'removed', 'changed', 'minor', 'unchanged'],
     hay: (r) => `${arr(r.refs).join(' ')} ${r.key} ${r.status} ${dnpWords(r).join(' ')} ${JSON.stringify(r.base || {})} ${JSON.stringify(r.head || {})}`,
     columns: [
@@ -178,7 +191,10 @@ export function createBomView(project, container, ctx) {
       some(otherFields) && { title: 'Other fields', get: otherFields },
     ].filter(Boolean),
   });
-  return { destroy() {}, onKey: (e) => (e.key === '/' ? (e.preventDefault(), t.focus(), true) : false) };
+  const apply = () => { const now = ctx.changes?.now('bom'); picked = now?.entry.ref || null; t.showCurrent(!!now?.bring); };
+  const stop = ctx.changes?.on(apply);
+  apply();
+  return { destroy() { stop?.(); }, onKey: (e) => (e.key === '/' ? (e.preventDefault(), t.focus(), true) : false) };
 }
 
 export function createNetlistView(project, container, ctx) {

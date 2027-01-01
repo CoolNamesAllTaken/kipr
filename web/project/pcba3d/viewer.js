@@ -64,6 +64,7 @@ export class Pcba3dView {
     this.selected = { base: new Set(), head: new Set() };   // the selected parts of each side (diff.js keysOf)
     this.hovered = null;
     this.disposed = false;
+    this.byHand = false;   // the camera was moved since the last frame()
     this.pointer = null;
 
     this.viewer = createViewer(host, { controls: 'trackball', preserveDrawingBuffer: true });
@@ -472,7 +473,28 @@ export class Pcba3dView {
 
   /** Look at `box` from a named view direction (or keep the current direction). */
   frame(box, view = null, pad = 1.0) {
+    this.byHand = false;
     this.viewer.fit(view, box, pad);
+  }
+
+  /** The camera as "x,y,z, target x,y,z, up x,y,z" in mm: what an address keeps of the view. */
+  cameraText() {
+    const n = (v, d) => v.toArray().map((x) => String(Number(x.toFixed(d))));
+    return [...n(this.camera.position, 1), ...n(this.controls.target, 1), ...n(this.camera.up, 2)].join(',');
+  }
+  setCameraText(text) {
+    const v = String(text).split(',').map(Number);
+    if (v.length !== 9 || !v.every((x) => Number.isFinite(x) && Math.abs(x) < 1e5)) return false;
+    const at = new THREE.Vector3(...v.slice(0, 3)), to = new THREE.Vector3(...v.slice(3, 6)), up = new THREE.Vector3(...v.slice(6));
+    if (at.distanceTo(to) < 0.1 || up.length() < 0.1 || at.clone().sub(to).cross(up).length() < 1e-3) return false;
+    this.camera.position.copy(at);
+    this.controls.target.copy(to);
+    this.camera.up.copy(up.normalize());
+    this.camera.lookAt(to);
+    this.controls.update();
+    this.byHand = true;
+    this.redraw();
+    return true;
   }
 
   /** Fit the whole board from a preset ('top' | 'bottom' | 'iso' | 'isoBottom' | a view-cube face) or as is. */

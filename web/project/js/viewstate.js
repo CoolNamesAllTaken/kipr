@@ -74,7 +74,7 @@ export function stepItem(list, cur, d, wrap = false) {
 
 // Params that are not a tab's own state: these are the same for every view (boxes.js, version.js, selection.js,
 // mask.js, xray.js); at= is a one-off "zoom here" from a link.
-const NOT_REMEMBERED = new Set(['boxes', 'at', 'ver', 'part', 'net', 'mask', 'xray']);
+const NOT_REMEMBERED = new Set(['boxes', 'at', 'ver', 'part', 'net', 'change', 'mask', 'xray']);
 
 /** Remember a project tab's route (item + params) in `mem` (a Map), so going back to that tab restores it. */
 export function rememberRoute(mem, r) {

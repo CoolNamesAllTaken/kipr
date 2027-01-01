@@ -138,11 +138,11 @@ def build(doc: dict) -> dict:
     # what differs without a known change: the drawing of a sheet or a layer
     for sh in sheets:
         if sh.get("status") not in (None, "unchanged") and not _dicts(sh.get("changes")):
-            items.append(_drawing("Sheet", sh.get("title") or sh.get("id"), {"sch": [[str(sh.get("id")), None]]}, sh))
+            items.append(_drawing("sheet", sh.get("title") or sh.get("id"), {"sch": [[str(sh.get("id")), None]]}, sh))
     if isinstance(pcb, dict) and not _dicts(pcb.get("changes")):
         for ly in _dicts(pcb.get("layers")):
             if ly.get("status") not in (None, "unchanged") and ly.get("id") not in touched:
-                items.append(_drawing("Layer", ly.get("id"), {"layer": str(ly.get("id"))}, ly))
+                items.append(_drawing("layer", ly.get("id"), {"layer": str(ly.get("id"))}, ly))
 
     _unfold_few(items)
     _fold_many(items)
@@ -153,8 +153,8 @@ def build(doc: dict) -> dict:
 
 def _drawing(what: str, name, at: dict, entry: dict) -> dict:
     words = {"added": "added", "removed": "removed"}.get(entry.get("status"), "drawing changed")
-    return {"id": fingerprint.of("drawing", what, str(name), str(entry.get("_files") or [entry.get("base"), entry.get("head")])), "kind": "drawing",
-            "say": say.words(f"{what} {name}", words)} | at
+    return {"id": fingerprint.of("drawing", what, str(name), str(entry.get("_files") or [entry.get("base"), entry.get("head")])), "kind": "drawing" if what == "sheet" else "layer",
+            "say": say.words(f"{what.title()} {name}", words)} | at
 
 
 def _unfold_few(items: list[dict]) -> None:
@@ -170,10 +170,10 @@ def _fold_many(items: list[dict]) -> None:
     same: dict = {}
     for x in items:
         rows = x["say"].get("is") or []
-        if "group" not in x and len(rows) == 1 and (rows[0][0] in ("added", "removed") or PLACED.match(rows[0][0])):
+        if "group" not in x and len(rows) == 1 and (rows[0][0] in ("added", "removed", "drawing changed") or PLACED.match(rows[0][0])):
             same.setdefault((x["kind"], PLACED.match(rows[0][0])[1] if PLACED.match(rows[0][0]) else rows[0][0]), []).append(x)
     for (kind, what), xs in same.items():
-        if len(xs) > MANY:
+        if len(xs) > (FEW if kind == "layer" else MANY):  # a new board has dozens of layers
             for x in xs:
                 x["group"] = f"{kind} {what}"
 

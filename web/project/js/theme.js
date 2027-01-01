@@ -29,9 +29,9 @@ export function toggleTheme() {
   window.dispatchEvent(new CustomEvent('kipr-theme', { detail: next }));
 }
 
-const label = () => (currentTheme() === 'dark' ? '☀ Light' : '☾ Dark');
+const label = () => (currentTheme() === 'dark' ? '☀' : '☾');
 
 export function themeButton() {
-  button = el('button', { class: 'btn small', title: 'Toggle dark / light (t)', onclick: () => toggleTheme() }, label());
+  button = el('button', { class: 'btn small', title: 'Dark or light (t)', 'aria-label': 'Dark or light', onclick: () => toggleTheme() }, label());
   return button;
 }

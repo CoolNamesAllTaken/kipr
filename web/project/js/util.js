@@ -280,7 +280,7 @@ export function debounce(fn, ms) {
  * bottom padding). The stylesheet decides where --fill-h applies (not on phones,
  * where the page scrolls). Returns a function that stops it.
  */
-export function fillViewport(target, { scroller = null, until = target, min = 360, gap = null, watch = [] } = {}) {
+export function fillViewport(target, { scroller = null, until = target, min = window.innerWidth <= 760 ? 240 : 360, gap = null, watch = [] } = {}) {
   scroller ||= target.closest('#main') || document.scrollingElement;
   let raf = 0;
   const px = (v) => Number.parseFloat(v) || 0;

@@ -227,14 +227,14 @@ and footprints it has; so are a text and the same wiring on two instances of a s
 {"items": [{
    "id": "9f2c01d4a7b35e68",            // the change as it is: made from the whole items before and after, without uuids.
                                         //   Another as soon as either differs, so a "reviewed" tick does not outlive it
-   "kind": "part",                      // part | text | label | sheet | wire | graphic | zone | track | via | board | … | drawing
+   "kind": "part",                      // part | text | label | sheet | wire | graphic | zone | track | via | board | … | drawing (a sheet) | layer
    "ref": "R7",                         // parts only
    "say": Say,
    "only": "schematic",                 // schematic | layout: a part that differs in one of them only, when there are both
    "group": "track rerouted",           // the line it is folded into; absent: listed itself
    "sch": [["root/power", 3]],          // where it is: [sheet id, index into its changes | null (the whole sheet)]
    "pcb": [0],                          // indexes into pcb.changes
-   "layer": "F.SilkS"}],                // kind drawing: a layer whose drawing differs without a known change
+   "layer": "F.SilkS"}],                // kind layer: its drawing differs without a known change
  "groups": {"track rerouted": {"label": "5 tracks rerouted", "quiet": false}}}   // in the order they are shown
 ```
 
