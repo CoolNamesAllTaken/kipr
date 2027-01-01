@@ -465,8 +465,11 @@ await part('ticks', async () => {
     const least = await page.locator('.diff-main > .notice:visible').count() ? 0.6 : 0.66; // without WebGL2 a line says so
     check(w * h > least * 1366 * 650 && line < 46, `the drawing gets ${(100 * w * h / 1366 / 650).toFixed(0)} % of the window, the header is ${line} px high`);
     await shot('list-laptop');
-    await page.setViewportSize({ width: 1440, height: 900 });
     await page.unroute('**/project-review.json');
+    await open(`${P}/layout?view=real&side=top`); // several projects, six tabs, each with a count
+    const [, full] = await size('#header');
+    check(full < 46, `the header of a large review is one line on a laptop, too: ${full} px`);
+    await page.setViewportSize({ width: 1440, height: 900 });
   }
   await page.evaluate(() => localStorage.removeItem('kipr.reviewed'));
   same(await storedTicks(), 0, 'nothing is kept without ticks');

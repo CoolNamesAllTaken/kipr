@@ -387,6 +387,12 @@ table.kv th[scope="row"] { width: 1%; white-space: nowrap; font-weight: 500; }
 .impedance tr[title], .imp-method { cursor: help; }
 .imp-method { text-decoration: underline dotted; }
 
+@media (max-width: 1440px) { /* a laptop: the header in one line, also with six tabs and their counts */
+  #header { column-gap: 6px; }
+  #header .tabs { gap: 2px; }
+  #header .tab, #header .version-bar .seg-btn { padding: 4px 6px; }
+}
+
 /* narrow windows, phones: after all other rules */
 @media (max-width: 760px) {
   /* the drawing on top, the change list under it as one row to swipe */
