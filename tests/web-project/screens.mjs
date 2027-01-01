@@ -308,15 +308,15 @@ async function checkSmart(page, tag, suffix) {
   if (await page.locator('svg.bd2-overlay .mark.moved').count() !== 3) problems.push(`${tag} smart: expected 3 faint outlines`);
   if (await page.locator('svg.bd2-overlay .quiet-wash').count() !== 1) problems.push(`${tag} smart: no wash over the moved items in the diff`);
   if (!(await page.locator('.side-item', { hasText: 'Mounting' }).locator('.badge.quiet-moved').count())) problems.push(`${tag} smart: moved-only sheet not marked`);
-  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '9') problems.push(`${tag} smart: schematic tab count is not 9`);
+  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '11') problems.push(`${tag} smart: schematic tab count is not 11`);
   await shot('smart-sch-diff');
   await page.keyboard.press('s');
   await page.waitForTimeout(150);
-  if (await listed() !== 17) problems.push(`${tag} raw: ${await listed()} changes listed, expected 17`);
+  if (await listed() !== 19) problems.push(`${tag} raw: ${await listed()} changes listed, expected 19`);
   if (await page.locator('svg.bd2-overlay .mark.moved').count()) problems.push(`${tag} raw: faint outlines left`);
   if (await page.locator('svg.bd2-overlay .quiet-wash').count()) problems.push(`${tag} raw: wash left`);
   if (!page.url().includes('smart=0')) problems.push(`${tag} raw: smart=0 not in the URL (${page.url()})`);
-  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '14') problems.push(`${tag} raw: schematic tab count is not 14`);
+  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '16') problems.push(`${tag} raw: schematic tab count is not 16`);
   if ((await sheetCount('Mounting')) !== '2') problems.push(`${tag} raw: Mounting sheet count is not 2`);
   await shot('raw-sch-diff');
   // remembered across a reload without the URL param; a smart=1 link wins for that visit
