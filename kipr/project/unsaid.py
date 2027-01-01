@@ -6,7 +6,11 @@ pad that another setting made larger. So each difference between the two plots o
 the changes, and one counts as said only when that is certain:
 
 - it is a listed part's own, by the reference in the plot; or an edge of a listed zone's fill;
-- it runs along a listed track or drawing, or lies in a listed text, and nothing uncertain (`Said.doubt`) reaches there.
+- it runs along a listed track or drawing, or lies in a listed text, and nothing uncertain (`Said.doubt`) reaches there;
+- the board's own setting makes it: a mask opening of a pad or via that has none of its own.
+
+And each answers only for the layers it is known to draw on: a via for its copper, its drill file, and the side of the solder
+mask that it leaves open.
 
 What is left gets a line of its own, "Layer F.SilkS: also differs in 2 places". A line too many costs a look; a line that
 is missing hides a change.
@@ -29,7 +33,7 @@ from .fingerprint import of
 
 # differences of a footprint that its drawing does not show, or that are folded away as minor
 NOT_DRAWN = {"model", "model_format", "attributes", "locked", "footprint_library", "fields_minor", "dnp"}
-MASK = ("solder_mask", "pad_to_mask", "allow_soldermask", "tenting", "covering", "plugging", "capping", "filling")
+MASK = ("solder_mask", "pad_to_mask", "allow_soldermask")
 NEAR = 0.03  # mm that a plot may be beside the item: rounding, an arc in pieces
 _NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:e-?\d+)?")
 
@@ -42,6 +46,9 @@ class Shape:
     half: float = 0.0  # half their width
     box: tuple | None = None  # (x, y of the anchor, degrees, [x0, y0, x1, y1] around it)
     ref: str | None = None  # a part's
+
+    def on(self, layer: str) -> bool:
+        return self.layers is None or covers(self.layers, layer)
 
     def reach(self) -> tuple[float, float, float, float]:
         """A box around all of it."""
@@ -72,6 +79,11 @@ class Shape:
                 d = np.minimum(d, np.hypot(q[:, 0] - x1 - t * ex, q[:, 1] - y1 - t * ey))
             out &= d <= self.half + NEAR
         return out
+
+
+def covers(names, layer: str) -> bool:
+    """Whether one of the names a file gives ("F.Cu", "*.Mask", "F&B.Cu") is this layer."""
+    return layer in names or any(layer.endswith(n[1:]) for n in names if n[:2] == "*.") or any(layer in (f"F.{n[4:]}", f"B.{n[4:]}") for n in names if n[:4] == "F&B.")
 
 
 def _lines(pts, closed=False) -> np.ndarray:
@@ -107,7 +119,7 @@ def _shapes(it) -> list[Shape]:
     """Where a listed track, via, drawing, text or table draws."""
     on = set(it.layers)
     if it.kind == "via" if not isinstance(it, board.Other) else False:
-        return [Shape(None, box=(0, 0, 0, geom.grow(it.box, 0.15)))] if it.box else []  # its mask opening is larger
+        return [Shape(getattr(it, "draws", on), box=(0, 0, 0, geom.grow(it.box, 0.15)))] if it.box else []  # its mask opening is larger
     if isinstance(it, board.Other):
         return [Shape(on, box=(0, 0, 0, geom.grow(it.box, 0.2)))] if it.box and it.name == "table" else []
     if it.kind == "track":
@@ -156,7 +168,8 @@ def _part(f) -> list[Shape]:
         elif c.name == "pad" and c.child("at") is not None:
             x, y = geom.rotate(*c.child("at").nums()[:2], f.rot)
             r = max(c.nums("size") or [0]) * 0.71 + 0.2
-            out.append(Shape(None, box=(f.x + x, f.y + y, 0, [-r, -r, r, r]), ref=f.ref))
+            on = {str(a) for a in (c.child("layers") or Node()).atoms()} | {{"thru_hole": "PTH", "np_thru_hole": "NPTH"}.get(str(c.arg(1, "")), "")}
+            out.append(Shape(on, box=(f.x + x, f.y + y, 0, [-r, -r, r, r]), ref=f.ref))
     return [x for x in out if x]
 
 
@@ -178,7 +191,7 @@ class Said:
     `boards`: both boards, for what may look different although nothing says so."""
 
     def __init__(self, changes: list[dict], zones, boards=()):
-        self.refs: set[str] = set()
+        self.refs: dict[str, set] = {}  # {a listed part: the layers it is on}
         self.shapes: list[Shape] = []
         self.setup: list[str] = []
         self.zones = [(z, uuid) for c in changes for z, uuid in zip(zones or (), c.get("_zone") or ()) if uuid in getattr(z, "blocks", ())]
@@ -195,8 +208,13 @@ class Said:
                 drawn.update(map(id, items))
                 self.shapes += [x for f in items for x in _part(f)]
                 if "·" not in (c.get("ref") or ""):  # else other copies have the same reference
-                    self.refs.update(f.ref for f in items if f.ref)
+                    for f in items:
+                        if f.ref:
+                            self.refs.setdefault(f.ref, set()).update(f.layers)
         self.doubt = _doubt(boards, drawn)
+        # where the board's tenting decides, as the via says nothing of it
+        self.plain = {m: {(round(v.box[0] + v.box[2], 2), round(v.box[1] + v.box[3], 2)) for b in boards for v in b.items if v.kind == "via" and v.box and not v.tented[m]}
+                      for m in ("F.Mask", "B.Mask")} if self.setup else {}
 
     def edges(self, layer: str) -> set:
         if not self._edges:
@@ -209,15 +227,17 @@ class Said:
     def left(self, bits: list, layer: str, origin=(0.0, 0.0)) -> list:
         """The differences of a layer that no change is about for certain."""
         mask = layer.endswith(".Mask") and any(k.startswith(MASK) for k in self.setup)
-        paste = layer.endswith(".Paste") and any(k.startswith("pad_to_paste") for k in self.setup)
+        pads = mask or layer.endswith(".Paste") and any(k.startswith("pad_to_paste") for k in self.setup)
+        vias = self.plain.get(layer, ()) if mask or "tenting" in self.setup else ()
         edges = self.edges(layer) if any(x.edge for x in bits) else ()
-        bits = [x for x in bits if not (x.parts & self.refs) and x.edge not in edges and not ((mask or paste) and (x.parts or x.kind != "draw"))]
+        mine = {r for r, on in self.refs.items() if covers(on, layer)}
+        ox, oy = origin
+        at = lambda x: (round(2 * (x.pts[0][0] + ox), 2), round(2 * (oy - x.pts[0][1]), 2))  # noqa: E731
+        bits = [x for x in bits if not (x.parts & mine) and x.edge not in edges and not (pads and x.parts) and not (vias and x.kind == "flash" and not x.parts and at(x) in vias)]
         if not bits:
             return bits
-        on = lambda layers: layers is None or layer in layers or any(o.startswith(("*.", "F&B.")) for o in layers)  # noqa: E731
-        ox, oy = origin
         p = np.array([[(a[0] + ox, oy - a[1]), ((a[0] + b[0]) / 2 + ox, oy - (a[1] + b[1]) / 2), (b[0] + ox, oy - b[1])] for a, b in ((x.pts[0], x.pts[-1]) for x in bits)], float)
-        doubt = np.array([b for layers, b in self.doubt if on(layers)], float).reshape(-1, 4)
+        doubt = np.array([b for layers, b in self.doubt if layers is None or covers(layers, layer)], float).reshape(-1, 4)
         near = _Near(p.reshape(-1, 2))  # three points of each
         sure = np.ones(len(bits), bool)
         for box in doubt:
@@ -225,7 +245,7 @@ class Said:
         near = _Near(p[:, 0])
         open_ = sure.copy()
         for s in self.shapes:
-            if not on(s.layers):
+            if not s.on(layer):
                 continue
             at = near.within(*s.reach())
             at = at[open_[at]]

@@ -225,7 +225,7 @@ and footprints it has; so are a text and the same wiring on two instances of a s
 
 ```jsonc
 {"items": [{
-   "id": "9f2c01d4a7b35e68",            // the change as it is: made from all one can see of it (where it is, the whole items
+   "id": "9f2c01d4a7b35e68",            // the change as it is: made from all of it (where it is, the whole items
                                         //   before and after, its words), without uuids. The same in every run on the same
                                         //   commits, no other entry has it, and another as soon as anything of it
                                         //   differs: so a "reviewed" tick does not outlive its change
@@ -246,7 +246,12 @@ The list accounts for every difference in the review. Everything in the board's 
 barcodes too, and texts with their variables filled in (`kipr/project/board.py`). What the plots of a layer still show
 beyond that is an entry of kind `layer`, "also differs in 2 places", beside the others (`kipr/project/unsaid.py`). A difference
 counts as said only when it is certainly a listed change's own: it is that part's by name, runs along that track or
-outline, or stands in that text. Where a variable of unknown value or an unlisted difference of a part may reach, the layer is listed. Nets, findings and other files that differ are named in `elsewhere`.
+outline, or stands in that text, on a layer that change is known to draw on (a via: its copper, its drill file, and the side of the
+solder mask it leaves open). Where a variable of unknown value or an unlisted difference of a part may reach, the layer is listed. Nets, findings and other files that differ are named in `elsewhere`.
+
+Items are compared by everything the board's file says of them, fields this tool has never heard of included, in one form
+(`kipr/project/normal.py`): another order, another number format, the words of an older KiCad and values that are only the
+default make no change, so a board saved by a newer KiCad stays the same board.
 
 Groups hold routing, parts of which only fields or attributes differ, power symbols, and more than 30 changes that say
 the same ("400 parts added"). `quiet` ones need no look and count as no change: zones refilled without a visible change,

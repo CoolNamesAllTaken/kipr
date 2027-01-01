@@ -134,6 +134,7 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
 
     lines: dict = {}  # {line: the parts on it}
     edges = (Counter(), Counter())
+    whose: dict = {}  # {edge: whose the areas with it are}: a pad of a custom shape is an area, too
     for side, objs in enumerate(only):
         for o, n in objs.items():
             if o[0] == "flash":
@@ -141,7 +142,8 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
             elif o[0] == "region":
                 for s in o[2]:
                     if s[0] != "move":
-                        edges[side][(s[0], *_edge(s[1], s[2]), s[3], s[4])] += n
+                        edges[side][e := (s[0], *_edge(s[1], s[2]), s[3], s[4])] += n
+                        whose.setdefault(e, set()).add(frozenset(owners.get(o, ())))
             elif o[3][0] == "G01" and _line(o[3]):
                 lines.setdefault((o[1], o[2], _line(o[3])[0]), set()).update(owners.get(o, ()))
             else:  # an arc, by its circle; a dot
@@ -164,7 +166,7 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
     for side, (mine, other) in enumerate((edges, edges[::-1])):
         for e in mine - other:
             _, p, q, *_ = e
-            add("edge", (side, *e), [p, q], edge=edge_key(*((x * scale, y * scale) for x, y in (p, q))))
+            add("edge", (side, *e), [p, q], parts=next(iter(whose[e])) if len(whose[e]) == 1 else (), edge=edge_key(*((x * scale, y * scale) for x, y in (p, q))))
     if solid and len(solid) <= MAX_SHAPES:  # copper under a zone that is there in both shows nowhere
         hidden = np.ones(len(solid), bool)
         for objs in (base, head):

@@ -271,6 +271,66 @@ def silk(tmp_path, before: str, after: str, lines, values=({}, {})) -> list[str]
     return sorted(x["kind"] for x in changelist.build({"pcb": {"changes": changes, "layers": [{"id": "F.SilkS", "status": "modified", "_left": layer}]}})["items"])
 
 
+VIA = '\t(via\n\t\t(at 200 200)\n\t\t(size 0.6)\n\t\t(drill 0.3)\n\t\t(layers "F.Cu" "B.Cu")\n{}\t\t(net "N")\n\t\t(uuid "00000000-0000-0000-0000-000000000920")\n\t)\n'
+OPEN = '\t\t(tenting\n\t\t\t(front {})\n\t\t\t(back {})\n\t\t)\n'
+
+
+def plots(tmp_path, base: str, head: str, layer: str, before: str, after: str) -> dict[str, str]:
+    """{kind: id} of the change list of two boards with these items, for a layer with these plots."""
+    both = [board.load(t if t.startswith("(kicad_pcb") else board_text({})[:-2] + t + ")\n") for t in (base, head)]
+    changes = diff_pcb.diff_boards(*both)[0]
+    files = [tmp_path / f"{n}.gbr" for n in "bh"]
+    for f, text in zip(files, (before, after)):
+        f.write_text(text)
+    left = unsaid.layer(unsaid.Said(changes, None, both), layer, areas.differences(*map(str, files)), str)
+    items = changelist.build({"pcb": {"changes": changes, "layers": [{"id": layer, "status": "modified", "_left": left}]}})["items"]
+    return {x["kind"]: x["id"] for x in items}
+
+
+def flashes(*at) -> str:
+    return GERBER + "D10*\n" + "".join(f"X{round(x * 1e6)}Y{round(-y * 1e6)}D03*\n" for x, y in at) + "M02*\n"
+
+
+def test_a_via_that_is_opened_in_the_solder_mask_later_is_another_change(tmp_path):
+    tented = plots(tmp_path, "", VIA.format(""), "F.Mask", flashes(), flashes())
+    opened = plots(tmp_path, "", VIA.format(OPEN.format("no", "no")), "F.Mask", flashes(), flashes((200, 200)))
+    assert set(tented) == set(opened) == {"via"} and tented["via"] != opened["via"]
+    # it answers for the side it leaves open, and for no other: the plot shows more than the file says
+    assert set(plots(tmp_path, "", VIA.format(OPEN.format("no", "yes")), "B.Mask", flashes(), flashes((200, 200)))) == {"via", "layer"}
+    assert set(plots(tmp_path, "", VIA.format(OPEN.format("no", "yes")), "F.Paste", flashes(), flashes((200, 200)))) == {"via", "layer"}
+    (c,) = diff_pcb.diff_boards(*(board.load(board_text({})[:-2] + VIA.format(x) + ")\n") for x in ("", OPEN.format("no", "yes"))))[0]
+    assert c["say"]["is"] == [["covered by solder mask", "as the board", "back yes, front no"]]
+
+
+def test_the_boards_tenting_says_nothing_of_a_via_with_its_own(tmp_path):
+    def whole(tenting: str, via: str) -> str:
+        return (board_text({})[:-2] + via + ")\n").replace("\t(setup\n", f"\t(setup\n\t\t(tenting\n\t\t\t(front {tenting})\n\t\t\t(back {tenting})\n\t\t)\n")
+    board_s = lambda via: (whole("yes", via), whole("no", via), "F.Mask", flashes(), flashes((200, 200)))  # noqa: E731
+    assert set(plots(tmp_path, *board_s(VIA.format("")))) == {"board"}
+    assert set(plots(tmp_path, *board_s(VIA.format(OPEN.format("yes", "yes"))))) == {"board", "layer"}
+
+
+def test_a_part_that_only_is_written_differently_leaves_no_doubt():
+    """Saved by another KiCad: the same pads and texts in other words."""
+    new = board_text({})
+    old = new.replace("(size 1 1)", "(size 1.0 1.000000)").replace("(at 0 3 0)", "(at 0 3)")
+    both = [board.load(t) for t in (new, old)]
+    assert new != old and diff_pcb.diff_boards(*both)[0] == [] and unsaid.Said([], None, both).doubt == []
+
+
+def test_a_pad_of_a_custom_shape_is_its_parts(tmp_path):
+    """KiCad plots it as an area."""
+    def shape(size: float, owner: str = "%TO.P,R1,1*%\n", at: float = 10) -> str:
+        ring = [(at, 0), (at + size, 0), (at + size, 1), (at, 1), (at, 0)]
+        xy = [f"X{round(x * 1e6)}Y{round(-y * 1e6)}" for x, y in ring]
+        return owner + "G36*\nG01*\n" + xy[0] + "D02*\n" + "".join(f"{p}D01*\n" for p in xy[1:]) + "G37*\n" + ("%TD*%\n" if owner else "")
+    gerber = lambda *shapes: GERBER + "".join(shapes) + "M02*\n"  # noqa: E731
+    texts = board_text({}), board_text({"R1.pad": 1})
+    assert set(plots(tmp_path, *texts, "F.Cu", gerber(shape(1)), gerber(shape(1.1)))) == {"part"}
+    for more in ([shape(1, "", 40)], [shape(1.2, "", 40)]), ([shape(1, "%TO.P,R2,1*%\n", 40)], [shape(1.2, "%TO.P,R2,1*%\n", 40)]), ([shape(1, "")], [shape(1.1, "")]):  # a zone's, another part's, one that lies on it
+        assert set(plots(tmp_path, *texts, "F.Cu", gerber(shape(1), *more[0]), gerber(shape(1.1), *more[1]))) == {"part", "layer"}
+
+
 def text_at(text: str, x: float, y: float, justify="", layer="F.SilkS") -> str:
     how = f"\n\t\t\t(justify {justify})" if justify else ""
     return f'\t(gr_text "{text}"\n\t\t(at {x} {y} 0)\n\t\t(layer "{layer}")\n\t\t(effects\n\t\t\t(font\n\t\t\t\t(size 1 1)\n\t\t\t){how}\n\t\t)\n\t)\n'

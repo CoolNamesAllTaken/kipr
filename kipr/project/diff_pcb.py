@@ -11,6 +11,7 @@ import re
 from collections import Counter, defaultdict
 
 from . import board, classify, geom, say, stack
+from .normal import normal
 from .fingerprint import of
 from boarddd.io.kicad.sexpr import parse
 from boarddd.io.kicad.pcb import PcbFile as Board, PcbFootprint as Footprint, Zone
@@ -134,7 +135,11 @@ def cu(f: Footprint) -> str:
 
 def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
     whats, details = [], []
-    same_body = b.pads_key == h.pads_key and b.graphics_key == h.graphics_key
+    pads = graphics = False
+    if getattr(b, "text", b) != getattr(h, "text", h):  # else the same word for word
+        (bp, bg), (hp, hg) = board.looks(b), board.looks(h)
+        pads, graphics = bp != hp, bg != hg
+    same_body = not pads and not graphics
     if b.lib_id != h.lib_id:
         if lib_name(b.lib_id)[1] == lib_name(h.lib_id)[1] and b.side == h.side and same_body:
             whats.append("footprint_library")
@@ -154,10 +159,10 @@ def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
         whats.append("rotated")
         details.append(f"rotated {b.rot:g}° -> {h.rot:g}°")
     if lib_name(b.lib_id)[1] == lib_name(h.lib_id)[1] and b.side == h.side:
-        if b.pads_key != h.pads_key:
+        if pads:
             whats.append("pads")
             details.append("pads changed")
-        if b.graphics_key != h.graphics_key:
+        if graphics:
             whats.append("graphics")
             details.append("footprint graphics changed")
     if b.value != h.value:
@@ -220,7 +225,7 @@ def _change(kind, what, layers, box, layer=None, **kw):
 
 def _print(b: Footprint | None, h: Footprint | None) -> str:
     """What the id of a footprint's change is made of: the items' fields, and where its texts stand."""
-    return of("footprint", b, h, *(board.drawn(board.node(f)) if f is not None else None for f in (b, h)))
+    return of("footprint", *(None if f is None else [f.ref, f.value, f.lib_id, f.x, f.y, f.rot, f.side, f.fields, f.attrs, f.dnp, f.locked, f.models, board.footprint(f)] for f in (b, h)))
 
 
 def diff_footprints(base: Board, head: Board):
@@ -323,16 +328,28 @@ def component(status, b: Footprint | None, h: Footprint | None, what, name=lambd
 
 
 def _counter_diff(base_items, head_items):
-    cb, ch = Counter(i.key for i in base_items), Counter(i.key for i in head_items)
+    same = Counter(i.key + i.net for i in base_items) & Counter(i.key + i.net for i in head_items)
+    if same:  # word for word: nothing to read again
+        left = []
+        for items in (base_items, head_items):
+            have, rest = Counter(same), []
+            for i in items:
+                if have[i.key + i.net]:
+                    have[i.key + i.net] -= 1
+                else:
+                    rest.append(i)
+            left.append(rest)
+        base_items, head_items = left
+    cb, ch = Counter(map(board.whole, base_items)), Counter(map(board.whole, head_items))
     removed, added = [], []
     rem, add = cb - ch, ch - cb
     for i in base_items:
-        if rem.get(i.key, 0) > 0:
-            rem[i.key] -= 1
+        if rem.get(board.whole(i), 0) > 0:
+            rem[board.whole(i)] -= 1
             removed.append(i)
     for i in head_items:
-        if add.get(i.key, 0) > 0:
-            add[i.key] -= 1
+        if add.get(board.whole(i), 0) > 0:
+            add[board.whole(i)] -= 1
             added.append(i)
     return removed, added
 
@@ -361,6 +378,21 @@ def diff_items(base: Board, head: Board, gap: float = 1.0):
     return changes
 
 
+def _same_place(grp) -> list:
+    """Rows for tracks or vias that only have other settings now (solder mask, filling, ...), [] when more differs."""
+    old, new = ({it.key.split(" | ")[0]: it for s, it in grp if s == side} for side in ("removed", "added"))
+    if len(old) + len(new) != len(grp) or old.keys() != new.keys():
+        return []
+    rows = []
+    for k, b in old.items():
+        x, y = ({c.name: _values(normal(c) or "") or "yes" for c in parse(f"(x {it.more})").children()} for it in (b, new[k]))
+        for n in ("tenting", "covering", "plugging", "capping", "filling"):
+            if (n in x) != (n in y):
+                (x if n in y else y)[n] = "as the board"
+        rows += [r for r in _rows(x, y, lambda n: {"tenting": "covered by solder mask"}.get(n, n.replace("_", " "))) if r not in rows]
+    return rows[:MAX_ROWS]
+
+
 def _item_change(kind, layer, net, box, grp, copper):
     n_add = sum(1 for s, _ in grp if s == "added")
     n_rem = len(grp) - n_add
@@ -382,10 +414,10 @@ def _item_change(kind, layer, net, box, grp, copper):
         if what == "modified":
             what = "rerouted"
         length = f"{dl:+.2f} mm".replace("-", "−") if abs(dl) >= 0.005 else "same length"
-        words = say.words(net or "Track", f"track {what}, {length}")
+        words = say.make(net or "Track", _same_place(grp) or [[f"track {what}, {length}", None, None]])
     elif kind == "via":
         detail = f"+{n_add}/-{n_rem} vias"
-        words = say.words(net or "Via", say.counted(count, "via", "vias"))
+        words = say.make(net or "Via", _same_place(grp) or [[say.counted(count, "via", "vias"), None, None]])
     elif kind == "text":
         texts = sorted({it.text for _, it in grp})
         if n_add and n_rem and len(grp) == 2:
@@ -402,7 +434,7 @@ def _item_change(kind, layer, net, box, grp, copper):
         detail = f"+{n_add}/-{n_rem} shapes"
         words = say.words("Outline" if kind == "outline" else "Drawing", say.counted(count, "shape", "shapes"))
     c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words,
-                _fp=of(kind, sorted([s, str(it.key)] for s, it in grp)), _of=[it for _, it in grp])
+                _fp=of(kind, sorted([s, board.whole(it)] for s, it in grp)), _of=[it for _, it in grp])
     if kind == "via":
         c["holes"] = [stack.span_id(first.layers[0], first.layers[-1], copper) if first.layers else "PTH"]
     return c

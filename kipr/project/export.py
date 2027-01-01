@@ -297,11 +297,14 @@ def gerber_objects(text: str, owners: dict | None = None) -> Counter:
     ap = pol = None
     interp, pt, region = "G01", (0, 0), None
     part = None
+    nobodys = set()
 
     def put(obj):
         objs[obj] += 1
         if part and owners is not None:
             owners.setdefault(obj, set()).add(part)
+        elif not part:
+            nobodys.add(obj)
 
     for st in _STMT.findall(text):
         st = st.strip()
@@ -358,6 +361,8 @@ def gerber_objects(text: str, owners: dict | None = None) -> Counter:
         elif region is not None:
             region.append(("move", new))
         pt = new
+    for obj in nobodys if owners else ():  # the same is there once more without a part: which of them it was nobody can say
+        owners.pop(obj, None)
     return objs
 
 

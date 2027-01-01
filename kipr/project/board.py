@@ -14,9 +14,10 @@ import re
 from dataclasses import dataclass
 
 from boarddd.io.kicad import pcb
-from boarddd.io.kicad.sexpr import Node, dumps, parse
+from boarddd.io.kicad.sexpr import Atom, Node, dumps, parse
 
-from . import geom
+from . import geom, stack
+from .normal import normal, rest
 
 _STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 _TOP = re.compile(r"([ \t]+)\((\w+)")
@@ -44,6 +45,7 @@ class Other:
     key: str  # all of it, without uuids
     box: list[float] | None
     text: str  # what it says; a table's cells one per line
+    net: str = ""
 
 
 def _blocks(text: str) -> list[tuple[str, str]] | None:
@@ -103,7 +105,7 @@ def _other(n: Node) -> Other:
     if n.name == "property":  # a text variable of the project, kept in the board: its name and value
         words = [str(n.arg(0, "")), str(n.arg(1, ""))]
     drawn = n.name not in ("group", "generated")  # those only hold what is listed itself
-    return Other(n.name, str(n.value("uuid", "") or ""), sorted(set(layers)) if drawn else [], dumps(n, drop=("uuid", "tstamp")), geom.box_of(pts) if pts else None, "\n".join(words))
+    return Other(n.name, str(n.value("uuid", "") or ""), sorted(set(layers)) if drawn else [], normal(n) or "", geom.box_of(pts) if pts else None, "\n".join(words))
 
 
 def load(text: str) -> pcb.PcbFile:
@@ -114,8 +116,17 @@ def load(text: str) -> pcb.PcbFile:
         found = [(c.name, c) for c in parse(text).children()]
     for z, block in zip(board.zones, by("zone")):
         z.fill = _fill(block)
+        n = parse(f"(zone {z.settings})")
+        z.settings = " ".join(sorted(x for x in map(normal, n.children()) if x))
+        if "(teardrop" in z.settings:  # KiCad's own; the name it gave them is gone since KiCad 10
+            z.name = ""
+            z.settings = re.sub(r" \((?:island_area_min|thermal_gap|thermal_bridge_width) [^()]*\)", "", z.settings)  # it has no use for them
+        z.layers = [y for x in z.layers for y in ((x.replace("F&B.", "F."), x.replace("F&B.", "B.")) if "F&B." in x else (x,))]
     for f, block in zip(board.footprints, by("footprint")):
-        f.source = block
+        f.source = f.text = block
+    board.setup_key = {k: v if k == "stackup" else normal(parse(v)) for k, v in board.setup_key.items()}
+    board.setup_key = {k: v for k, v in board.setup_key.items() if v}
+    _routing(board, [b for n, b in found if n in ("segment", "arc", "via")])
     board.others = []
     for name, block in found:
         if name not in _READ:
@@ -124,8 +135,92 @@ def load(text: str) -> pcb.PcbFile:
             n = parse(block) if isinstance(block, str) else block
             for c in n.children():
                 if (name, c.name) not in (("general", "thickness"),) and (name == "general" or c.name == "pcbplotparams"):
-                    board.others.append(Other(c.name, "", [], dumps(c), None, ""))
+                    board.others.append(Other(c.name, "", [], normal(c) or "", None, ""))
+    board.others = [o for o in board.others if o.key]
     return board
+
+
+_TRACK = frozenset(("start", "mid", "end", "width", "layer", "layers", "net", "net_name", "uuid", "tstamp"))
+_VIA = frozenset(("at", "size", "drill", "layers", "net", "net_name", "uuid", "tstamp"))
+_TENTING = re.compile(r"\(tenting(?: \(back (\w+)\))?(?: \(front (\w+)\))?\)")
+
+
+def _tenting(text: str) -> dict[str, str | None]:
+    """{"B.Mask": "no", "F.Mask": None} of a via or of the board: None where it says nothing."""
+    m = _TENTING.search(text)
+    return dict(zip(("B.Mask", "F.Mask"), m.groups() if m else (None, None)))
+
+
+def _routing(board: pcb.PcbFile, blocks: list) -> None:
+    """What boarddd's keys of tracks and vias leave out (the solder mask, other sizes on other layers, whatever a later KiCad
+    adds), and the layers where each one surely draws."""
+    items = [it for it in board.items if it.kind in ("track", "via")]
+    strict = frozenset(k for k in ("covering", "plugging", "capping", "filling") if "yes" in board.setup_key.get(k, ""))
+    whole = _tenting(board.setup_key.get("tenting", ""))
+    for it, block in zip(items, blocks):
+        via = it.kind == "via"
+        it.more = rest(block, _VIA if via else _TRACK, strict)
+        it.key = it.key.removesuffix(" locked") + (f" | {it.more}" if it.more else "")
+        it.draws = set(it.layers)
+        if via:
+            at = [board.copper.index(x) for x in it.layers if x in board.copper]
+            span = board.copper[min(at):max(at) + 1] if at else []
+            it.tented = _tenting(it.more)  # None: as the board has it
+            open_ = {m for m, v in it.tented.items() if (v or whole[m]) == "no"}
+            it.draws = {*span, *(x for x in open_ if x[0] + ".Cu" in span), stack.span_id(it.layers[0], it.layers[-1], board.copper) if it.layers else "PTH"}
+
+
+def whole(it) -> str:
+    """All there is of an item, in one form: what its change is made of."""
+    if isinstance(it, Other) or it.kind in ("track", "via"):
+        return it.key
+    if getattr(it, "_whole", (None,))[0] != it.key:
+        it._whole = it.key, f"{normal(parse(it.key), drop={'net', 'net_name'})} {it.net}"
+    return it._whole[1]
+
+
+def footprint(f) -> str:
+    """All one can see of a footprint, in one form."""
+    n = node(f)
+    return " ".join(x for x in (normal(c) for c in _seen(n, LINKS)) if x) if n is not None else ""
+
+
+def _seen(n: Node, drop) -> list[Node]:
+    out = []
+    for c in n.children():
+        if c.name in drop:
+            continue
+        if c.name in ("property", "fp_text") and _hidden(c):
+            c = Node([c[0], *c.atoms()])
+        elif any(isinstance(x, Node) and x.name in drop for x in c):
+            c = Node([x for x in c if not (isinstance(x, Node) and x.name in drop)])
+        out.append(c)
+    return out
+
+
+_JUDGED = {"at", "layer", "attr", "locked", "model", "descr", "tags", "version", "generator", "generator_version", "embedded_fonts", "units", "pad",
+           "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "fp_bbox", "fields_autoplaced"}
+
+
+def looks(f) -> tuple[str, str]:
+    """(pads, everything else drawn or set) of a footprint beside what diff_pcb.fp_whats looks at: where its texts stand and
+    how, clearances, thermal reliefs, ..."""
+    n = node(f)
+    if n is None:
+        return f.pads_key, f.graphics_key
+    pads, others = [], []
+    for c in _seen(n, LINKS):
+        if c.name == "pad":
+            at = (c.child("at").nums() + [0, 0, 0])[:3] if c.child("at") is not None else [0, 0, 0]
+            pads.append(f"{normal(c, drop={'at'})} {round(at[0], 6)} {round(at[1], 6)} {round((at[2] - f.rot) % 360, 4)}")
+        elif c.name in ("property", "fp_text"):
+            if c.child("at") is not None and not _hidden(c):  # its value is compared as a field; only its angle is the board's
+                at = (c.child("at").nums() + [0, 0, 0])[:3]
+                text = c.arg(1, "") if c.name == "fp_text" and c.arg(0) == "user" else ""
+                others.append(f"{str(c.arg(0)).capitalize() if c.name == 'fp_text' else c.arg(0)} {text} {normal(Node([Atom('text'), *c.children()]), drop={'at'})} {round(at[0], 6)} {round(at[1], 6)} {round((at[2] - f.rot) % 180, 4)}")
+        elif c.name not in _JUDGED or c.name.startswith("fp_"):
+            others.append(normal(c) or "")
+    return "\n".join(sorted(pads)), "\n".join(sorted(x for x in others if x))
 
 
 def expand(text: str, values: dict[str, str]) -> tuple[str, bool]:
@@ -242,5 +337,5 @@ def reads(f, values: dict[str, str]) -> tuple[str, bool]:
     """What plots can show of a footprint, with its variables filled in, and whether all of them are known."""
     own = {**f.fields, **{k: "" for k in _OWN}}  # another value of these is another footprint
     n = node(f)
-    shown = [] if n is None else [dumps(c, drop=LINKS) for c in n.children() if c.name not in _UNPLOTTED and not (c.name in ("property", "fp_text", "fp_text_box") and _hidden(c))]
-    return expand(" ".join(shown), {**values, **{k: f"\x00{k}" for k in own}})
+    shown = [] if n is None else [normal(c, drop=set(LINKS)) or "" for c in n.children() if c.name not in _UNPLOTTED and not (c.name in ("property", "fp_text", "fp_text_box") and _hidden(c))]
+    return expand(" ".join(sorted(shown)), {**values, **{k: f"\x00{k}" for k in own}})
