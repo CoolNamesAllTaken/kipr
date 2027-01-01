@@ -204,9 +204,9 @@ await part('find', async () => {
   check(await draws(AMBER) && await draws(AMBER, 1), 'the net is drawn on both sides');
   await shot('net');
   await clickAt(130, 80); // between R1's pads
-  same(q().get('part'), 'R1', 'a click between the pads selects the part');
+  await sees(() => q().get('part'), 'R1', 'a click between the pads selects the part');
   await clickAt(115, 100);
-  same([q().get('part'), q().get('net')], [null, null], 'a click on bare board clears');
+  await sees(() => [q().get('part'), q().get('net')], [null, null], 'a click on bare board clears');
   await find('gnd'); // on the bottom only, but for J1's pins
   await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await settle(page);
@@ -236,9 +236,9 @@ await part('find', async () => {
   same(await place(), ['root/connectors', 'Place 2 of 2'], 'the next place is on another sheet');
   await sees(async () => await page.locator('.side-item .count.here').allTextContents(), ['1 place', '1 place'], 'the sheet list says where');
   await clickAt(54, 52); // J1's symbol
-  same(q().get('part'), 'J1', 'a click on a symbol selects the part');
+  await sees(() => q().get('part'), 'J1', 'a click on a symbol selects the part');
   await clickAt(75, 52);
-  same(q().get('net'), '/VBUS', 'a click on a wire selects the net');
+  await sees(() => q().get('net'), '/VBUS', 'a click on a wire selects the net');
   await page.locator('[data-show="layout"]').click();
   await settle(page);
   await sees(async () => [/\/layout/.test(page.url()), q().get('net'), await dims()], [true, '/VBUS', ['d-', 'd-']], 'and back to the board');
@@ -644,7 +644,7 @@ await part('names', async () => {
   await find('c1');
   same(await at(), [[[130, 88]]], 'C1 is found in base, where it has that name');
   await clickAt(130, 88);
-  same(q().get('part'), 'C1', 'a click in base selects it by the name it has there');
+  await sees(() => q().get('part'), 'C1', 'a click in base selects it by the name it has there');
   await version('head');
   await holds(async () => /C1 is called C7 in head\./.test(await bar()), `C1 in head: what it is called: ${await bar()}`);
   await shot('names-renumbered');
@@ -667,7 +667,7 @@ await part('names', async () => {
   same(await at(), [[[145, 78]], [[145, 78]]], 'D1·1: that one alone');
   await page.keyboard.press('Escape');
   await clickAt(145, 78); // zoomed in there: between its pads
-  same(q().get('part'), 'D1·1', 'a click selects the one that is there');
+  await sees(() => q().get('part'), 'D1·1', 'a click selects the one that is there');
   await find('/guard');
   check(/Net \/GUARD (Zoom|Show)/.test(await bar()) && await draws(AMBER), `a net no pad is on is found and drawn: ${await bar()}`);
   await tab('checks');
@@ -781,7 +781,7 @@ await part('views', async () => {
     await pick('Board view', v);
     await near(146, 100);
     await clickAt(146, 100);
-    same(q().get('part'), 'R10', `${v} from below: a click finds the part where one sees it`);
+    await sees(() => q().get('part'), 'R10', `${v} from below: a click finds the part where one sees it`);
     await page.keyboard.press('Escape');
   }
   // the pointer says what a click would select
@@ -811,7 +811,7 @@ await part('views', async () => {
   const body1 = await soon(() => colour(112, 78.3), (c) => far(body0, c) > 40);
   check(far(body0, body1) > 40, `the part's body on the board: ${body0} -> ${body1}`);
   await clickAt(112.8, 78.2);
-  same(q().get('part'), 'R1', 'with parts on, a click on a body is the part, not the pad under it');
+  await sees(() => q().get('part'), 'R1', 'with parts on, a click on a body is the part, not the pad under it');
   await page.keyboard.press('Escape');
   await page.keyboard.press('f'); await settle(page);
   same(await soon(() => colour(146, 100), (c) => far(c, under0) === 0), under0, 'a part on the other side is hidden by the board');
@@ -1006,18 +1006,25 @@ await part('planes', async () => {
   const dashed = (s, full) => { const rest = Object.entries(s).filter(([l]) => l !== full).map(([, v]) => v); return s[full] >= 0.95 && rest.every((v) => v > 0.4) && rest.reduce((n, v) => n + v, 0) / rest.length < 0.92; };
   const visible = async (net, at, want, ok, msg) => { await page.mouse.move(2, 2); const s = await soon(() => seen(points(net), at, want), ok); check(ok(s), `${msg}: ${JSON.stringify(s)}`); };
   const own = (l) => LAYER[l]; const real = (near) => (l) => (l === near ? AMBER : BLUE);
-  const click = async (p, at) => { await page.mouse.click(...(await at([p]))[0]); await page.waitForTimeout(500); return q().get('net'); };
+  /** Clicks a point, once the picture stands still (the selection bar moves it), and returns the net selected then: `want`, or
+   * what it is after 10 s. The first click on a page just opened may take a second or two. */
+  const click = async (p, at, want) => {
+    const [to] = await still(() => at([p]));
+    await page.mouse.click(...to); await page.waitForTimeout(500);
+    return soon(() => q().get('net'), (v) => v === want);
+  };
   const UNDER = { layer: 'In2.Cu', x: 122, y: 90 }; const NEXT = { layer: 'In2.Cu', x: 122, y: 91 }; // two GND planes above, one of +3V3 below
 
   for (const side of ['top', 'bottom']) {
     await open(`${S}/layout?view=layers&look=xray&side=${side}&ver=head&boxes=0`);
-    same([await click(UNDER, on2d), await click(NEXT, on2d), await click(UNDER, on2d)], ['/RUN', '/NEXT', '/RUN'], `X-ray from the ${side}: a click takes the trace, not the plane over it`);
+    same([await click(UNDER, on2d, '/RUN'), await click(NEXT, on2d, '/NEXT'), await click(UNDER, on2d, '/RUN')], ['/RUN', '/NEXT', '/RUN'], `X-ray from the ${side}: a click takes the trace, not the plane over it`);
     await visible('/RUN', on2d, own, whole, `X-ray from the ${side}: /RUN along its whole length`);
     await find('gnd'); await page.keyboard.press('f');
     await visible('GND', on2d, own, whole, `X-ray from the ${side}: GND's own tracks in its planes`);
     await pick('Layer look', 'opaque');
     await page.keyboard.press('Escape'); await page.keyboard.press('f'); await settle(page);
-    same([await click(UNDER, on2d), await click(UNDER, on2d)], [side === 'top' ? 'GND' : '+3V3', '/RUN'], `Opaque from the ${side}: first the plane one sees, then the trace under it`);
+    const plane = side === 'top' ? 'GND' : '+3V3';
+    same([await click(UNDER, on2d, plane), await click(UNDER, on2d, '/RUN')], [plane, '/RUN'], `Opaque from the ${side}: first the plane one sees, then the trace under it`);
     await page.keyboard.press('f'); await settle(page);
     const front = side === 'top' ? 'F.Cu' : 'B.Cu';
     await visible('/RUN', on2d, own, (s) => dashed(s, front), `Opaque from the ${side}: dashed behind the layer in front`);
@@ -1025,21 +1032,22 @@ await part('planes', async () => {
     await visible('/RUN', on2d, real(front), (s) => dashed(s, front), `Real from the ${side}: dashed where it goes on under the board`);
   }
   await open(`${S}/layout?view=real&side=top&ver=head&boxes=0`);
-  const down = []; for (let i = 0; i < 4; i++) down.push(await click(UNDER, on2d));
-  same(down, ['GND', '/RUN', '+3V3', 'GND'], 'Real: the same spot again goes on to what lies below');
+  const order = ['GND', '/RUN', '+3V3', 'GND'];
+  const down = []; for (const want of order) down.push(await click(UNDER, on2d, want));
+  same(down, order, 'Real: the same spot again goes on to what lies below');
   await page.mouse.move(2, 2); await page.mouse.move(...(await on2d([UNDER]))[0]);
   same(await soon(() => page.locator('.hover-tip').textContent(), (v) => /again/.test(v)), 'Zone · net GND · F.Cu · click again for net /RUN', 'the pointer says what comes next');
   await shot('planes-2d');
   // base and head over each other: a track that is gone lies under head's plane, on the same layer
   for (const m of ['onion', 'diff']) {
     await open(`${S}/layout?view=real&side=top&mode=${m}&boxes=0`);
-    same(await click({ x: 125, y: 95 }, on2d), '/GONE', `${m}: a track only base has can be picked`);
+    same(await click({ x: 125, y: 95 }, on2d, '/GONE'), '/GONE', `${m}: a track only base has can be picked`);
   }
 
   const look = async (dir, up) => { await page.evaluate(([d, u]) => { const v = document.querySelector('.pcba3d-host').viewer3d.view; v.viewer.fit({ dir: d, up: u }, v.sceneBox(), 1.05); }, [dir, up]); await page.waitForTimeout(400); };
   await open(`${S}/pcba3d?ver=head&boxes=0`);
   await look([0, 0, 1], [0, 1, 0]);
-  same([await click(UNDER, on3d), await click(UNDER, on3d)], ['GND', '/RUN'], '3D: the plane one sees first, then the trace below it');
+  same([await click(UNDER, on3d, 'GND'), await click(UNDER, on3d, '/RUN')], ['GND', '/RUN'], '3D: the plane one sees first, then the trace below it');
   await visible('/RUN', onTop, real('F.Cu'), (s) => dashed(s, 'F.Cu'), '3D from the top: dashed where it goes on inside');
   await look([0, 0, -1], [0, 1, 0]);
   await visible('/RUN', onBottom, real('B.Cu'), (s) => dashed(s, 'B.Cu'), '3D from below: the same');
@@ -1047,7 +1055,7 @@ await part('planes', async () => {
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/RUN');
   for (const [name, dir, up] of [['the top', [0, 0, 1], [0, 1, 0]], ['below', [0, 0, -1], [0, 1, 0]], ['aslant', [0.4, -1, 0.5], [0, 0, 1]], ['aslant below', [-0.5, -1, -0.45], [0, 0, 1]]]) {
     await look(dir, up);
-    same([await click(NEXT, on3d), await click(UNDER, on3d)], ['/NEXT', '/RUN'], `3D X-ray from ${name}: a click takes the trace behind the planes`);
+    same([await click(NEXT, on3d, '/NEXT'), await click(UNDER, on3d, '/RUN')], ['/NEXT', '/RUN'], `3D X-ray from ${name}: a click takes the trace behind the planes`);
     await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/RUN');
     await visible('/RUN', on3d, own, whole, `3D X-ray from ${name}: /RUN along its whole length`);
   }
