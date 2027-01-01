@@ -83,6 +83,9 @@ async function spot(x, y, i = 0) {
 }
 /** What `look` finds once it is `ok`, or after 10 s what it is then: a picture comes some frames after the click. */
 const soon = async (look, ok) => { for (const end = Date.now() + 10000; ; await page.waitForTimeout(100)) { const v = await look(); if (ok(v) || Date.now() > end) return v; } };
+/** same() and check() for what the viewer draws: it comes an animation frame after the click or move, or once a file is read. */
+const sees = async (look, want, msg) => same(await soon(look, (v) => JSON.stringify(v) === JSON.stringify(want)), want, msg);
+const holds = async (look, msg) => check(await soon(look, Boolean), msg);
 /** What `look` finds once it is the same twice in a row: the picture to compare a later one with. */
 const still = async (look) => { let v = await look(); for (let k = 0; k < 30; k++) { await page.waitForTimeout(300); const w = await look(); if (JSON.stringify(w) === JSON.stringify(v)) break; v = w; } return v; };
 const pick = async (label, m) => { await page.locator(`.seg[aria-label="${label}"] [data-mode="${m}"]`).click(); await settle(page); };
@@ -121,7 +124,7 @@ await part('version', async () => {
   await shot('version-schematic-base');
   await pickSheet(page, 'Sensors');
   await settle(page);
-  check(/only in head/.test(await page.locator('.sheet-note').textContent()), 'schematic: a sheet the base does not have says so');
+  await holds(async () => /only in head/.test(await page.locator('.sheet-note').textContent()), 'schematic: a sheet the base does not have says so');
   await tab('layout');
   same([await panes(), q().get('ver'), await page.locator('.seg[aria-label="Compare mode"]').isVisible()], [['base'], 'base', false], 'layout: the choice came along');
   // U1 moved by 3 mm: its change box is where it is in this version
@@ -130,7 +133,7 @@ await part('version', async () => {
   await page.keyboard.press('c');
   await settle(page);
   same([await pressed(), await panes(), q().get('ver')], ['Head', ['head'], 'head'], 'key c: head alone');
-  check(await marks() > inBase, 'the base shows no box for what was added');
+  await holds(async () => await marks() > inBase, 'the base shows no box for what was added');
   await page.reload();
   await settle(page);
   same([await pressed(), await panes()], ['Head', ['head']], 'a reload keeps it');
@@ -178,26 +181,26 @@ await part('find', async () => {
   check(!await page.locator('.find-popup').isVisible(), 'Escape closes the list');
 
   await find('c2');
-  same([await boxes(), q().get('part')], [[0, 1], 'C2'], 'C2: outlined in head only, in the URL');
-  check(/Part C2 only in head/.test(await bar()), `C2: said to be only in head: ${await bar()}`);
-  same(await page.locator('.focus-name').allTextContents(), ['C2'], 'its name on the board');
+  await sees(async () => [await boxes(), q().get('part')], [[0, 1], 'C2'], 'C2: outlined in head only, in the URL');
+  await holds(async () => /Part C2 only in head/.test(await bar()), `C2: said to be only in head: ${await bar()}`);
+  await sees(async () => await page.locator('.focus-name').allTextContents(), ['C2'], 'its name on the board');
   await shot('part');
   await version('base');
-  check(/C2 is only in head\./.test(await bar()), 'C2 in base: why nothing is shown');
+  await holds(async () => /C2 is only in head\./.test(await bar()), 'C2 in base: why nothing is shown');
   await version('both');
   await find('r10');
-  same([await on('Board side'), await boxes()], ['Bottom', [1, 1]], 'R10 is on the bottom: the board is turned');
+  await sees(async () => [await on('Board side'), await boxes()], ['Bottom', [1, 1]], 'R10 is on the bottom: the board is turned');
   await find('/led');
   same(q().get('net'), '/LED', 'a net on the bottom');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(200);
-  same([await boxes(), q().get('part'), await bar()], [[0, 0], null, null], 'Escape clears the selection');
+  await sees(async () => [await boxes(), q().get('part'), await bar()], [[0, 0], null, null], 'Escape clears the selection');
 
   await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await page.keyboard.press('f');
   await settle(page);
   await clickAt(110, 88); // the track from J1 to U1
-  same([q().get('net'), await dims()], ['/VBUS', ['d-', 'd-']], 'a click on a track selects its net and dims the rest');
+  await sees(async () => [q().get('net'), await dims()], ['/VBUS', ['d-', 'd-']], 'a click on a track selects its net and dims the rest');
   check(await draws(AMBER) && await draws(AMBER, 1), 'the net is drawn on both sides');
   await shot('net');
   await clickAt(130, 80); // between R1's pads
@@ -211,12 +214,12 @@ await part('find', async () => {
   for (const [m, want] of [['diff', ['d--']], ['onion', ['d-d-']], ['swipe', ['d-d-']]]) {
     await page.locator(`.seg[aria-label="Compare mode"] [data-mode="${m}"]`).click();
     await settle(page);
-    same(await dims(), want, `the net stands out in ${m}`);
+    await sees(async () => await dims(), want, `the net stands out in ${m}`);
   }
   await page.keyboard.press('v');
   await page.locator('.layer-name', { hasText: /^F\.Cu$/ }).click();
   await settle(page);
-  check(/GND has no copper on Edge|GND \d+ pins/.test(await bar()), 'one layer: the net stays selected');
+  await holds(async () => /GND has no copper on Edge|GND \d+ pins/.test(await bar()), 'one layer: the net stays selected');
   await page.locator('.seg[aria-label="Board view"] [data-mode="real"]').click();
   await page.locator('.seg[aria-label="Compare mode"] [data-mode="side"]').click();
   await settle(page);
@@ -226,35 +229,35 @@ await part('find', async () => {
   await settle(page);
   const place = async () => [decodeURIComponent(page.url().split('/schematic/')[1].split('?')[0]), /Place \d+ of \d+/.exec(await bar())?.[0]];
   same(await place(), ['root/power', 'Place 1 of 2'], 'on to the sheet the net is on');
-  check(await page.locator('.net-wire').count() === 2 && await page.locator('.net-place').count() === 2, 'its wires are marked');
+  await holds(async () => await page.locator('.net-wire').count() === 2 && await page.locator('.net-place').count() === 2, 'its wires are marked');
   await shot('net-sheet');
   await page.locator('[aria-label="Next place"]').click();
   await settle(page);
   same(await place(), ['root/connectors', 'Place 2 of 2'], 'the next place is on another sheet');
-  same(await page.locator('.side-item .count.here').allTextContents(), ['1 place', '1 place'], 'the sheet list says where');
+  await sees(async () => await page.locator('.side-item .count.here').allTextContents(), ['1 place', '1 place'], 'the sheet list says where');
   await clickAt(54, 52); // J1's symbol
   same(q().get('part'), 'J1', 'a click on a symbol selects the part');
   await clickAt(75, 52);
   same(q().get('net'), '/VBUS', 'a click on a wire selects the net');
   await page.locator('[data-show="layout"]').click();
   await settle(page);
-  same([/\/layout/.test(page.url()), q().get('net'), await dims()], [true, '/VBUS', ['d-', 'd-']], 'and back to the board');
+  await sees(async () => [/\/layout/.test(page.url()), q().get('net'), await dims()], [true, '/VBUS', ['d-', 'd-']], 'and back to the board');
   await page.reload();
   await settle(page);
-  same([q().get('net'), await dims()], ['/VBUS', ['d-', 'd-']], 'a copied link keeps the net');
+  await sees(async () => [q().get('net'), await dims()], ['/VBUS', ['d-', 'd-']], 'a copied link keeps the net');
   await tab('netlist');
   await page.locator('.pick', { hasText: '/SDA' }).first().click();
-  check(/Net \/SDA/.test(await bar()), 'a net picked in the netlist');
+  await holds(async () => /Net \/SDA/.test(await bar()), 'a net picked in the netlist');
   await tab('bom');
   await page.locator('.pick', { hasText: /^R2$/ }).first().click();
   await settle(page);
-  check(/Part R2/.test(await bar()) && /\/layout/.test(page.url()) && q().get('part') === 'R2' && (await zoomAt())[2] > 0, `a part picked in the BOM is shown on the board: ${page.url()}`);
+  await holds(async () => /Part R2/.test(await bar()) && /\/layout/.test(page.url()) && q().get('part') === 'R2' && (await zoomAt())[2] > 0, `a part picked in the BOM is shown on the board: ${page.url()}`);
   await page.goBack();
   await settle(page);
   check(/\/bom/.test(page.url()), 'and back to the BOM');
   await page.locator('.item-link', { hasText: 'sensor_breakout' }).click();
   await settle(page);
-  same(await bar(), null, 'another project: nothing selected');
+  await sees(async () => await bar(), null, 'another project: nothing selected');
 });
 
 await part('findings', async () => {
@@ -269,7 +272,7 @@ await part('findings', async () => {
   await shot('findings');
   await page.locator('.findings-new tr', { hasText: 'Pin not connected' }).locator('a').click();
   await settle(page);
-  check(/schematic\/root%2Fsensors/.test(page.url()) && await page.locator('svg.bd2-overlay .hl').count(), `ERC: the sheet it is on, zoomed: ${page.url()}`);
+  await holds(async () => /schematic\/root%2Fsensors/.test(page.url()) && await page.locator('svg.bd2-overlay .hl').count(), `ERC: the sheet it is on, zoomed: ${page.url()}`);
   const z = await zoomAt();
   check(Math.hypot(z[0] - 85, z[1] - 72) < 3 && z[2] < 60, `ERC: the spot: ${z}`);
   await tab('checks');
@@ -367,11 +370,11 @@ await part('list', async () => {
   // it opens on the first change, on the sheet and side where that is
   await open(P);
   let l = await changeList();
-  same([l.head, l.on, /\/schematic\/root%2Fsensors\?/.test(page.url()), (await outlined()) > 0], ['12 changes, 0 reviewed', 'C2', true, true], `a project opens on its first change: ${page.url()}`);
+  await sees(async () => [l.head, l.on, /\/schematic\/root%2Fsensors\?/.test(page.url()), (await outlined()) > 0], ['12 changes, 0 reviewed', 'C2', true, true], `a project opens on its first change: ${page.url()}`);
   check((await zoomAt())[2] < 80, `and zoomed to it: ${q().get('z')}`);
   await shot('list-first');
   await open('#/p/planes');
-  same([await on('Board side'), (await changeList()).on, (await outlined()) > 0], ['Top', 'R1', true], 'a board opens on the side of its first change');
+  await sees(async () => [await on('Board side'), (await changeList()).on, (await outlined()) > 0], ['Top', 'R1', true], 'a board opens on the side of its first change');
   await open('#/p/planes/layout?view=real&side=bottom');
   same([await on('Board side'), (await changeList()).on], ['Bottom', null], 'an address that names a side is not overruled');
 
@@ -475,13 +478,13 @@ await part('folds', async () => {
   l = await changeList();
   same([l.head, l.names, l.folds], ['263 changes, 0 reviewed', ['R1', 'R10', 'GND zone'], ['260 tracks rerouted', '2 zones refilled, no visible change']], 'many of a kind are one line, the refill that came closer to another net is not');
   same([await page.locator('.change-group .change-row').count(), await page.locator('.change-fold.quiet input').count()], [0, 0], 'folded rows are not made yet, and quiet ones need no tick');
-  same(await page.locator('.bd2-pane').first().locator('.mark').count(), 3, 'no boxes around refills nobody can see');
+  await sees(async () => await page.locator('.bd2-pane').first().locator('.mark').count(), 3, 'no boxes around refills nobody can see');
   await shot('list-folds');
   await page.locator('.change-group > summary', { hasText: 'refilled' }).click();
   await page.locator('.change-group[data-group="refill"] .change').first().click();
   await settle(page);
-  same([(await changeList()).on, (await outlined()) > 0], ['GND zone', true], 'the folded line opens, and a click shows the zone');
-  same((await page.locator('.layer-row[data-layer="B.Cu"] .badge').textContent()), 'refilled', 'a layer that was only refilled says so');
+  await sees(async () => [(await changeList()).on, (await outlined()) > 0], ['GND zone', true], 'the folded line opens, and a click shows the zone');
+  await sees(async () => (await page.locator('.layer-row[data-layer="B.Cu"] .badge').textContent()), 'refilled', 'a layer that was only refilled says so');
   const rowsShown = () => page.locator('.layer-row:visible').evaluateAll((l) => l.map((r) => [r.dataset.layer, r.querySelector('input').checked, !!r.querySelector('.badge')]));
   const few = await rowsShown();
   check(few.every(([, ticked, differs]) => ticked || differs) && few.some(([, , differs]) => !differs), `the layer menu names what is drawn and what differs: ${JSON.stringify(few)}`);
@@ -622,10 +625,10 @@ await part('names', async () => {
   await open(`${N}/layout?view=top&mode=side&ver=base`);
   await find('r1'); // in base at (130, 80), 10k; head calls that one R2, and its R1 is at (130, 84), 22k
   same(await at(), [[[130, 80]]], 'R1 in base: the part the base calls R1');
-  check(/Part R1 R2 in head 10k/.test(await bar()), `R1 in base: its own value, and its name in head: ${await bar()}`);
+  await holds(async () => /Part R1 R2 in head 10k/.test(await bar()), `R1 in base: its own value, and its name in head: ${await bar()}`);
   await version('head');
   same(await at(), [[[130, 84]]], 'R1 in head: the part head calls R1');
-  check(/Part R1 R2 in base 22k/.test(await bar()), `R1 in head: ${await bar()}`);
+  await holds(async () => /Part R1 R2 in base 22k/.test(await bar()), `R1 in head: ${await bar()}`);
   await version('both');
   same(await at(), [[[130, 80]], [[130, 84]]], 'R1 compared: each version its own');
   await version('base');
@@ -634,7 +637,7 @@ await part('names', async () => {
   await clickAt(130, 88);
   same(q().get('part'), 'C1', 'a click in base selects it by the name it has there');
   await version('head');
-  check(/C1 is called C7 in head\./.test(await bar()), `C1 in head: what it is called: ${await bar()}`);
+  await holds(async () => /C1 is called C7 in head\./.test(await bar()), `C1 in head: what it is called: ${await bar()}`);
   await shot('names-renumbered');
 
   await version('both');
@@ -650,7 +653,7 @@ await part('names', async () => {
   await version('both');
   await find('d1');
   same(await at(), [[[112, 76], [145, 78]], [[112, 76], [145, 78]]], 'D1 on two footprints: both outlined');
-  check(/Part D1 LED .* 2 on the board/.test(await bar()), `D1: said to be there twice: ${await bar()}`);
+  await holds(async () => /Part D1 LED .* 2 on the board/.test(await bar()), `D1: said to be there twice: ${await bar()}`);
   await find('d1·1');
   same(await at(), [[[145, 78]], [[145, 78]]], 'D1·1: that one alone');
   await page.keyboard.press('Escape');
@@ -730,10 +733,10 @@ await part('views', async () => {
 
   // older addresses
   await open(`${S}/layout?view=bottom&mode=side`);
-  same([await on('Board view'), await on('Board side'), await menu(), q().get('view'), q().get('side')], ['Real', 'Bottom', false, 'real', 'bottom'], 'view=bottom is Real from below, without a layer menu');
+  await sees(async () => [await on('Board view'), await on('Board side'), await menu(), q().get('view'), q().get('side')], ['Real', 'Bottom', false, 'real', 'bottom'], 'view=bottom is Real from below, without a layer menu');
   same(await page.locator('.seg[aria-label="Board view"] .seg-btn').allTextContents(), ['Real', 'Layers'], 'two views');
   await open(`${S}/layout/In1.Cu?view=top&mode=side`);
-  same([await on('Board view'), await on('Board side'), await menu(), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'Top', true, 'In1.Cu'], 'a layer in the address is that layer in Layers');
+  await sees(async () => [await on('Board view'), await on('Board side'), await menu(), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'Top', true, 'In1.Cu'], 'a layer in the address is that layer in Layers');
   await open(`${S}/layout?view=layers&mode=side`);
   same([await on('Board view'), await on('Board side'), await on('Layer look')], ['Layers', 'Top', 'Opaque'], 'view=layers is seen from the top');
   if (!gl) { console.log(`select (${a.browser}): no WebGL2 here, pictures of the views not tried`); return; }
@@ -778,7 +781,7 @@ await part('views', async () => {
   same(await on('Board side'), 'Top', 'key s: the other side');
   const over = async (x, y, want, msg) => same(await tip(x, y, want), want, msg);
   await over(108, 96, 'Track · net /THROUGH · F.Cu · 0.25 mm', 'the pointer over a track');
-  same(await page.locator('.bd2-overlay .hover-line').count(), 1, 'and outlines it');
+  await sees(async () => await page.locator('.bd2-overlay .hover-line').count(), 1, 'and outlines it');
   await over(112.8, 78, 'Pad R1.2 · net /STEPS', 'over a pad');
   await over(112, 78, 'Part R1 · 10k', 'over a part');
   await over(112.2, 96, 'Via · net /THROUGH', 'over a via');
@@ -809,7 +812,7 @@ await part('views', async () => {
     for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 60 && Math.abs(d[i] - 208) + Math.abs(d[i + 1] - 213) + Math.abs(d[i + 2] - 221) < 30) n++;
     return n;
   }) > 20, 'a part without a 3D model: its outline');
-  same(await page.locator('.legend .no-model').textContent(), 'Part without a 3D model', 'and what the outline means');
+  await sees(async () => await page.locator('.legend .no-model').textContent(), 'Part without a 3D model', 'and what the outline means');
   await shot('views-real');
   same(q().get('show'), 'parts,paste', 'both are in the address');
   await pick('Board side', 'bottom');
@@ -820,7 +823,7 @@ await part('views', async () => {
   same([await box('parts').isDisabled(), await page.locator('.bd2-label').first().textContent(), await areas(), await page.locator('.layer-note').isVisible()],
     [true, 'diff: top', 'top: 1 changed area on F.Cu-In1.Cu', false], 'Diff compares the side, without parts; a blind hole that begins there counts');
   await pick('Board side', 'bottom');
-  same(await page.locator('.layer-note').textContent(), 'The bottom is identical in base and head: the diff shows no changes. Changed elsewhere: F.Cu-In1.Cu, In2.Cu.', 'nothing on this side: said, and where it is');
+  await sees(async () => await page.locator('.layer-note').textContent(), 'The bottom is identical in base and head: the diff shows no changes. Changed elsewhere: F.Cu-In1.Cu, In2.Cu.', 'nothing on this side: said, and where it is');
   await pick('Board side', 'top');
   await box('paste').uncheck().catch(() => {});
   await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
@@ -835,14 +838,14 @@ await part('views', async () => {
   await open(`${S}/layout/F.Cu-In1.Cu?mode=diff&z=150,100,0.5`);
   same(await count(), wide, 'and when the view opens zoomed in somewhere else');
   await open('#/p/planes/layout/B.Cu?mode=diff');
-  same([await count(), await page.locator('.layer-note').textContent()], ['B.Cu: 1 zone refilled, no visible change', 'Zones of B.Cu were filled again. No visible change.'], 'a layer that was only refilled: no zero beside the listed change');
+  await sees(async () => [await count(), await page.locator('.layer-note').textContent()], ['B.Cu: 1 zone refilled, no visible change', 'Zones of B.Cu were filled again. No visible change.'], 'a layer that was only refilled: no zero beside the listed change');
   await open(`${P}/schematic/root%2Fpower?mode=diff`);
   const sheet = await soon(count, Boolean);
   await open(`${P}/schematic/root%2Fpower?mode=diff&z=100,80,20`);
   same(await soon(count, Boolean), sheet, `a sheet's count does not follow the zoom either: ${sheet}`);
   await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
   await pick('Board side', 'bottom');
-  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
+  await sees(async () => await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
   await open(`${S}/layout?view=real&side=top&mode=diff&show=parts,paste`);
   const label = page.locator('.layer-row[data-layer="F.Cu-In1.Cu"] .layer-name');
   await pick('Board view', 'layers');
@@ -853,7 +856,7 @@ await part('views', async () => {
 
   // a jump finds the view, the side and the layer
   await page.locator('.change').first().click(); await settle(page);
-  same([await on('Board view'), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'In2.Cu'], 'a change on an inner layer: that layer');
+  await sees(async () => [await on('Board view'), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'In2.Cu'], 'a change on an inner layer: that layer');
   // the addresses the other tabs link to
   const go = async (rest) => {
     await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page);
@@ -866,18 +869,19 @@ await part('views', async () => {
   same([(await go('/In1.Cu?net=/STEPS'))[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
   await page.keyboard.press('Escape');
   await tab('pcba3d'); // from another tab: the part's side is turned up
-  same([(await go('?part=R10')).slice(0, 2), await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
+  const r10 = (await go('?part=R10')).slice(0, 2);
+  await sees(async () => [r10, await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
   same([(await go('?at=140,92.5&view=bottom&ver=base')).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
   await version('both');
   await go('/In2.Cu?side=bottom');
   await find('r1');
   same(await on('Board side'), 'Bottom', 'one layer on show: a part does not turn it');
   await page.locator('.layer-row.focus .layer-name').click(); await settle(page);
-  same([await page.locator('.layer-row.focus').count(), q().get('part')], [0, 'R1'], 'the layer again: the ticked ones');
+  await sees(async () => [await page.locator('.layer-row.focus').count(), q().get('part')], [0, 'R1'], 'the layer again: the ticked ones');
 
   // Diff in Real: all that differs on the side
   await open(`${P}/layout?view=real&side=top&mode=diff`);
-  check(/top: [1-9]\d* changed areas/.test(await page.locator('.legend').textContent()), `demo_board from the top: ${await page.locator('.legend').textContent()}`);
+  await holds(async () => /top: [1-9]\d* changed areas/.test(await page.locator('.legend').textContent()), `demo_board from the top: ${await page.locator('.legend').textContent()}`);
   await shot('views-diff');
 });
 
@@ -903,7 +907,7 @@ await part('xray', async () => {
   same(await button.count(), 0, 'no net selected: nothing to look at');
   await find('/steps');
   await page.waitForTimeout(500);
-  check(/Also on inner layers In1\.Cu, In2\.Cu\./.test(await bar()), `the net goes on inside the board: ${await bar()}`);
+  await holds(async () => /Also on inner layers In1\.Cu, In2\.Cu\./.test(await bar()), `the net goes on inside the board: ${await bar()}`);
   same([await legend(), (await seen()).slice(1, 3)], [null, [false, false]], 'the board as it is');
   await page.waitForSelector('.kp3d[data-painting="0"]');
   const solid = await still(picture);
@@ -911,8 +915,8 @@ await part('xray', async () => {
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/STEPS');
   await page.waitForTimeout(500);
   same([await legend(), await all()], [['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], [true, true, true, true]], 'X-ray: the net on its four layers, each in its colour');
-  same([await button.getAttribute('aria-pressed'), q().get('xray'), /Also on/.test(await bar())], ['true', '1', false], 'the switch and the address');
-  check(!/evenly spaced/.test(await page.locator('.kp3d-legend.xray').textContent()), 'heights from the stackup');
+  await sees(async () => [await button.getAttribute('aria-pressed'), q().get('xray'), /Also on/.test(await bar())], ['true', '1', false], 'the switch and the address');
+  await holds(async () => !/evenly spaced/.test(await page.locator('.kp3d-legend.xray').textContent()), 'heights from the stackup');
   await shot('xray');
   // a click on the net's own copper, inside the board, keeps it
   const at = await page.evaluate(([r, g, b]) => {
@@ -938,8 +942,8 @@ await part('xray', async () => {
   same(await legend(), ['F.Cu', 'In1.Cu vias only', 'In2.Cu', 'B.Cu vias only'], 'the next net too; where it only passes through is said');
   await version('both');
   await page.waitForTimeout(400);
-  check(/Layers evenly spaced: the board file does not say how thick they are\./.test(await page.locator('.kp3d-legend.xray').textContent()), 'base has no stackup: said');
-  same(await page.locator('.kp3d-legend.xray').count(), 1, 'one legend for both');
+  await holds(async () => /Layers evenly spaced: the board file does not say how thick they are\./.test(await page.locator('.kp3d-legend.xray').textContent()), 'base has no stackup: said');
+  await sees(async () => await page.locator('.kp3d-legend.xray').count(), 1, 'one legend for both');
   await page.locator('.selection-bar button', { hasText: 'Clear' }).click();
   await page.waitForTimeout(400);
   same([await legend(), await button.count(), q().get('xray')], [null, 0, null], 'cleared: the board is back');
@@ -1119,7 +1123,7 @@ await part('3d', async () => {
   await shot('3d-net');
   await page.keyboard.press('Escape');
   await ready();
-  same([q().get('net'), await bar()], [null, null], '3D: Escape clears');
+  await sees(async () => [q().get('net'), await bar()], [null, null], '3D: Escape clears');
   await mode('overlay');
   await top();
   await page.waitForTimeout(500);
@@ -1132,7 +1136,7 @@ await part('3d', async () => {
   await find('u1');
   await page.locator('[data-show="pcba3d"]').click();
   await ready();
-  same([q().get('part'), /U1/.test(await bar())], ['U1', true], 'from the layout on to 3D with the part');
+  await sees(async () => [q().get('part'), /U1/.test(await bar())], ['U1', true], 'from the layout on to 3D with the part');
 });
 
 await browser.close();
