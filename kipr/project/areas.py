@@ -140,10 +140,11 @@ def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bi
             if o[0] == "flash":
                 add("flash", (side, *o[1:]), [o[3]], _half(o[1]), True, owners.get(o, ()))
             elif o[0] == "region":
+                its = frozenset(owners.get(o, ()))  # once: finding a fill of 100,000 edges takes as long as reading it
                 for s in o[2]:
                     if s[0] != "move":
                         edges[side][e := (s[0], *_edge(s[1], s[2]), s[3], s[4])] += n
-                        whose.setdefault(e, set()).add(frozenset(owners.get(o, ())))
+                        whose.setdefault(e, set()).add(its)
             elif o[3][0] == "G01" and _line(o[3]):
                 lines.setdefault((o[1], o[2], _line(o[3])[0]), set()).update(owners.get(o, ()))
             else:  # an arc, by its circle; a dot

@@ -1,4 +1,6 @@
 """Where two plots of a layer differ: counted in mm from the files, whatever the zoom of the viewer is."""
+import math
+import time
 import pytest
 
 from kipr.project import areas
@@ -114,3 +116,11 @@ def test_more_boxes_than_shown_are_still_counted(count, monkeypatch):
     monkeypatch.setattr(areas, "MAX_BOXES", 2)
     got = count("", "".join(flash(5 * i, 0) for i in range(5)))
     assert got["count"] == 5 and len(got["boxes"]) == 2
+
+
+def test_a_large_fill_is_read_once_not_once_for_each_edge(count):
+    """Hashing its outline for every edge took minutes on a real board."""
+    ring = [(round(20 + 19 * math.cos(i / 15000), 6), round(20 + 19 * math.sin(i / 15000), 6)) for i in range(90000)]
+    start = time.process_time()
+    assert count(region(*ring, ring[0]), region(*ring[:50], (45, 20), *ring[51:], ring[0]))["count"] == 1
+    assert time.process_time() - start < 30
