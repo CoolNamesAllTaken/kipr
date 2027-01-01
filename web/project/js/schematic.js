@@ -229,6 +229,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
   let movedItems = [];
   let regions = null; // the diff's changed areas (they don't follow the zoom)
   let selected = null; // the moved item picked in the list
+  let outlined = false; // the picked change is
   const parts = (c) => {
     const p = arr(c.parts_mm).map(bbox).filter(Boolean);
     if (p.length) return p;
@@ -241,9 +242,10 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     const place = now?.place;
     selected = place ? movedItems.find((m) => m.change === place.change) || null : null; // shown unwashed
     stage.setQuiet(mode === 'diff' ? quietArea() : null);
-    if (!place?.box) { stage.highlight(null); return; }
+    if (!place?.box || now.passive) { if (outlined) stage.highlight(null); } else stage.highlight(place.box, place.sides); // a link's spot stays outlined
+    outlined = !!place?.box && !now.passive;
+    if (!place?.box) return;
     if (now.bring) stage.zoomTo(around(place.box, 10));
-    if (now.passive) stage.highlight(null); else stage.highlight(place.box, place.sides);
     if (now.bring) writeRoute();
   }
 

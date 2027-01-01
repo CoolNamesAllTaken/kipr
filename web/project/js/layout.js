@@ -155,14 +155,16 @@ export function createLayoutView(project, container, ctx) {
     if (!stage) return;
     const now = ctx.changes.now('layout');
     const place = now?.place;
-    if (!place) { stage.highlight(null); return; }
+    if (!place || now.passive) { if (outlined) stage.highlight(null); } else stage.highlight(place.box, place.sides); // a link's spot stays outlined
+    outlined = !!place && !now.passive;
+    if (!place) return;
     if (now.bring) {
       if (place.layer) showLayer(layers.find((x) => x.id === place.layer));
       if (place.box) stage.zoomTo(grow(place.box, Math.max(4, Math.max(place.box.w, place.box.h) * 0.4))); // with what is around it
       pushRoute();
     }
-    stage.highlight(now.passive ? null : place.box, place.sides);
   }
+  let outlined = false; // the picked change is
 
   const ticked = () => layers.filter((l) => layerVisible.get(l.id)).map((l) => l.id);
   // The URL holds the whole view: layer (item), view, side, switches, compare mode, change, zoom region, sliders.
