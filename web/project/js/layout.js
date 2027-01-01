@@ -237,9 +237,9 @@ export function createLayoutView(project, container, ctx) {
     // a part's value, or whether it is fitted, is in no drawing
     const parts = [...new Set(allChanges.filter((c) => c.kind === 'footprint' && !c.minor && faceOf(c.layer) === face && typeof c.ref === 'string').map((c) => c.ref))];
     const elsewhere = [...layers].reverse().filter((l) => l.status && l.status !== 'unchanged' && l.refilled !== true && isPhysical(l)).map((l) => l.id);
-    const refilled = layers.filter((l) => l.refilled === true && l.side === face).map((l) => l.id);
-    return [parts.length || refilled.length ? `The ${face} is drawn the same in base and head.` : `The ${face} is identical in base and head: the diff shows no changes.`,
-      parts.length ? `Changed parts: ${some(parts)}.` : '', refilled.length ? `Zones refilled, no visible change: ${some(refilled)}.` : '',
+    const refilled = layers.some((l) => l.refilled === true && l.side === face); // the legend says so
+    return [parts.length || refilled ? `The ${face} is drawn the same in base and head.` : `The ${face} is identical in base and head: the diff shows no changes.`,
+      parts.length ? `Changed parts: ${some(parts)}.` : '',
       elsewhere.length ? `Changed elsewhere: ${some(elsewhere)}.` : ''].filter(Boolean).join(' ');
   }
 

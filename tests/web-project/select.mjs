@@ -842,7 +842,7 @@ await part('views', async () => {
   same(await soon(count, Boolean), sheet, `a sheet's count does not follow the zoom either: ${sheet}`);
   await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
   await pick('Board side', 'bottom');
-  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Zones refilled, no visible change: B.Cu. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
+  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
   await open(`${S}/layout?view=real&side=top&mode=diff&show=parts,paste`);
   const label = page.locator('.layer-row[data-layer="F.Cu-In1.Cu"] .layer-name');
   await pick('Board view', 'layers');
