@@ -679,6 +679,7 @@ await part('names', async () => {
 
   const mask = page.locator('input[data-toggle="mask"]');
   same(await mask.isEnabled(), true, '3D: Soldermask can be switched on the board from the gerbers');
+  await more3d(page);
   await page.locator('.kp3d-board-source button', { hasText: 'GLB' }).click();
   same([await mask.isEnabled(), await page.locator('button[data-toggle="paste"]').isEnabled()], [false, false], '3D: not on the GLB\'s board, which has none (nor paste)');
   await page.locator('.kp3d-board-source button', { hasText: 'Fab' }).click();
