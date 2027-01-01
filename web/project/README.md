@@ -61,7 +61,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
     the parts are their 3D models seen straight from above or below (`parts2d.js`, `pcba3d/parts.js`), loaded when first
     switched on; one without a model is a dashed outline.
   - *Layers*: the ticked layers in KiCad colours (`on=F.Cu,B.Cu`, `all`, `none`; presets All / Front / Back / Copper /
-    Changed; the menu lists the layers that differ, the others behind *All layers*), *Opaque*, the near side in front, or *X-ray* (`x`, `look=xray`), each layer see-through.
+    Changed; the menu lists the layers that differ or are ticked, the others behind *All layers*), *Opaque*, the near side in front, or *X-ray* (`x`, `look=xray`), each layer see-through.
   - Addresses from before these views still open: `view=top|bottom` is Real, with a layer that layer in Layers.
 
   Diff compares in Real everything of the side that differs (also solder paste and blind holes that aren't on show; what

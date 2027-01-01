@@ -482,6 +482,12 @@ await part('folds', async () => {
   await settle(page);
   same([(await changeList()).on, (await outlined()) > 0], ['GND zone', true], 'the folded line opens, and a click shows the zone');
   same((await page.locator('.layer-row[data-layer="B.Cu"] .badge').textContent()), 'refilled', 'a layer that was only refilled says so');
+  const rowsShown = () => page.locator('.layer-row:visible').evaluateAll((l) => l.map((r) => [r.dataset.layer, r.querySelector('input').checked, !!r.querySelector('.badge')]));
+  const few = await rowsShown();
+  check(few.every(([, ticked, differs]) => ticked || differs) && few.some(([, , differs]) => !differs), `the layer menu names what is drawn and what differs: ${JSON.stringify(few)}`);
+  await page.locator('.all-layers').click();
+  check((await rowsShown()).length > few.length, 'and all layers on request');
+  await page.locator('.all-layers').click();
   const fold = page.locator('.change-fold', { hasText: '260 tracks' });
   await fold.locator(':scope > input').check();
   check(/^263 changes, 260 reviewed/.test((await changeList()).head), 'a tick for the whole line');

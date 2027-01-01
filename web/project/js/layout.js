@@ -253,12 +253,12 @@ export function createLayoutView(project, container, ctx) {
       if (on && solo) name?.setAttribute('aria-current', 'true'); else name?.removeAttribute('aria-current');
     }
   }
-  let allLayers = false; // also those that are the same in base and head
+  let allLayers = false; // also those that are neither drawn nor different
   function renderLayerPanel() {
     clear(layerPanel);
     const preset = (label, pred) => el('button', { class: 'btn small', onclick: () => { for (const l of layers) layerVisible.set(l.id, pred(l)); showTicked(); renderLayerPanel(); } }, label);
     const differs = (l) => l.status && l.status !== 'unchanged';
-    const few = !allLayers && layers.some(differs);
+    const rest = (l) => !differs(l) && !layerVisible.get(l.id);
     layerPanel.append(el('div', { class: 'presets' },
       preset('All', () => true), preset('Front', (l) => l.side !== 'bottom' && l.side !== 'inner'), preset('Back', (l) => l.side !== 'top' && l.side !== 'inner'),
       preset('Copper', (l) => ['copper', 'outline', 'drill'].includes(l.kind)), preset('Changed', (l) => differs(l) || l.kind === 'outline')));
@@ -270,12 +270,12 @@ export function createLayoutView(project, container, ctx) {
       cb.addEventListener('change', () => { layerVisible.set(l.id, cb.checked); showTicked(); });
       const sw = el('span', { class: 'swatch' });
       sw.style.background = cssColor(layerColor(l));
-      ul.append(el('li', { class: `layer-row${few && !differs(l) ? ' rest' : ''}`, dataset: { layer: l.id } },
+      ul.append(el('li', { class: `layer-row${!allLayers && rest(l) ? ' rest' : ''}`, dataset: { layer: l.id } },
         cb, sw,
         el('button', { class: 'layer-name', title: `${l.id}: show only this layer (↑ / ↓ or [ / ] step); click again for the ticked layers`, onclick: () => { if (solo && focus === l) showTicked(); else selectLayer(l); } }, l.span ? [`${l.span[0]}-`, el('wbr'), l.span[1]] : l.id),
-        l.refilled === true ? el('span', { class: 'badge status-minor', title: 'Its zones were filled again. No visible change.' }, 'refilled') : badge('status', l.status)));
+        l.refilled === true ? el('span', { class: 'badge status-minor', title: 'Its zones were filled again. No visible change.' }, 'refilled') : differs(l) ? badge('status', l.status) : null));
     }
-    if (layers.some(differs) && !layers.every(differs)) ul.after(el('button', { class: 'btn small all-layers', 'aria-expanded': String(!few), onclick: () => { allLayers = few; renderLayerPanel(); } }, few ? `All ${layers.length} layers` : 'Only changed layers'));
+    if (allLayers || layers.some(rest)) ul.after(el('button', { class: 'btn small all-layers', 'aria-expanded': String(allLayers), onclick: () => { allLayers = !allLayers; renderLayerPanel(); } }, allLayers ? 'Fewer layers' : `All ${layers.length} layers`));
     layerPanel.append(el('p', { class: 'hint' }, 'Tick the layers to show. Click a name to show only that layer (↑ / ↓ or [ / ] step), again for the ticked layers.'));
     markFocus();
   }
