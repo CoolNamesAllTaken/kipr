@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .common import (KLC_NOT_CHECKED, MARKER, SEVERITY_RANK, check_repo, klc_not_checked, check_sha, finding_line_no, findings_of, generator_of, item_review, load_site,
                      reencode_explanation, reencoded_file_notes, reencoded_summary,
-                     prose, code, plain, fitting, overall_verdict, parse_pr_number, safe_http_url,
+                     prose, code, plain, fitting, overall_verdict, parse_pr_number, safe_http_url, size,
                      safe_repo_path, safe_site_file, safe_slug, verdict_of)
 from .ping import sha_marker
 
@@ -252,7 +252,7 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
         head += [f"> {plain(note, 300)}", ""]
     if review and review.get("summary_markdown"):
         text = prose(review.get("summary_markdown"), 3000)
-        head += [text if len(text) <= MAX_PART else prose(review.get("summary_markdown"), 400), ""]
+        head += [text if size(text) <= MAX_PART else prose(review.get("summary_markdown"), 400), ""]
 
     table = ["| | Component | Kind | Change | Verdict | Findings |", "|---|---|---|---|---|---|"]
     table_len = 0
@@ -269,7 +269,7 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
                      f"{STATUS_TEXT.get(i.get('status'), plain(i.get('status'), 20))} | "
                      f"{VERDICT_TEXT[v]}{f'<br>⚠️ {KLC_NOT_CHECKED}' if klc_not_checked(ir) else ''} | "
                      f"{top_findings_cell(findings_of(ir))} |")
-        table_len += len(table[-1])
+        table_len += size(table[-1])
     if not items:
         table = ["_No footprint or symbol changes were found in this PR._"]
     table += reencoded_section(ctx, manifest)
@@ -285,13 +285,14 @@ def build_comment(ctx: Ctx, manifest: dict, review, *, artifact_url: str | None 
     parts = head + table + pr_level_section(ctx, review) + ["", "### Details", ""]
     body = "\n".join(parts)
     footer = "\n".join(foot)
-    omitted = 0
+    omitted, used = 0, size(body)
     for i in items:
         block = details_block(ctx, i, review, inlined)
-        if len(body) + len(block) + len(footer) + 200 > MAX_COMMENT:
+        if used + size(block) + size(footer) + 200 > MAX_COMMENT:
             omitted += 1
             continue
         body += block
+        used += size(block)
     if omitted:
         body += f"\n_{omitted} more component(s) omitted to fit GitHub's comment size limit: see the viewer._\n"
     return body + footer + "\n" + sha_marker(ctx.head_sha) + "\n"

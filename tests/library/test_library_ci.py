@@ -69,6 +69,39 @@ class TestValidation(unittest.TestCase):
             self.assertEqual(common.plain(text), text)
         self.assertEqual(common.plain("a\0b"), "ab")
 
+    def test_letters_as_github_counts_them(self):
+        """An _ or an é before it does not hide a www., a GH- or an _ from GitHub, as Python's \\b and \\w would have it."""
+        z, u = common.ZWSP, "&#95;"
+        for text, want in (("X_www.x.example", "X_www&#46;x.example"), ("éwww.x.example", "éwww&#46;x.example"), ("éGH-1", f"éGH-{z}1"), ("_gh-1", f"{u}gh-{z}1"),
+                           ("__i__", f"{u}{u}i{u}{u}"), ("a__b", f"a{u}{u}b"), ("a_b", "a_b"),
+                           ("CVE-2021-44228", f"CVE-{z}2021-44228"), ("xGHSA-jfh8-c2jp-5v3q", f"xGHSA-{z}jfh8-c2jp-5v3q"), (":tada:", f":{z}tada:"), ("a:+1:", f"a:{z}+1:")):
+            self.assertEqual(common.plain(text), want)
+            self.assertEqual(common.prose(text), want)
+        self.assertEqual(common.code("X_www.x.example"), "<code>X_www&#46;x.example</code>")
+        for text in ("12:30:45", "Device:R:C", "a: b: c"):
+            self.assertEqual(common.plain(text).replace(z, ""), text)
+        self.assertEqual(common.plain("12:30:45"), "12:30:45")
+
+    def test_characters_that_nobody_sees_are_left_out(self):
+        for hidden in "\0\x01\x7f\u00ad\u200b\u200d\u200e\u202e\u2066\u2069\ufeff\u3164\U000e0041":
+            for f in (common.plain, common.prose, lambda v: common.code(v)[6:-7]):
+                self.assertEqual(f(f"a{hidden}b"), "ab", ascii(hidden))
+            self.assertEqual(common.plain(f"GH-{hidden}1"), f"GH-{common.ZWSP}1")
+        for seen in ("é 漢 µ Ω °", "😀", "עברית", "a\u00a0b"):
+            self.assertEqual(common.plain(seen), " ".join(seen.split()))
+        self.assertEqual(common.code("a\ud83d"), "<code>a\ufffd</code>")
+
+    def test_a_text_begins_no_list_and_no_line(self):
+        for text, want in (("- a", "&#45; a"), ("+ a", "&#43; a"), ("1. a", "1&#46; a"), ("12) a", "12&#41; a"), ("---", "&#45;--"), ("- - -", "&#45; - -"), ("===", "&#61;=="), ("-", "&#45;"),
+                           ("-5 V", "-5 V"), ("+3V3", "+3V3"), ("1.5 k", "1.5 k"), ("a - b", "a - b"), ("2026-12-31", "2026-12-31")):
+            self.assertEqual((common.plain(text), common.prose(text)), (want, want))
+
+    def test_lengths_count_an_emoji_as_two(self):
+        self.assertEqual((common.size("a😀"), common.cut("a😀b", 2), common.cut("a😀b", 3), common.cut("ab", 9)), (3, "a", "a😀", "ab"))
+        self.assertEqual(common.truncate("😀" * 5, 10), "😀" * 5)
+        self.assertEqual(common.truncate("😀" * 6, 10), "😀" * 4 + "…")
+        self.assertEqual(common.fitting(["😀" * 5, "b"], 11, "{n} more"), ["😀" * 5, "1 more"])
+
     def test_prose_keeps_our_own_markdown_only(self):
         s = common.prose("Pin `A|B` has **no** number ([F5.3](https://klc.kicad.org/footprint/f5/f5.3/)).\n\n# not a heading\n- [x](https://e.example) `open")
         self.assertEqual(s, "Pin <code>A&#124;B</code> has <b>no</b> number ([F5.3](https://klc.kicad.org/footprint/f5/f5.3/))."
@@ -77,6 +110,42 @@ class TestValidation(unittest.TestCase):
             self.assertNotIn("](https://klc.kicad.org.e", common.prose(other))
         self.assertNotIn("[Fix]", common.prose("[Fix](https://klc.kicad.org/)"))
         self.assertEqual((common.prose(None), common.plain(None), common.code(None)), ("", "", ""))
+
+    def test_files_with_odd_values_still_get_a_comment(self):
+        """A list, an object or half a surrogate pair where a text belongs: the PR keeps its comment, and the rest of it is right."""
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td)
+            finding = {"severity": "error", "category": "c", "message": "told", "line": 2, "path": "lib_fp/A.pretty/B.kicad_mod"}
+            item = {"id": "a", "slug": "a", "kind": "footprint", "library": "A", "name": "B", "status": "added", "path": "lib_fp/A.pretty/B.kicad_mod"}
+            for where, keys in (("item", ("id", "kind", "status", "library", "name", "path", "slug", "warnings", "renders", "line_range", "reencode", "datasheet")),
+                                ("finding", ("severity", "category", "message", "suggestion", "path", "line")), ("review", ("verdict", "summary", "checks", "klc", "findings"))):
+                for key in keys:
+                    for odd in ([1], {"a": [1]}, 7, True, "\ud800", "a\udc00b", {"head": {"a": 1}}, {"head": [[1]]}):
+                        i, f = dict(item), dict(finding)
+                        r = {"verdict": "fail", "findings": [f]}
+                        {"item": i, "finding": f, "review": r}[where][key] = odd
+                        manifest = {"items": [i, {**item, "id": "z", "slug": "z", "name": "Other"}]}
+                        (site / "manifest.json").write_text(json.dumps(manifest))
+                        (site / "review.json").write_text(json.dumps({"items": {"a": r, "z": {"verdict": "warn", "findings": [finding]}}, "pr_findings": [f]}))
+                        with self.subTest(where=where, key=key, odd=ascii(odd)):
+                            m, rv = common.load_site(site)
+                            body = build_comment(Ctx(site, REPO, 8, HEAD, "https://x.example", None), m, rv)
+                            self.assertIn("A:Other", body)
+                            self.assertTrue(body.startswith(common.MARKER) and HEAD in body)
+                            inline, _ = post_review.inline_candidates(m, rv, {"lib_fp/A.pretty/B.kicad_mod": {1, 2}})
+                            sent = [body, [post_review.inline_body(x, y) for x, y, _p in inline], post_review.check_payload(HEAD, m, rv, "https://x.example/", "neutral"), job_summary.annotations(m, rv)]
+                            json.dumps(sent, ensure_ascii=False).encode("utf-8")
+
+    def test_annotations_stay_one_line_and_one_command(self):
+        text = "x\r\n::error::planted\n##[error]y\u2028\x85\x0b::warning::z%0A::stop-commands::t,title=q:: @team <b>"
+        finding = {"severity": "error", "category": text, "message": text, "suggestion": text, "line": 3}
+        items = [{"id": k, "library": text, "name": text, "path": p} for k, p in (("a", "lib_fp/a,b:.kicad_mod"), ("b", "lib_fp/A.pretty/a,line=9.kicad_mod"))]
+        out = job_summary.annotations({"items": items}, {"items": {k: {"findings": [finding]} for k in "ab"}, "pr_findings": [{**finding, "path": "lib_3d/x.step"}]})
+        self.assertEqual(len(out), 2)  # a path with a colon is none, and that finding is not annotated
+        for line in out:
+            self.assertNotRegex(line, r"[\r\n]")  # what ends a line for the runner
+            self.assertTrue(line.startswith("::error file="))
+            self.assertEqual(line.split("::")[1].count(","), 2, line)  # file, line, title, and no other property
 
     def test_urls(self):
         self.assertIsNone(common.safe_http_url("javascript:alert(1)"))
