@@ -11,6 +11,7 @@ import pytest
 from boarddd.io.kicad.sexpr import parse
 
 from kipr.project import diff_net, existing, sch
+from kipr.project.names import net_in, plain_name
 
 REPORTS = Path(__file__).with_name("reports")
 
@@ -32,7 +33,8 @@ class Version:
 
     def __init__(self, r):
         self.r = r
-        self.nets = {n: f"/N{n}" for n in range(6)}
+        # as the files write them; a report shows a / for {slash}
+        self.nets = dict(enumerate(r.sample(["/N0", "/N1", "/DATA", "/DATA[3]", "/DATA[3]_X", "Net-(U9-P{slash}A3)", "Net-(U9-P{slash}A4)", "A B", "~{CS}{slash}EN"], 6)))
         self.refs = {(p, k): f"{'R' if p == '' else 'U'}{k + 1 + 10 * i}" for i, p in enumerate(("", A, B)) for k in range(4)}
         self.extra = {n: 0 for n in self.nets}  # tracks that were added to a net
         self.shift, self.wired = 0.0, 0
@@ -78,6 +80,9 @@ class Version:
 
     # the reports, in KiCad's words and in any order
 
+    def shown(self, net):
+        return self.nets[net].replace("{slash}", "/")
+
     def drc(self):
         out = {"violations": [], "unconnected_items": []}
         for f in self.found:
@@ -86,20 +91,20 @@ class Version:
             if f["kind"] == "gap":
                 n, pads = f["net"], self.r.sample(range(4), 2)
                 f["pick"] = tuple(sorted(pads))
-                items = [(f"Pad {n} [{self.nets[n]}] of {self.refs['', k]} on F.Cu", uid("pad", k, n), (10 * k + n + self.shift, self.shift)) for k in pads]
+                items = [(f"Pad {n} [{self.shown(n)}] of {self.refs['', k]} on F.Cu", uid("pad", k, n), (10 * k + n + self.shift, self.shift)) for k in pads]
                 out["unconnected_items"].append(row(f, "unconnected_items", "Missing connection between items", items))
                 continue
             net = f["net"]
             at = [(x + self.shift + f["moved"], y + self.shift) for x, y in ((net, 5), (30, 5))]
-            track = (f"Track [{self.nets[net]}] on F.Cu, length {self.r.random():.4f} mm", uid("seg", net, f["n"]), at[0])
+            track = (f"Track [{self.shown(net)}] on F.Cu, length {self.r.random():.4f} mm", uid("seg", net, f["n"]), at[0])
             if f["kind"] == "short":
                 other = f["other"]
-                items = [track, (f"Pad {other} [{self.nets[other]}] of {self.refs['', 0]} on F.Cu", uid("pad", 0, other), at[1])]
-                out["violations"].append(row(f, "shorting_items", f"Items shorting two nets (nets {self.nets[net]} and {self.nets[other]})", items))
+                items = [track, (f"Pad {other} [{self.shown(other)}] of {self.refs['', 0]} on F.Cu", uid("pad", 0, other), at[1])]
+                out["violations"].append(row(f, "shorting_items", f"Items shorting two nets (nets {self.shown(net)} and {self.shown(other)})", items))
             elif f["kind"] == "edge":
                 side = f["pick"] = self.r.choice(((0, 0), (50, 0), (50, 50), (0, 50)))
                 out["violations"].append(row(f, "copper_edge_clearance", "Board edge clearance violation", [
-                    ("Segment on Edge.Cuts", uid("edge", *side), side), (f"Zone [{self.nets[net]}] on F.Cu, priority 0", uid("zone", net), at[0])]))
+                    ("Segment on Edge.Cuts", uid("edge", *side), side), (f"Zone [{self.shown(net)}] on F.Cu, priority 0", uid("zone", net), at[0])]))
             else:
                 items = [track] if f["kind"] == "track_width" else [track, (f"Footprint {self.refs['', f['part']]}", uid("fp", f["part"]), at[1])]
                 self.r.shuffle(items)
@@ -155,7 +160,7 @@ def harmless(v):
     if v.r.random() < .5:  # the nets renamed, some get a name that another one had
         names = list(v.nets.values())
         v.r.shuffle(names)
-        v.nets = {n: x + v.r.choice(("", "_X")) for n, x in zip(v.nets, names)}
+        v.nets = {n: x + v.r.choice(("", "_Y")) for n, x in zip(v.nets, names)}
     if v.r.random() < .5:  # annotated again
         refs = list(v.refs.values())
         v.r.shuffle(refs)
@@ -361,3 +366,103 @@ def test_what_is_called_unsure_says_so():
     d = diff_net.check_delta([zone("0.2000")], [zone("0.2500")])  # the neck that was wider now, or another one
     assert [(v["why"], v["was"]) for v in d["new"]] == [("unsure", "actual 0.2000 mm")]
     assert not diff_net.check_delta([zone("0.2000")], [zone("0.2000")])["new"]
+
+
+# --- what is not known is never the same ------------------------------------------------------------------
+
+
+def files(net, *, track=True, edge=True, uuid_="p", second=""):
+    """A board with two pads of `net` (as the file writes it) and, in part, a track and an outline."""
+    return existing.Board(parse('(kicad_pcb (footprint "f" (uuid "f") (at 0 0) (property "Reference" "R1")' + "".join(
+        f'(pad "{k}" smd rect (at {k} 0) (size 1 1) (layers "F.Cu") (net "{net}") (uuid "{uuid_}{k}"))' for k in (1, 2)) + ")"
+        + (f'(segment (start 0 5) (end 9 5) (width 0.2) (layer "F.Cu") (net "{net}") (uuid "s"))' if track else "") + second
+        + ('(gr_line (start 0 0) (end 50 0) (layer "Edge.Cuts") (uuid "e"))' if edge else "") + ")"))
+
+
+def gap(net, a="1", b="2"):
+    return one((f"Pad {a} [{net}] of R1 on F.Cu", f"Pad {b} [{net}] of R1 on F.Cu"), "Missing connection between items", (f"x{a}", f"x{b}"), type="unconnected_items", category="unconnected")
+
+
+def test_names_as_files_and_as_reports_have_them():
+    for raw, want in (("Net-(U9-P{slash}A3)", "Net-(U9-P/A3)"), ("A{backslash}B{lt}{gt}{colon}{dblquote}{quote}{bar}{comma}{space}{dollar}{brace}", "A\\B<>:\"'|, ${"),
+                      ("~{RESET}", "~{RESET}"), ("~{slash}", "~{slash}"), ("${slash}", "${slash}"), ("A{B}", "A{B}"), ("a{slash", "a{slash"), (None, ""), ("DATA[3]", "DATA[3]")):
+        assert plain_name(raw) == want
+    for item, want in (("Track [DATA[3]] on F.Cu, length 1.0 mm", "DATA[3]"), ("PTH pad 1 [A[0]] of U5", "A[0]"), ("Pad A1 [Net-(U9-P/A3)] of U9 on F.Cu", "Net-(U9-P/A3)"),
+                       ("Zone [GND] on F.Cu and B.Cu, priority 1", "GND"), ("Via [] on F.Cu - B.Cu", None), ("Track [<no net>] on F.Cu", None), ("Footprint R1", None)):
+        assert net_in(item) == want
+    assert existing.owner("Pad 1 [x of R9 on y] of R1 on F.Cu") == "R1" and existing.owner("Symbol U1 Pin 1 [P, Input, Line]") == "U1"
+
+
+@pytest.mark.parametrize("raw, shown", [("Net-(U9-P{slash}A3)", "Net-(U9-P/A3)"), ("DATA[3]", "DATA[3]")])
+def test_a_new_missing_connection_of_a_net_with_an_odd_name(raw, shown):
+    """The net's copper was changed: another missing connection is not the old one. Unchanged: it is."""
+    more = f'(segment (start 0 7) (end 3 7) (width 0.2) (layer "F.Cu") (net "{raw}") (uuid "t"))'
+    b, h = [gap(shown, "1", "2")], [gap(shown, "3", "4")]
+    d = diff_net.check_delta(b, h, boards=lambda: (files(raw), files(raw, second=more)))
+    assert [v["why"] for v in d["new"]] == ["unsure"] and "copper was changed" in d["new"][0]["was"]
+    d = diff_net.check_delta(b, h, boards=lambda: (files(raw), files(raw)))
+    assert not d["new"] and len(d["existing"]) == 1
+
+
+@pytest.mark.parametrize("net, boards", [
+    ("GONE", lambda: (files("N"), files("N"))), ("N", None), ("<no net>", lambda: (files(""), files(""))), ("", lambda: (files(""), files("")))])
+def test_a_net_without_copper_is_not_unchanged(net, boards):
+    d = diff_net.check_delta([gap(net, "1", "2")], [gap(net, "3", "4")], boards=boards)
+    assert len(d["new"]) == 1 and not d["existing"]
+    assert d["new"][0].get("was") in (None, "1 missing connection of this net, whose copper is not known")
+
+
+@pytest.mark.parametrize("edge", [True, False])
+def test_an_outline_that_is_not_known_is_not_unchanged(edge):
+    v = lambda u: one(("Segment on Edge.Cuts", "Zone [N] on F.Cu, priority 0"), "Board edge clearance violation", (u, "z"), type="copper_edge_clearance")  # noqa: E731
+    d = diff_net.check_delta([v("e1")], [v("e2")], boards=lambda: (files("N", edge=edge), files("N", edge=edge)))
+    assert (len(d["new"]), len(d["existing"])) == ((0, 1) if edge else (1, 0))
+
+
+@pytest.mark.parametrize("name, base, head", [
+    ("no text of the finding", one(["Footprint R1"], "", ["u"]), one(["Footprint R1"], "", ["u"])),
+    ("no kind", one(["Footprint R1"], uuids=["u"], type=""), one(["Footprint R1"], uuids=["u"], type="")),
+    ("no items", one([], uuids=[]), one([], uuids=[])),
+    ("an item without text", one([""], uuids=["u"]), one([""], uuids=["u"])),
+    ("an item without a uuid, which one isn't said", one(["Track [A] on F.Cu, length 1 mm", "Segment on Edge.Cuts"], uuids=["u"]),
+     one(["Track [A] on F.Cu, length 1 mm", "Segment on Edge.Cuts"], uuids=["u"], pos_mm=[9.0, 9.0])),
+    ("no uuid and no position", one(["Track [A] on F.Cu"], uuids=[], pos_mm=None), one(["Track [A] on F.Cu"], uuids=[], pos_mm=None)),
+    ("the sheet isn't said", one(["Horizontal Wire"], uuids=["u"], sheet="/"), one(["Horizontal Wire"], uuids=["u"], sheet="/")),
+    ("no sheet is known", one(["Symbol U1 Pin 1"], uuids=["u"], sheet="/", _places=()), one(["Symbol U1 Pin 1"], uuids=["u"], sheet="/", _places=())),
+    ("drawn again, the files' uuids aren't known", one(["Track [A] on F.Cu"], uuids=["u"]), one(["Track [A] on F.Cu"], uuids=["w"]))])
+def test_two_that_are_not_known_are_not_the_same(name, base, head):
+    d = diff_net.check_delta([base], [head])
+    assert len(d["new"]) == 1 and not d["existing"], name
+
+
+def test_boards_without_uuids_rename_nothing():
+    """Two footprints, or pads, without a uuid are not one footprint, or net, with another name."""
+    b, h = (existing.Board(parse(f'(kicad_pcb (footprint "f" (at 0 0) (property "Reference" "{ref}") (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net "{net}"))))'))
+            for ref, net in (("R1", "A"), ("R9", "B")))
+    assert existing.renamed_nets(b.pads, h.pads) == {} == existing.renamed_parts(b.refs, h.refs)
+
+
+def test_a_circuit_that_is_not_known_is_none():
+    v = Version(random.Random(1))
+    sheets, text = v.sheets(), v.netlist()
+    assert existing.circuit(sheets, text).same == existing.circuit(sheets, text).same
+    for bad in ("", "(export)", "(export (components) (nets))", text.replace('(pintype "input")', "", 1), text.replace('(pin "1")', "", 1), re.sub(r'\(tstamps "[^/"]+"\)', "(tstamps)", text, count=1)):
+        assert existing.circuit(sheets, bad) is None
+    assert existing.circuit([], text) is None
+
+
+def test_sheets_without_a_uuid_are_not_told_apart():
+    sheets = Version(random.Random(1)).sheets()
+    for s in sheets[1:]:
+        s.path = "/r/"
+    vs = [one(["Symbol U11 Pin 1"], uuids=[uid("pin", True, 0)], sheet="/")]
+    diff_net.locate_erc(vs, sheets)
+    assert vs[0]["_places"] == ()
+
+
+def test_a_renamed_net_leaves_a_longer_name_alone():
+    board = lambda a, b: existing.Board(parse('(kicad_pcb (footprint "f" (uuid "f") (at 0 0) (property "Reference" "R1")' + "".join(  # noqa: E731
+        f'(pad "{k}" smd rect (at {k} 0) (size 1 1) (layers "F.Cu") (net "{n}") (uuid "p{k}"))' for k, n in enumerate((a, b))) + "))"))
+    b, h = (one(("Track [x] on F.Cu", "Pad 1 [y] of R1 on F.Cu"), f"Items shorting two nets (nets {n} and GND)") for n in ("DATA[3]", "BUS[3]"))
+    d = diff_net.check_delta([b], [h], boards=lambda: (board("DATA", "DATA[3]"), board("BUS", "DATA[3]")))
+    assert [v["why"] for v in d["new"]] == ["changed"]

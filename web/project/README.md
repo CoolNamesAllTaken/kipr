@@ -68,7 +68,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   has no drawing is named in a note), in Layers the selected layer (`analyzeLayerDiff` + `renderLayerDiff`),
   over the dimmed board. Same compare modes as the schematic, a measure tool (Δx, Δy, distance in
   mm), cursor readout in board mm (over the stage). Renders are re-done at a higher resolution after zooming in. DRC findings link here with
-  `at=x,y` and `view=` the side they are on, or with their inner layer; a change or link turns to the side and view its layer can be seen in. The frame is the board; documentation
+  `at=x,y` and the side they are on, or with their inner layer; a change or link turns to the side and view its layer can be seen in. The frame is the board; documentation
   layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are ticked in Layers, or diffed, widen it to their `extent_mm` (notes
   often sit beside the board), and Fit fits that frame. The layer list reads top to bottom (F.*, In1.Cu, In2.Cu, …, B.*).
   Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff), without parts.

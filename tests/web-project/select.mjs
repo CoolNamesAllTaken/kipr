@@ -858,20 +858,24 @@ await part('views', async () => {
   await page.locator('.change').first().click(); await settle(page);
   await sees(async () => [await on('Board view'), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'In2.Cu'], 'a change on an inner layer: that layer');
   // the addresses the other tabs link to
-  const go = async (rest) => {
-    await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page);
-    return [await on('Board view'), await on('Board side'), await page.locator('.layer-row.focus').evaluateAll((r) => r.map((x) => x.dataset.layer).join())];
-  };
+  const go = async (rest) => { await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page); };
+  // the layout opens as it was, then turns to what the address names
+  const seen = async () => [await on('Board view'), await on('Board side'), await page.locator('.layer-row.focus').evaluateAll((r) => r.map((x) => x.dataset.layer).join())];
   const middle = () => page.locator('.stage-wrap').getAttribute('data-view').then((v) => v.split(',').slice(0, 2).map((n) => Math.round(Math.abs(n))));
-  same([await go('?at=140,92.5&view=bottom'), await middle()], [['Real', 'Bottom', ''], [140, 93]], 'a finding on the bottom');
-  same([await go('?at=109,96&view=top'), await middle()], [['Real', 'Top', ''], [109, 96]], 'a finding on the top');
-  same([(await go('/In2.Cu?at=134,96')), await middle()], [['Layers', 'Top', 'In2.Cu'], [134, 96]], 'a finding on an inner layer');
-  same([(await go('/In1.Cu?net=/STEPS'))[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
+  await go('?at=140,92.5&view=bottom');
+  await sees(async () => [await seen(), await middle()], [['Real', 'Bottom', ''], [140, 93]], 'a finding on the bottom');
+  await go('?at=109,96&view=top');
+  await sees(async () => [await seen(), await middle()], [['Real', 'Top', ''], [109, 96]], 'a finding on the top');
+  await go('/In2.Cu?at=134,96');
+  await sees(async () => [await seen(), await middle()], [['Layers', 'Top', 'In2.Cu'], [134, 96]], 'a finding on an inner layer');
+  await go('/In1.Cu?net=/STEPS');
+  await sees(async () => [(await seen())[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
   await page.keyboard.press('Escape');
   await tab('pcba3d'); // from another tab: the part's side is turned up
-  const r10 = (await go('?part=R10')).slice(0, 2);
-  await sees(async () => [r10, await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
-  same([(await go('?at=140,92.5&view=bottom&ver=base')).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
+  await go('?part=R10');
+  await sees(async () => [(await seen()).slice(0, 2), await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
+  await go('?at=140,92.5&view=bottom&ver=base');
+  await sees(async () => [(await seen()).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
   await version('both');
   await go('/In2.Cu?side=bottom');
   await find('r1');

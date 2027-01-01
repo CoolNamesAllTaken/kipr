@@ -5,14 +5,14 @@
 // Everything is in the gerbers' own frame (mm, y up), which is view2d's world and the 3D board's x / y.
 // parseCopper() and the hit test are pure (no DOM), so they are unit-tested in node.
 
-/** A net or reference as written in a gerber attribute, or KiCad's own escapes ("{slash}") -> plain text. */
+/** A net or reference as written in a gerber attribute, or KiCad's own escapes ("{slash}") -> plain text, as kipr/project/names.py does. */
 export function plainName(s) {
   let out = String(s ?? '');
   if (out.includes('\\u')) out = out.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  if (out.includes('{')) out = out.replace(/\{(slash|backslash|lt|gt|colon|dblquote|quote|brace|space|bar)\}/g, (_, k) => ESCAPES[k]);
+  if (out.includes('{')) out = out.replace(/(?<![$~^_])\{(slash|backslash|lt|gt|colon|dblquote|quote|brace|space|bar|comma|dollar|tab|return)\}/g, (_, k) => ESCAPES[k]);
   return out;
 }
-const ESCAPES = { slash: '/', backslash: '\\', lt: '<', gt: '>', colon: ':', dblquote: '"', quote: "'", brace: '{', space: ' ', bar: '|' };
+const ESCAPES = { slash: '/', backslash: '\\', lt: '<', gt: '>', colon: ':', dblquote: '"', quote: "'", brace: '{', space: ' ', bar: '|', comma: ',', dollar: '$', tab: '\t', return: '\n' };
 
 const NO_NET = new Set(['', 'N/C']);
 

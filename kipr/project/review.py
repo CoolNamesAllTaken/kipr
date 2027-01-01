@@ -570,7 +570,7 @@ class ProjectReview:
         else:
             parts = [(f.ref, f"{getattr(f, 'lib_id', '')} {getattr(f, 'value', '')}") for f in s.board.footprints] if s.board else []
         refs = Counter(r for r, _what in parts)
-        return {(r, what) for r, what in parts if refs[r] == 1 and r and not r.endswith("?")}
+        return {(r, what) for r, what in parts if refs[r] == 1 and r and not r.endswith("?") and what.split(" ")[0]}  # not known what it is: no
 
     def boards(self) -> tuple | None:
         """Base's and head's board as the comparison of findings wants them, None when one is missing."""

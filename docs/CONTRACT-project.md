@@ -535,7 +535,9 @@ A new finding with something like it in base has `was` (what base said that is d
 - **The same items** have the same uuids, wherever they are and whatever they are called now. Items that were drawn again have new uuids: they
   are the same when they say the same in the same spot (all items, in any order), or are of parts that each version has once, of the same kind; and only if
   the old uuids are gone from head's file and the new ones are not in base's. Else it is one new and one fixed finding.
-- **Names**: a text that differs only by the name of a net with the same pads, or of the same footprint or symbol, says the same.
+- **What is not known is never the same** as something else that is not known: a finding or an item without a text, an item without a uuid that doesn't say
+  which one it is, a sheet, a position, a circuit or a net's copper that can't be read.
+- **Names**: a file writes a `/` inside a net's name as `{slash}`, a report as `/`; `kipr/project/names.py` makes one of both. A text that differs only by the name of a net with the same pads, or of the same footprint or symbol, says the same.
 - **The same place**: every copy of a file that several sheets use has the same uuids. The sheet is the one KiCad names, or the one on which the symbol has
   that reference. When neither tells, findings are the same only if nothing of the circuit changed (which pins are connected, the sheets' pins); else `unsure`.
 - **One of many**: for a missing connection KiCad names any pad or track of the net, and for a distance from the edge any line of the outline, another one on each
