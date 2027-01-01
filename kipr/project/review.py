@@ -12,11 +12,13 @@ import time
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from boarddd.io.kicad import pcb
+from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, export, find, grid, impedance, models, panel, say, sch
+from . import classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, say, sch
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -531,13 +533,33 @@ class ProjectReview:
         return set(re.findall(r'\(uuid "?([0-9a-fA-F-]{36})', s.pcb_text)) if s.pcb_text else None
 
     @staticmethod
-    def single_parts(s: Side, kind: str) -> set[str]:
-        """The references that a side's schematic (ERC) or board (DRC) has exactly once."""
+    def single_parts(s: Side, kind: str) -> set[tuple[str, str]]:
+        """The references that a side's schematic (ERC) or board (DRC) has exactly once, each with what it is."""
         if kind == "erc":
-            refs = Counter(sym.ref for sh in s.schem.sheets for sym in sh.symbols) if s.schem else {}
+            parts = [(sym.ref, f"{sym.lib_id} {sym.value}") for sh in s.schem.sheets for sym in sh.symbols] if s.schem else []
         else:
-            refs = Counter(f.ref for f in s.board.footprints) if s.board else {}
-        return {r for r, n in refs.items() if n == 1 and r and not r.endswith("?")}
+            parts = [(f.ref, f"{getattr(f, 'lib_id', '')} {getattr(f, 'value', '')}") for f in s.board.footprints] if s.board else []
+        refs = Counter(r for r, _what in parts)
+        return {(r, what) for r, what in parts if refs[r] == 1 and r and not r.endswith("?")}
+
+    def boards(self) -> tuple | None:
+        """Base's and head's board as the comparison of findings wants them, None when one is missing."""
+        if getattr(self, "_boards", None) is None:
+            try:
+                self._boards = [existing.Board(parse(self.sides[n].pcb_text)) for n in SIDES] if all(self.sides[n].pcb_text for n in SIDES) else []
+            except Exception as e:  # noqa: BLE001  then it is not known, and nothing is called existing for it
+                self.err(f"cannot compare the copper of the boards: {e}")
+                self._boards = []
+        return tuple(self._boards) or None
+
+    def circuits(self) -> tuple:
+        """Base's and head's circuit (existing.circuit), None for one that is not known."""
+        out = []
+        for n in SIDES:
+            s, f = self.sides[n], self.result_file(self.sides[n], "netlist", "netlist.net")
+            text = Path(f).read_text(encoding="utf-8", errors="replace") if f and s.schem is not None else ""
+            out.append(existing.circuit(s.schem.sheets, text) if text else None)
+        return tuple(out)
 
     def checks(self, font_missing=()):
         """ERC/DRC deltas. DRC violations with text in a face from `font_missing` (not available to
@@ -583,7 +605,8 @@ class ProjectReview:
                 continue
             d = diff_net.not_compared(parsed["head"]) if "base" in unknown else diff_net.check_delta(
                 parsed["base"], parsed["head"], base_ids=self.uuids(self.sides["base"], kind), head_ids=self.uuids(self.sides["head"], kind),
-                parts=self.single_parts(self.sides["base"], kind) & self.single_parts(self.sides["head"], kind))
+                parts={r for r, _what in self.single_parts(self.sides["base"], kind) & self.single_parts(self.sides["head"], kind)},
+                boards=self.boards if kind == "drc" else None, circuits=self.circuits if kind == "erc" else None)
             d["report"] = report
             if kind == "drc" and font_missing:
                 n = 0

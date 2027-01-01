@@ -246,7 +246,8 @@ PAIR = ("Pad 1 [GND] of R1 on F.Cu", "Track [N1] on F.Cu, length 3.2000 mm")
     ("moved with its part", vio(*PAIR), vio(*PAIR, pos_mm=[90.0, 90.0]), (0, 0, 1, 0)),
     ("part renumbered", vio("Footprint R1"), vio("Footprint R101"), (0, 0, 1, 0)),
     ("the same words far away, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"], pos_mm=[90.0, 90.0]), (1, 0, 0, 1)),
-    ("the same words here, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"], pos_mm=[1.5, 2.0]), (0, 0, 1, 0)),
+    ("the same words in the same spot, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"]), (0, 0, 1, 0)),
+    ("the same words nearly here, drawn again", vio(*PAIR), vio(*PAIR, uuids=["w"], pos_mm=[1.5, 2.0]), (1, 0, 0, 1)),
     ("another net of a like name", vio(*PAIR), vio(PAIR[0], PAIR[1].replace("N1", "N2"), uuids=["w"]), (1, 0, 0, 1)),
     ("other items at the same place", vio(*PAIR), vio("Via [VBUS] on F.Cu - B.Cu", "Pad 1 [GND] of U7 on F.Cu", uuids=["w"]), (1, 0, 0, 1)),
     ("no position, other items", vio("Pin A of U1", pos_mm=None), vio("Pin B of U9", pos_mm=None, uuids=["w"]), (1, 0, 0, 1)),
@@ -268,7 +269,7 @@ def test_a_part_that_moved_and_was_made_again_is_the_same_one():
 
 def test_a_new_item_beside_a_cured_one_is_new():
     """The files say which: the old track is still there (and fine now), the new one was not in base."""
-    b, h = vio("Track [A] on F.Cu, length 3.2 mm", uuids=["old"]), vio("Track [A] on F.Cu, length 1.0 mm", uuids=["new"])
+    b, h = vio("Track [A] on F.Cu, length 3.2 mm", uuids=["old"]), vio("Track [A] on F.Cu, length 3.2 mm", uuids=["new"])
     assert not diff_net.check_delta([b], [h], base_ids={"old"}, head_ids={"new"})["new"]  # drawn again
     d = diff_net.check_delta([b], [h], base_ids={"old"}, head_ids={"old", "new"})
     assert len(d["new"]) == len(d["fixed"]) == 1

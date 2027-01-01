@@ -1,0 +1,24 @@
+{
+ "coordinate_units": "mm",
+ "kicad_version": "10.0.7",
+ "schematic_parity": [],
+ "source": "complex_hierarchy.kicad_pcb",
+ "unconnected_items": [],
+ "violations": [
+  {
+   "description": "Track width (board setup constraints min width 0.1200 mm; actual 0.0500 mm)",
+   "items": [
+    {
+     "description": "Track [-VAA] on top_copper, length 3.2329 mm",
+     "pos": {
+      "x": 107.061,
+      "y": 104.521
+     },
+     "uuid": "0012b742-c167-48eb-b058-353456fa45ab"
+    }
+   ],
+   "severity": "error",
+   "type": "track_width"
+  }
+ ]
+}

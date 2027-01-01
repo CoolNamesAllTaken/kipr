@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from kipr.project import say
 
-from .common import (CHECK_KINDS, SEVERITY_ICON, code, d, grid_findings, grid_line, impedance_lines, impedance_rows, impedance_worse, kind_note,
+from .common import (CHECK_KINDS, SEVERITY_ICON, code, d, got_worse, grid_findings, grid_line, impedance_lines, impedance_rows, impedance_worse, kind_note,
                      lst, missing_models_line, num, plain, status_of, text, violation_line)
 
 MAX_ROWS = 25  # parts in the table
@@ -145,7 +145,7 @@ def findings_text(p: dict) -> list[str]:
         elif ok is False:
             out.append(many(count_of(p, kind, "unsorted"), f"{name} finding") + f", new or old not known (base has no {name} result)")
         elif n := count_of(p, kind, "new"):
-            worse = any(text(d(v).get("was")) for v in lst(d(d(p.get("checks")).get(kind)).get("new")))
+            worse = any(text(d(v).get("was")) and got_worse(d(v)) for v in lst(d(d(p.get("checks")).get(kind)).get("new")))
             out.append("**" + many(n, f"new {'or worse ' if worse else ''}{name} finding") + "**")
         else:
             none.append(name)
@@ -154,7 +154,7 @@ def findings_text(p: dict) -> list[str]:
         out.append(f"**{many(len(grid), 'item')} off the grid**")
     z = len(impedance_rows(p, "new"))
     if z:
-        out.append(f"**impedance {'newly' if not any(map(impedance_worse, impedance_rows(p, 'new'))) else 'newly or further'} out of tolerance on {many(z, 'layer')}**")
+        out.append(f"**impedance {'newly' if not any(impedance_worse(r) and got_worse(r) for r in impedance_rows(p, 'new')) else 'newly or further'} out of tolerance on {many(z, 'layer')}**")
     lost = len(impedance_rows(p, "noresult"))
     if lost:
         out.append(f"**no impedance result on {many(lost, 'layer')}**")

@@ -558,7 +558,7 @@ def demo_board(out: Path) -> dict:
                     "fixed": [{"severity": "error", "type": "power_pin_not_driven", "description": "Input power pin not driven", "items": ["U9 pin 8"], "pos_mm": [80.0, 70.0], "sheet": "/Legacy/", "sheet_id": "root/legacy"}],
                     "report": {"base": None, "head": None}},
             "drc": {"base_count": 3, "head_count": 4, "compared": True,
-                    "existing": [{"severity": "error", "type": "track_width", "description": "Track width (0.1 mm < 0.15 mm)", "items": ["Track [GND] on bottom_copper, length 9.4 mm"], "pos_mm": [106.0, 95.0], "layer": "B.Cu", "side": "bottom"},
+                    "existing": [{"severity": "error", "type": "track_width", "description": "Track width (0.1 mm < 0.15 mm)", "items": ["Track [GND] on bottom_copper, length 9.4 mm"], "pos_mm": [106.0, 95.0], "base_pos_mm": [106.0, 65.0], "layer": "B.Cu", "side": "bottom"},
                                  {"severity": "warning", "type": "lib_footprint_issues", "description": "The library 'Mock' is not installed", "items": ["Footprint R10"], "pos_mm": [140.0, 100.0], "side": "bottom"}],
                     "new": [{"severity": "error", "type": "clearance", "description": "Clearance violation (0.15 mm < 0.2 mm)", "items": ["Track /SDA", "Pad C2.1"], "pos_mm": [135.3, 91.6],
                              "was": "warning, actual 0.18 mm", "base": {"severity": "warning", "description": "Clearance violation (0.18 mm < 0.2 mm)", "pos_mm": [135.3, 91.6]}},

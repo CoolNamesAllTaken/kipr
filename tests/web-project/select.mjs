@@ -254,6 +254,7 @@ await part('findings', async () => {
   check(/schematic\/root%2Fpower/.test(page.url()), `ERC without the viewer's id: KiCad's /Power/ is found: ${page.url()}`);
   await open(`${P}/checks`); // Layout not opened before
   await page.locator('.findings-existing summary').click();
+  check(/Elsewhere in base, 30.0 mm from here/.test(await text('.findings-existing tr:has-text("Track width")')), 'the same items at another spot: said');
   await page.locator('.findings-existing tr', { hasText: 'Track width' }).locator('a').click();
   await settle(page);
   same([await side(), q().get('view')], ['Bottom', 'bottom'], 'DRC on the bottom opens the bottom');

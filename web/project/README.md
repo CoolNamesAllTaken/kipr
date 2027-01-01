@@ -84,7 +84,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   Filters are in the URL (`q`, `st`). A reference in the BOM opens the part in the layout, or in the schematic when it is
   not on the board.
 - **ERC/DRC** (`findings.js`): the findings of ERC, DRC, the schematic grid and the impedance check in one table, the new
-  and worse ones first, with what base said of a worse one; existing and fixed ones folded; those of a check without a base result apart, called neither new nor old. Each links
+  and worse ones first, with what base has instead of one (worse, changed, another net, or may not be new); existing and fixed ones folded; those of a check without a base result apart, called neither new nor old. Each links
   to its spot (a fixed one in base, an impedance one to its nets). The whole impedance table is below.
 
 Every render of a sheet or board frames an explicit box in KiCad mm (never "fit"), so base, head, diffs,

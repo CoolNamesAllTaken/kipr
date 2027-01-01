@@ -15,6 +15,7 @@ matters more.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -23,6 +24,8 @@ from collections import defaultdict
 from boarddd.io.kicad.sexpr import parse
 
 from boarddd.io.kicad.pcb import _fp_transform, _pad_box, item_layers, net_of, pt
+
+from . import existing
 
 DEFAULT_TOLERANCE_PCT = 10.0
 SHIFT_PCT = 0.5  # a stackup change that moves Z by less than this is not reported
@@ -492,6 +495,7 @@ def side_rows(board, pcb_text: str, evaluate: Evaluator | None = None) -> dict:
                 base_opts["coplanar_gap"] = cg
             row["solver"] = evaluate.solver
             seg_rows = []
+            row["_nets"] = solved = defaultdict(list)
             for (w, g), L in sorted(groups.items(), key=lambda kv: (-kv[1], kv[0][0])):
                 opts = dict(base_opts, width=w)
                 if g is not None:
@@ -503,6 +507,8 @@ def side_rows(board, pcb_text: str, evaluate: Evaluator | None = None) -> dict:
                 except Exception as e:  # noqa: BLE001  one bad group must not hide the others
                     sr["error"] = str(e)
                     seg_rows.append((sr, None, opts))
+                    for n, length in of_net[(w, g)].items():
+                        solved[n].append((length, None))
                     continue
                 z = r["Z"]
                 sr.update(Z=round(z, 3), Zcommon=None if r["Zcommon"] is None else round(r["Zcommon"], 3),
@@ -510,6 +516,8 @@ def side_rows(board, pcb_text: str, evaluate: Evaluator | None = None) -> dict:
                           error_pct=None if r["error_pct"] is None else round(r["error_pct"], 3))
                 sr["within"] = abs(sr["deviation_pct"]) <= tol
                 seg_rows.append((sr, r, opts))
+                for n, length in of_net[(w, g)].items():
+                    solved[n].append((length, z))
             row["segments"] = [x[0] for x in seg_rows]
             main = next(((sr, r, o) for sr, r, o in seg_rows if r is not None), None)
             row["length_mm"] = round(sum(sr["length_mm"] for sr, r, _o in seg_rows if r is not None), 3)
@@ -572,27 +580,6 @@ def stackup_changes(base, head) -> list[dict]:
     return out
 
 
-WORSE_PCT, WORSE_MM = 0.05, 0.05  # what the solver's own noise can do to a deviation, what a redrawn corner does to a length
-
-
-def got_worse(b: dict, h: dict) -> bool:
-    """Whether a row out of tolerance in base is further out in head: another net, more of a net's length, or a
-    larger deviation (in percent of the target, so also when the target changed)."""
-    was = {o["net"]: o for o in b.get("nets_out") or []}
-    for o in h.get("nets_out") or []:
-        w = was.get(o["net"])
-        if w is None or o["length_mm"] > w["length_mm"] + WORSE_MM or \
-                abs(o["worst_deviation_pct"]) > abs(w["worst_deviation_pct"]) + WORSE_PCT:
-            return True
-    return any(abs(h.get(k) or 0) > abs(b.get(k) or 0) + d for k, d in (
-        ("worst_deviation_pct", WORSE_PCT), ("deviation_pct", WORSE_PCT), ("length_out_mm", WORSE_MM)))
-
-
-def unresolved(side: dict | None) -> bool:
-    """Whether a side has tracks of the class that could not be evaluated, all or some of them."""
-    return bool(side) and (bool(side.get("error")) or any(x.get("error") for x in side.get("segments") or []))
-
-
 def check(sides: dict, err=print, solver: str | None = None, base_known: bool = True) -> dict | None:
     """checks.impedance from {"base": (pcb_path, pro_path, pcb_text) | None, "head": …}. `base_known`: False when
     base has a board that could not be read; then, and where base has no Z, nothing is called newly out of tolerance.
@@ -627,7 +614,12 @@ def check(sides: dict, err=print, solver: str | None = None, base_known: bool = 
     changes = stackup_changes(boards.get("base"), boards.get("head"))
     out_rows = []
     head_failed = sides.get("head") is not None and "head" not in rows
-    head_targets = {c for c, t in targets.items() if "head" in t}
+
+    @functools.cache
+    def renamed() -> dict:
+        if sides.get("base") is None or sides.get("head") is None:
+            return {}
+        return existing.renamed_nets(*(existing.Board(parse(sides[n][2])).pads for n in ("base", "head")))
     keys = sorted(set(rows.get("base", {})) | set(rows.get("head", {})))
     for key in keys:
         b, h = rows.get("base", {}).get(key), rows.get("head", {}).get(key)
@@ -649,21 +641,10 @@ def check(sides: dict, err=print, solver: str | None = None, base_known: bool = 
             if sp is not None:
                 r["shift_pct"] = sp
                 r["flags"].append("stackup_shift")
-        if h and h.get("within") is False:
-            if b and b.get("within") is False:
-                r["flags"].append("worse_violation" if got_worse(b, h) else "violation")
-            elif base_known and (b is None or b.get("within") is True):
-                r["flags"].append("new_violation")
-            else:
-                r["flags"].append("unsorted_violation")
-        elif unresolved(h) and not unresolved(b):
-            r["flags"].append("no_result")  # tracks that were evaluated in base, or are new, and could not be in head
-        elif b and b.get("within") is not None and h and h.get("within") is None:
-            r["flags"].append("no_result")  # a result in base, none in head: for example a pair that is no longer coupled
-        elif b and h is None and (head_failed or key[0] not in head_targets):
-            r["flags"].append("no_result")  # the class lost its target, or head could not be read
-        elif b and b.get("within") is False and (h is None or h.get("within") is True):
-            r["flags"].append("fixed")
+        flags, r["why"] = existing.impedance_change(b, h, tgt.get("base"), tgt.get("head"), base_known, renamed)
+        if h is None and b.get("within") is not None and head_failed:
+            flags = ["no_result"]
+        r["flags"] += flags
         r["severity"] = ("bad" if set(r["flags"]) & {"new_violation", "worse_violation"} else
                          "warn" if set(r["flags"]) & {"violation", "no_result", "unsorted_violation", "stackup_shift", "width_change", "target_change"}
                          or (h and (h.get("validity") or h.get("error"))) else "ok")
@@ -672,6 +653,7 @@ def check(sides: dict, err=print, solver: str | None = None, base_known: bool = 
         for sd in (r["base"], r["head"]):
             if sd:
                 sd.pop("_opts", None)
+                sd.pop("_nets", None)
     head_rows = [r for r in out_rows if r["head"]]
     return {
         "method": METHODS[solver],

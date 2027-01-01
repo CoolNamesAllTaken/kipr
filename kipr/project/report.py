@@ -28,6 +28,7 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from kipr.project import say
+from kipr.project.ci.common import why_text
 from kipr.project.site import confined_file, load_json, SLUG_RE
 
 try:
@@ -564,7 +565,7 @@ def finding_rows(items, state: str) -> list:
         faces = [f for f in lst(v.get("font_dependent")) if isinstance(f, str)]
         fd = (f' <span class="b s-modified" title="text in a font that was not available ({esc(", ".join(faces))})">'
               'font-dependent</span>') if faces else ""
-        rows.append([status_badge(state), esc(v.get("severity")), f"<code>{esc(v.get('type'))}</code>{fd}", esc(v.get("description")) + (f'<div class="muted">Worse, in base: {esc(v.get("was"))}</div>' if v.get("was") else ""),
+        rows.append([status_badge(state), esc(v.get("severity")), f"<code>{esc(v.get('type'))}</code>{fd}", esc(v.get("description")) + (f'<div class="muted">{esc(why_text(v)).capitalize()}: {esc(v.get("was"))}</div>' if v.get("was") else ""),
                      esc("; ".join(str(x) for x in lst(v.get("items")))), esc(" ".join(str(x) for x in (at, v.get("sheet") or v.get("layer") or v.get("side")) if x))])
     return rows
 
@@ -595,6 +596,8 @@ def checks_section(checks) -> str:
 IMP_FLAGS = {"new_violation": ("new", "out of tolerance, new"), "violation": ("modified", "out of tolerance"), "worse_violation": ("new", "out of tolerance, worse"), "no_result": ("modified", "no result"), "unsorted_violation": ("modified", "out of tolerance"),
              "fixed": ("fixed", "back in tolerance"), "stackup_shift": ("modified", "stackup change"),
              "width_change": ("modified", "width/gap change"), "target_change": ("modified", "target changed")}
+
+IMP_WHY = {"net": "out of tolerance, another net", "unsure": "out of tolerance, may not be new"}
 
 
 def impedance_section(z) -> str:
@@ -633,7 +636,7 @@ def impedance_section(z) -> str:
     for r in rows:
         t, b, h = d(r.get("target")), d(r.get("base")), d(r.get("head"))
         side = h or b
-        flags = "".join(f' <span class="b s-{IMP_FLAGS[x][0]}">{esc(IMP_FLAGS[x][1])}</span>'
+        flags = "".join(f' <span class="b s-{IMP_FLAGS[x][0]}">{esc(IMP_WHY.get(str(r.get("why")), "out of tolerance, worse") if x == "worse_violation" else IMP_FLAGS[x][1])}</span>'
                         for x in lst(r.get("flags")) if x in IMP_FLAGS)
         if num(r.get("shift_pct")) is not None:
             flags += f' <span class="muted">stackup alone {num(r.get("shift_pct")):+.1f} %</span>'

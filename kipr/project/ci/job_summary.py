@@ -19,7 +19,7 @@ import re
 import sys
 from pathlib import Path
 
-from .common import (CHECK_KINDS, d, grid_findings, grid_mil, load_review, lst, missing_fonts, safe_http_url,
+from .common import (CHECK_KINDS, d, got_worse, grid_findings, grid_mil, load_review, lst, missing_fonts, safe_http_url,
                      safe_repo_path, text)
 from .make_comment import build_comment
 
@@ -119,7 +119,7 @@ def annotations(doc: dict, repo_dir: Path | None = None) -> list[str]:
         if path:
             props += [f"file={_prop(path)}", f"line={line}"]
         fd = " [font-dependent]" if lst(v.get("font_dependent")) else ""
-        props.append("title=" + _prop(f"{'Worse' if text(v.get('was')) else 'New'} {kind.upper()} {level}: {text(v.get('type'))[:40]}{fd} ({name})"[:120]))
+        props.append("title=" + _prop(f"{'Worse' if text(v.get('was')) and got_worse(v) else 'New'} {kind.upper()} {level}: {text(v.get('type'))[:40]}{fd} ({name})"[:120]))
         items = "; ".join(i for i in lst(v.get("items"))[:4] if isinstance(i, str))
         msg = re.sub(r"\s+", " ", f"{text(v.get('description'))}. {items}").strip()[:900]
         pos = lst(v.get("pos_mm"))
