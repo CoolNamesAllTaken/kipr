@@ -5,6 +5,7 @@ Behind the viewer's X-ray of a net (docs/CONTRACT-project.md, "Depth").
 
 from __future__ import annotations
 
+import math
 import re
 
 from boarddd.io.kicad import pcb
@@ -30,12 +31,19 @@ def copper_heights(board) -> dict[str, list[float]] | None:
     out, z = {}, 0.0
     for ly in reversed(layers[ids[0]: ids[-1] + 1] if ids else []):
         t = ly.thickness or (COPPER_MM if ly.kind == "copper" else None)
-        if not t:
+        if not t or not math.isfinite(t):
             return None
         if ly.kind == "copper":
             out[ly.name] = [round(z, 4), round(z + t, 4)]
         z += t
     return out or None
+
+
+def spans(copper: list[str]) -> dict[str, list[str]]:
+    """{drill layer: [first, last copper layer]} of every blind or buried hole a board can have, from the top down."""
+    order = pcb.stack_order(list(copper))
+    return {span_id(a, b, order): [a, b] for i, a in enumerate(order) for b in order[i + 1:]
+            if (a, b) != (order[0], order[-1])}
 
 
 def span_id(first: str, last: str, copper: list[str]) -> str:

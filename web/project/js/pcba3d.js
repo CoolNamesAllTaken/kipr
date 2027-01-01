@@ -133,7 +133,7 @@ export function createPcba3dView(project, container, ctx) {
     const near = outer(face);
     const sight = [...points.keys()].map((id) => copper.layers.find((l) => l.id === id)).filter(Boolean);
     const through = xrayShown() && !!netNow;
-    const hits = await boardHits({ copper, found: null, side: from, layers: through ? sight : [near].filter(Boolean), below: through ? [] : sight.filter((l) => l !== near),
+    const hits = await boardHits({ copper, found: null, side: from, layers: through ? sight : [near].filter(Boolean), below: through ? [] : sight.filter((l) => l !== near), through,
       world: [x, y], kicad: [x, -y], at: (l) => points.get(l.id) || [x, y], slack, selected: netNow ? plainName(netNow.id) : null });
     return hits.map((h) => ({ ...h, id: netId(found, h.id) }));
   }
@@ -152,7 +152,7 @@ export function createPcba3dView(project, container, ctx) {
   async function boardHint(at) {
     if (!found || !netNow) return '';
     const hits = await boardHitsAt(at);
-    return hitText(hits[0], null, at.side, hits.length - 1);
+    return hits[0]?.hidden ? '' : hitText(hits[0], null, hits[0]?.side, hits[1]);
   }
 
   return {

@@ -12,9 +12,12 @@ Five projects (docs/CONTRACT-project.md):
   renumbered      the same board in base and head but for names: R1 and R2 swapped, C1 now C7, net /SDA now
                   /DATA; D1 on two footprints, and a track of a net no pad is on (/GUARD)
   stacked         four copper layers: /STEPS goes down through a blind, a buried and a blind via, /THROUGH through a
-                  through via to In2.Cu, where head moves its end; only head's stackup is known; U9 has no 3D body
+                  through via to In2.Cu, where head moves its end and drills the first blind via smaller; only head's
+                  stackup is known; U9 has no 3D body
   planes          the same four layers full of planes: /RUN starts on top, goes on under two GND planes and ends on the
-                  bottom under a +3V3 plane; /NEXT runs close beside it; GND has tracks of its own under its planes
+                  bottom under a +3V3 plane; /NEXT runs close beside it; GND has tracks of its own under its planes.
+                  Head: /NEXT moved from In1.Cu to In2.Cu, /GONE on F.Cu is gone, a pad of R1 has no solder paste, R10
+                  has another value
 Everything is generated here from a small board model; nothing is copied from any real design.
 --site also copies the viewer in (kipr.project.site) so the OUT can be opened directly.
 """
@@ -278,6 +281,8 @@ def layer_gerber(b: dict, layer: str) -> str:
                 continue
             grow = 0.1 if kind == "Mask" else 0.0
             for i, (x, y, w, h) in enumerate(c["pads"]):
+                if kind == "Paste" and i in c.get("no_paste", []):
+                    continue
                 if kind == "Cu":
                     g.attrs(f"P,{c['ref']},{i + 1}", f"N,{pad_net(b, c['ref'], i)}")
                 if c.get("tht"):
@@ -771,14 +776,15 @@ def stacked_board(side: str) -> dict:
 
 
 def planes_board(side: str) -> dict:
+    head = side == "head"
+    next_to = ([(118.0, 91.0), (128.4, 91.0), (140.0, 79.4)], "/NEXT")
     whole = [(101.0, 71.0), (159.0, 71.0), (159.0, 109.0), (101.0, 109.0)]
     # open on top at the left, where /RUN begins; a hole in the plane as KiCad stores it, with a cut there and back
     top = [(116.0, 71.0), (159.0, 71.0), (159.0, 80.0), (152.0, 80.0), (152.0, 84.0), (156.0, 84.0), (156.0, 80.0), (152.0, 80.0), (159.0, 80.0), (159.0, 109.0), (116.0, 109.0)]
-    return {"side": side, "npth": [], "comps": [r0603("R1", 105.0, 90.0, "10k"), r0603("R10", 150.0, 100.0, "1k", side="bottom")],
-            "tracks": {"F.Cu": [([(105.8, 90.0), (112.0, 90.0)], "/RUN")],
-                       "In1.Cu": [],
-                       "In2.Cu": [([(112.0, 90.0), (128.0, 90.0), (140.0, 78.0)], "/RUN"), ([(118.0, 91.0), (128.4, 91.0), (140.0, 79.4)], "/NEXT"),
-                                  ([(120.0, 104.0), (140.0, 104.0)], "GND")],
+    return {"side": side, "npth": [], "comps": [{**r0603("R1", 105.0, 90.0, "10k"), "no_paste": [0] if head else []}, r0603("R10", 150.0, 100.0, "2k" if head else "1k", side="bottom")],
+            "tracks": {"F.Cu": [([(105.8, 90.0), (112.0, 90.0)], "/RUN")] + ([] if head else [([(120.0, 95.0), (130.0, 95.0)], "/GONE")]),
+                       "In1.Cu": [] if head else [next_to],
+                       "In2.Cu": [([(112.0, 90.0), (128.0, 90.0), (140.0, 78.0)], "/RUN"), ([(120.0, 104.0), (140.0, 104.0)], "GND")] + ([next_to] if head else []),
                        "B.Cu": [([(140.0, 78.0), (149.2, 100.0)], "/RUN"), ([(108.0, 100.0), (130.0, 100.0)], "GND")]},
             "width": 0.15,
             "vias": [(112.0, 90.0, "/RUN", "F.Cu", "B.Cu"), (140.0, 78.0, "/RUN", "F.Cu", "B.Cu"), (120.0, 104.0, "GND", "F.Cu", "B.Cu"), (130.0, 100.0, "GND", "F.Cu", "B.Cu")],
@@ -812,10 +818,12 @@ def stacked_copper(b: dict, layer: str) -> str:
 
 
 def planes(out: Path) -> dict:
-    p = stacked(out, "planes", planes_board, {"/RUN": ["R1.2", "R10.1"], "/NEXT": [], "GND": [], "+3V3": []})
+    p = stacked(out, "planes", planes_board, {"/RUN": ["R1.2", "R10.1"], "/NEXT": [], "/GONE": [], "GND": [], "+3V3": []})
     p["checks"] = {"erc": None, "drc": {"base_count": 0, "head_count": 0, "new": [], "fixed": [], "report": {"base": None, "head": None}}}
     p["summary"]["drc"] = {"new": 0, "fixed": 0}
-    p["pcb"]["changes"] = []
+    p["pcb"]["changes"] = [
+        {"kind": "footprint", "what": "value", "ref": "R10", "whats": ["value"], "layer": "B.Cu", "layers": ["B.Fab"], "bbox_mm": [148.5, 99.3, 3.0, 1.4], "detail": "value 1k -> 2k"},
+        {"kind": "footprint", "what": "pads", "ref": "R1", "whats": ["pads"], "layer": "F.Cu", "layers": ["F.Cu", "F.Mask", "F.Paste"], "bbox_mm": [103.5, 89.3, 3.0, 1.4], "detail": "pads changed"}]
     return p
 
 
@@ -828,20 +836,25 @@ def stacked(out: Path, slug: str = "stacked", board=stacked_board, nets=None) ->
         spans.setdefault("PTH" if (first, last) == ("F.Cu", "B.Cu") else f"{first}-{last}", []).append((x, y, 0.3))
     for lid in [*STACK, "F.Mask", "B.Mask", "F.Paste", "F.SilkS", "B.SilkS", "Edge.Cuts", *spans]:
         kind, side = ("drill", "none") if lid in spans else kinds.get(lid, ("copper", "inner"))
-        entry = {"id": lid, "kind": kind, "side": side, "status": "modified" if lid == "In2.Cu" else "unchanged"}
+        entry = {"id": lid, "kind": kind, "side": side}
+        texts = {}
         if kind == "drill" and lid != "PTH":
             entry["span"] = lid.split("-")
         for s, b in both.items():
             f = f"p/{slug}/pcb/{s}/{lid.replace('.', '_')}.{'drl' if kind == 'drill' else 'gbr'}"
             (out / f).parent.mkdir(parents=True, exist_ok=True)
             flat = {**b, "vias": [], "via_nets": [], "zone": {}, "tracks": {"top": [], "bottom": []}, "nets": {"top": [], "bottom": []}}
-            (out / f).write_text(excellon(spans[lid], True) if kind == "drill" else stacked_copper(b, lid) if kind == "copper" else layer_gerber(flat, lid))
+            smaller = lid == "F.Cu-In1.Cu" and s == "head"
+            texts[s] = excellon([(x, y, 0.2 if smaller else d) for x, y, d in spans[lid]], True) if kind == "drill" else stacked_copper(b, lid) if kind == "copper" else layer_gerber(flat, lid)
+            (out / f).write_text(texts[s])
             entry[s] = {"gerber": f, "svg": None}
+        entry["status"] = "unchanged" if texts["base"] == texts["head"] else "modified"
         layers.append(entry)
     comps = []
-    for c in both["head"]["comps"]:
+    for old, c in zip(both["base"]["comps"], both["head"]["comps"]):
         at = {"x": c["x"], "y": c["y"], "rot": 0, "side": c["side"], "footprint": c["fp"], "value": c["value"], "model": "x.step", "bbox_mm": list(c["body"])}
-        comps.append({"ref": c["ref"], "status": "unchanged", "what": [], "base": at, "head": at})
+        same = old["value"] == c["value"]
+        comps.append({"ref": c["ref"], "status": "unchanged" if same else "changed", "what": [] if same else ["value"], "base": {**at, "value": old["value"]}, "head": at})
     for s, b in both.items():
         write_glb(out / "p" / slug / "3d" / f"{s}.glb", {**b, "comps": [c for c in b["comps"] if c["ref"] != "U9"]})
         nets = nets or {"/STEPS": ["R1.2", "R10.1"], "/THROUGH": [], "GND": []}
@@ -853,8 +866,8 @@ def stacked(out: Path, slug: str = "stacked", board=stacked_board, nets=None) ->
     drc = [{"severity": "error", "type": "track_dangling", "description": "Track has unconnected end", "items": [i], "pos_mm": p}
            for i, p in (("Track [/STEPS] on B.Cu, length 26.7 mm", [140.0, 92.5]), ("Track [/THROUGH] on In2.Cu, length 22 mm", [134.0, 96.0]))]
     return {"slug": slug, "name": slug, "path": f"boards/{slug}", "status": "modified", "kind": "board",
-            "summary": {"sheets_changed": 0, "layers_changed": 1, "components": {"added": 0, "removed": 0, "moved": 0, "changed": 0}, "nets_changed": 0,
-                        "erc": None, "drc": {"new": 2, "fixed": 0}},
+            "summary": {"sheets_changed": 0, "layers_changed": sum(x["status"] != "unchanged" for x in layers), "components": {"added": 0, "removed": 0, "moved": 0, "changed": sum(x["status"] != "unchanged" for x in comps)},
+                        "nets_changed": 0, "erc": None, "drc": {"new": 2, "fixed": 0}},
             "schematic": None, "find": find,
             "pcb": {"board": {**size, "gerber_origin_mm": [0, 0], "mask_color": "green", "silk_color": "white", "finish": "ENIG",
                               "base": {**size, "copper_z_mm": None}, "head": {**size, "copper_z_mm": z}},

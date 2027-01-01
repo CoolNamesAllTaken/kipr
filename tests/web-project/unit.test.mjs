@@ -217,6 +217,16 @@ test('board: seen from below the stack turns over, outline and holes stay on top
   assert.equal(ids('bottom').indexOf('B.SilkS') > ids('bottom').indexOf('B.Cu'), true);
 });
 
+test('board: a blind hole lies on the layer it begins at, seen from either side', () => {
+  const hole = { ...L('F.Cu-In1.Cu', 'drill', 'none'), span: ['F.Cu', 'In1.Cu'] };
+  const ids = (side) => paintOrder(sortLayers([...LAYERS, hole]), side).map((l) => l.id);
+  const over = (side, a, b) => ids(side).indexOf(a) > ids(side).indexOf(b);
+  assert.ok(over('top', hole.id, 'F.Cu') && over('bottom', hole.id, 'In1.Cu'));
+  assert.ok(over('bottom', 'B.Cu', hole.id)); // the bottom copper covers it
+  assert.equal(new Set(ids('bottom')).size, LAYERS.length + 1);
+  assert.equal(ids('bottom').at(-1), 'PTH');
+});
+
 test('board: opaque layers hide what is under them; the more coppers in an X-ray, the thinner each', () => {
   const cu = L('F.Cu', 'copper', 'top');
   assert.equal(layerAlpha(cu, 'opaque', 6), 1);
@@ -895,11 +905,21 @@ test('layout: under a point first the traces, behind planes too, then planes; cl
   const on = { 'F.Cu': [plane('GND')], 'In1.Cu': [plane('GND'), track('RUN', 0)], 'B.Cu': [plane('+3V3'), track('NEXT', 0.3)] };
   const copper = { layer: async (l) => ({ items: on[l.id] }) };
   const [F, I, B] = CU;
-  const ids = async (o) => (await boardHits({ copper, found: null, side: 'head', layers: [F, I, B], world: [5, 0], kicad: [5, 0], slack: 0.25, ...o })).map((h) => h.id);
+  const ids = async (o) => (await boardHits({ copper, found: null, side: 'head', layers: [F, I, B], through: true, world: [5, 0], kicad: [5, 0], slack: 0.25, ...o })).map((h) => h.id);
   assert.deepEqual(await ids(), ['RUN', 'NEXT', 'GND', '+3V3']); // looked through: right under the point, beside it, planes
   assert.deepEqual(await ids({ world: [5, 0.3] }), ['NEXT', 'RUN', 'GND', '+3V3']);
-  assert.deepEqual(await ids({ layers: [F], below: [I, B] }), ['GND', 'RUN', 'NEXT', '+3V3']); // the board as it is: its plane first
-  assert.deepEqual(await ids({ layers: [F], below: [I, B], selected: 'RUN' }), ['RUN', 'GND', 'NEXT', '+3V3']); // drawn over it
+  const seen = { through: false };
+  assert.deepEqual(await ids({ ...seen, layers: [F], below: [I, B] }), ['GND', 'RUN', 'NEXT', '+3V3']); // the board as it is: its plane first, then layer by layer
+  assert.deepEqual(await ids({ ...seen, layers: [F], below: [I, B], selected: 'RUN' }), ['RUN', 'GND', 'NEXT', '+3V3']); // drawn over it
+  assert.deepEqual(await ids(seen), ['GND', 'RUN', 'NEXT', '+3V3']); // opaque layers: the same
+  assert.deepEqual(await ids({ ...seen, layers: [B, I, F] }), ['NEXT', '+3V3', 'RUN', 'GND']); // from below: beside the track on the near layer, but on its plane
+  on['F.Cu'] = [];
+  assert.equal(await boardHit({ copper, found: null, side: 'head', layers: [F], below: [I, B], world: [5, 0], kicad: [5, 0] }), null);
+  assert.deepEqual(await ids(seen), ['RUN', 'GND', 'NEXT', '+3V3']); // no copper in front there: one sees the next layer
+  // one over the other: what only base has lies under head's plane
+  const both = { layer: async (l, side) => ({ items: side === 'base' ? [plane('GND'), track('GONE', 0)] : [plane('GND')] }) };
+  const hits2 = await boardHits({ copper: both, found: null, side: ['head', 'base'], layers: [F], world: [5, 0], kicad: [5, 0] });
+  assert.deepEqual(hits2.map((h) => [h.id, h.side]), [['GONE', 'base'], ['GND', 'head']]);
   assert.deepEqual(await ids({ at: (l) => (l === I ? [5, 3] : [5, 0]) }), ['NEXT', 'GND', '+3V3']); // aslant: another point on each layer
   // clicks
   let t = 0;
@@ -920,10 +940,18 @@ test('layout: under a point first the traces, behind planes too, then planes; cl
   assert.equal(next(hits, spot(50, 50, [5, 5]), '').id, 'GND');
   assert.equal(next(hits, spot(50, 50, [5, 8.7]), 'net:GND').id, 'RUN');
   assert.equal(next(hits, spot(50, 87, [5, 5]), 'net:RUN').id, '+3V3');
+  // nothing to see there: nothing first, then what lies below
+  const under = [{ kind: 'net', id: 'RUN', hidden: true }];
+  assert.equal(next(under, spot(200, 0, [90, 0]), ''), null);
+  assert.equal(next(under, spot(200, 0, [90, 0]), '').id, 'RUN');
+  assert.equal(next(under, spot(200, 0, [90, 0]), 'net:RUN'), null);
+  assert.equal(next(hits, spot(50, 50, [5, 5]), '').id, 'GND');
   next.reset(); // zoomed there
   assert.equal(next(hits, spot(50, 87, [5, 5]), 'net:+3V3').id, 'GND');
   assert.equal(next([], { x: 0, y: 0, at: [0, 0], near: 0.3, view: 'a', t }, ''), null);
-  assert.equal(hitText({ kind: 'net', id: 'GND', item: plane('GND'), layer: F }, null, 'head', 2), 'Zone · net GND · F.Cu · 2 more below');
+  const run = { kind: 'net', id: 'RUN', item: track('RUN', 0), layer: I };
+  assert.equal(hitText({ kind: 'net', id: 'GND', item: plane('GND'), layer: F }, null, 'head', run), 'Zone · net GND · F.Cu · click again for net RUN');
+  assert.equal(hitText(run, null, 'head', { kind: 'net', id: 'GND' }), 'Track · net RUN · In1.Cu · 0.2 mm');
 });
 
 test('found: a click on the board or on a sheet', async () => {

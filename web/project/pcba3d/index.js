@@ -190,6 +190,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     h('div', { class: 'kp3d-legend xray', role: 'status' }), h('div', { class: 'kp3d-legend net' }), progress, boardNote);
   const xrayLegend = stage.querySelector('.kp3d-legend.xray');
   const netLegend = stage.querySelector('.kp3d-legend.net');
+  const whose = h('em', {});   // one over the other: whose copper that is
   const tip = h('div', { class: 'kp3d-tip', hidden: true });
 
   // The active chips filter the list AND decide which parts get a marker / tint, so the default is
@@ -554,10 +555,15 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   /** The layers the net is on, in the versions on show. */
   function xrayText() {
     const seen = boardState.xray;
+    whose.textContent = view.overlaid && view.lines ? `Copper of ${view.lines.head ? 'head' : 'base'}.` : '';
     root.dataset.xray = seen ? '1' : '0';
     xrayLegend.dataset.net = seen ? net.id : '';
     if (!seen) { xrayLegend.replaceChildren(); return; }
-    const on = view.shown.map((k) => seen[k]).filter(Boolean);
+    // one over the other, head's copper is drawn: base's only where head has none of the net
+    const drawn = view.overlaid ? [seen.head ? 'head' : 'base'] : view.shown;
+    const on = drawn.map((k) => seen[k]).filter(Boolean);
+    const names = (s) => s.layers.map((l) => `${l.id}${l.only ? ' (vias only)' : ''}`).join(', ');
+    const other = view.overlaid && seen.head && seen.base ? names(seen.base) : '';
     const layers = new Map();
     for (const l of on.flatMap((s) => s.layers)) layers.set(l.id, { ...l, only: layers.has(l.id) ? layers.get(l.id).only && l.only : l.only });
     const key = (color, ...text) => { const s = h('span', { class: 'kp3d-swatch' }); s.style.background = color; return h('span', {}, s, ...text); };
@@ -566,7 +572,8 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       e.dataset.layer = l.id;
       return e;
     }), on.some((s) => s.holes) ? key(BARREL_CSS, 'plated holes') : '',
-    on.some((s) => s.even) ? h('em', {}, 'Layers evenly spaced: the board file has no stackup.') : '');
+    view.overlaid && seen[drawn[0]] ? h('em', {}, `Copper of ${drawn[0]}.${other && other !== names(seen.head) ? ` In base: ${other}.` : ''}`) : '',
+    on.some((s) => s.even) ? h('em', {}, 'Layers evenly spaced: the board file does not say how thick they are.') : '');
   }
 
   /* ── API ── */
@@ -580,6 +587,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       root.dataset.mode = mode;
       for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       view.setMode(mode);
+      xrayText();
     },
     /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
     focus(ref, { frame = true } = {}) {
@@ -617,7 +625,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
         const s = h('span', { class: `kp3d-swatch${more}` });
         s.style.setProperty('--key', c);
         return h('span', {}, s, text);
-      }));
+      }), whose);
       xrayRun++;   // of another net
       view.setNet(net);
       updateXray();

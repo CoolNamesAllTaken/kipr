@@ -251,10 +251,18 @@ export function createLayoutView(project, container, ctx) {
     layerNoteEl.textContent = t || '';
   }
 
-  /** Diff in Real: say so when nothing on this side differs. */
+  /** Diff in Real: what differs on this side and can't be seen in the picture, or that nothing does. */
   function sideNote() {
-    if (mode !== 'diff' || changedLayers().length) return null;
-    return `The ${face} is identical in base and head: the diff shows no changes.`;
+    if (mode !== 'diff') return null;
+    const { drawn, undrawn } = changedLayers();
+    const some = (list) => `${list.slice(0, 6).join(', ')}${list.length > 6 ? ` and ${list.length - 6} more` : ''}`;
+    if (undrawn.length) return `Changed on the ${face}, without a drawing to compare: ${some(undrawn.map((l) => l.id))}.`;
+    if (drawn.length) return null;
+    // a part's value, or whether it is fitted, is in no drawing
+    const parts = [...new Set(allChanges.filter((c) => c.kind === 'footprint' && !c.minor && faceOf(c.layer) === face && typeof c.ref === 'string').map((c) => c.ref))];
+    const elsewhere = [...layers].reverse().filter((l) => l.status && l.status !== 'unchanged' && isPhysical(l)).map((l) => l.id);
+    return [parts.length ? `The ${face} is drawn the same in base and head. Changed parts: ${some(parts)}.` : `The ${face} is identical in base and head: the diff shows no changes.`,
+      elsewhere.length ? `Changed elsewhere: ${some(elsewhere)}.` : ''].filter(Boolean).join(' ');
   }
 
   // --- layer panel
@@ -282,7 +290,7 @@ export function createLayoutView(project, container, ctx) {
       sw.style.background = cssColor(layerColor(l));
       ul.append(el('li', { class: 'layer-row', dataset: { layer: l.id } },
         cb, sw,
-        el('button', { class: 'layer-name', title: 'Show only this layer (↑ / ↓ or [ / ] step); click again for the ticked layers', onclick: () => { if (solo && focus === l) showTicked(); else selectLayer(l); } }, l.id),
+        el('button', { class: 'layer-name', title: `${l.id}: show only this layer (↑ / ↓ or [ / ] step); click again for the ticked layers`, onclick: () => { if (solo && focus === l) showTicked(); else selectLayer(l); } }, l.span ? [`${l.span[0]}-`, el('wbr'), l.span[1]] : l.id),
         badge('status', l.status)));
     }
     layerPanel.append(ul, el('p', { class: 'hint' }, 'Tick the layers to show. Click a name to show only that layer (↑ / ↓ or [ / ] step), again for the ticked layers.'));
@@ -324,7 +332,16 @@ export function createLayoutView(project, container, ctx) {
     const f = faceLayers(layers, face);
     return [f.outline, f.copper, f.mask, f.silk, SHOW.paste.get() ? f.paste : null, ...f.drills].filter(Boolean);
   }
-  const changedLayers = () => sideLayers().filter((l) => l.status && l.status !== 'unchanged');
+  /** Everything of this side that differs, whether it is switched on or not: its layers, the solder paste, the holes
+   * through the board and the blind ones that begin here. {drawn, undrawn}: `undrawn` has no file to compare. */
+  function changedLayers() {
+    const f = faceLayers(layers, face);
+    const outer = f.copper?.id;
+    const all = [f.outline, f.copper, f.mask, f.silk, f.paste, ...layers.filter((l) => l.kind === 'drill' && (!l.span || l.span.includes(outer)))];
+    const changed = all.filter((l) => l?.status && l.status !== 'unchanged');
+    const has = (l) => ['base', 'head'].some((s) => (useGl ? gerberOf(l, s) : svgOf(l, s)));
+    return { drawn: changed.filter(has), undrawn: changed.filter((l) => !has(l)) };
+  }
 
   function memo(key, make) {
     if (!cache.has(key)) {
@@ -421,7 +438,7 @@ export function createLayoutView(project, container, ctx) {
     let content;
     // Diff: in Layers of one layer, in Real of every layer that differs on this side
     const layer = view === 'real' ? faceLayers(layers, face).copper : focus || pickDiffLayer(layers, face);
-    const changed = view === 'real' ? changedLayers() : [];
+    const changed = view === 'real' ? changedLayers().drawn : [];
     const compared = changed.length ? changed : [layer].filter(Boolean);
     if (m === 'diff') {
       const [under, ...diffs] = await Promise.all([makeSide(sides.head ? 'head' : 'base', false, false), ...compared.map((l) => diffContent(l, changed.length > 0))]);
@@ -470,7 +487,7 @@ export function createLayoutView(project, container, ctx) {
     const regions = diffShown.flatMap((d) => diffRegions.get(d.content).map((q) => ({ ...q, id: d.layer.id })));
     const what = view === 'real' ? face : diffShown[0].layer.id;
     legendBox.querySelector('.diff-count')?.remove();
-    legendBox.append(el('span', { class: 'muted diff-count' }, `${what}: ${regions.length} changed area${regions.length === 1 ? '' : 's'}`));
+    legendBox.append(el('span', { class: 'muted diff-count' }, `${what}: ${regions.length} changed area${regions.length === 1 ? '' : 's'}${view === 'real' && regions.length ? ` on ${[...new Set(regions.map((q) => q.id))].join(', ')}` : ''}`));
     if (!changeItems.length) {
       changes.set(regions.map((q, i) => ({ title: `${q.id} change ${i + 1}`, detail: `${q.w.toFixed(2)} × ${q.h.toFixed(2)} mm`, kind: 'visual', box: q })));
       stage.setMarks(regions.map((q) => ({ box: q })));
@@ -641,24 +658,21 @@ export function createLayoutView(project, container, ctx) {
   }
   const stopSelection = onSelection(() => { applySelection(); });
 
-  /** What is under a point of a pane, first what a click there means: {side, hits} (boardHits), a part's body before all
-   * else where parts are on the board; null: nothing. `deep`: also what lies under it. */
+  /** What is under a point of a pane, first what a click there means (boardHits), a part's body before all else where
+   * parts are on the board. `deep`: also what one doesn't see there. */
   async function hitsAt(e, deep = true) {
     const pane = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;
-    const tries = pane === 'base' || pane === 'head' ? [pane] : ['head', 'base'];
+    const over = pane === 'base' || pane === 'head' ? [pane] : ['head', 'base']; // Diff, Onion skin: both in one picture
     const one = view === 'layers' && (solo || mode === 'diff') ? focus : null;
     const front = (one ? [one] : view === 'real' ? [faceLayers(layers, face).copper] : shownCopper()).filter((l) => l?.kind === 'copper');
     const below = deep || net ? paintOrder(copper.layers, face).reverse().filter((l) => !front.includes(l) && (view === 'real' || layerVisible.get(l.id))) : [];
     const near = view === 'real' ? [face] : one?.side === 'top' || one?.side === 'bottom' ? [one.side] : [face, face === 'top' ? 'bottom' : 'top'];
-    for (const side of tries) {
-      const id = bodies() && mode !== 'diff' ? picture.at(side, face, e.x, e.y) : null;
-      const hits = await boardHits({ copper, found, side, layers: front, below, world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y), slack: 3 * stage.stage.mmPerPx(), faces: near, selected: net ? plainName(net.id) : null });
-      if (destroyed) return null;
-      const body = id && { kind: 'part', id, box: found.parts.get(id)?.sides[side]?.boards[0]?.box };
-      const list = [...(body ? [body] : []), ...hits.filter((h) => !body || h.kind !== 'part' || h.id !== id)];
-      if (list.length) return { side, hits: list.map((h) => (h.kind === 'net' ? { ...h, id: netId(found, h.id) } : h)) };
-    }
-    return null;
+    const hits = await boardHits({ copper, found, side: over, layers: front, below, through: view === 'layers' && look === 'xray' && !one, world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y),
+      slack: 3 * stage.stage.mmPerPx(), faces: near, selected: net ? plainName(net.id) : null });
+    if (destroyed) return [];
+    const bodyOf = (s) => { const id = bodies() && mode !== 'diff' ? picture.at(s, face, e.x, e.y) : null; return id && { kind: 'part', id, side: s, box: found.parts.get(id)?.sides[s]?.boards[0]?.box }; };
+    const body = over.map(bodyOf).find(Boolean);
+    return [...(body ? [body] : []), ...hits.filter((h) => !body || h.kind !== 'part' || h.id !== body.id)].map((h) => (h.kind === 'net' ? { ...h, id: netId(found, h.id) } : h));
   }
 
   /** A click on the board: the net of the copper there, or the part; on the same spot again: what lies below that. */
@@ -667,9 +681,9 @@ export function createLayoutView(project, container, ctx) {
   async function pickAt(e) {
     if (!found || stage.measuring) return;
     const t = performance.now();
-    const at = await hitsAt(e);
+    const hits = await hitsAt(e);
     if (destroyed) return;
-    const hit = through(at?.hits || [], { x: e.event.clientX, y: e.event.clientY, at: [e.x, e.y], near: 4 * stage.stage.mmPerPx(), t, view: [e.pane, view, face, look, mode].join() }, selectionKey());
+    const hit = through(hits, { x: e.event.clientX, y: e.event.clientY, at: [e.x, e.y], near: 4 * stage.stage.mmPerPx(), t, view: [e.pane, view, face, look, mode].join() }, selectionKey());
     select(hit && { kind: hit.kind, id: hit.id }, { bring: false });
   }
 
@@ -686,8 +700,8 @@ export function createLayoutView(project, container, ctx) {
       for (let at = null; at !== hover && hover && !destroyed;) {
         at = hover;
         await new Promise((r) => { requestAnimationFrame(r); });
-        const found1 = stage.measuring ? null : await hitsAt(at, false).catch(() => null);
-        if (hover && !destroyed) showHover(at, found1 && { ...found1.hits[0], side: found1.side, below: found1.hits.length - 1 });
+        const hits = stage.measuring ? [] : await hitsAt(at, false).catch(() => []);
+        if (hover && !destroyed) showHover(at, hits.length && !hits[0].hidden ? { ...hits[0], next: hits[1] } : null);
       }
     } finally { looking = false; }
   }
@@ -696,7 +710,7 @@ export function createLayoutView(project, container, ctx) {
     stageWrap.classList.toggle('over-item', !!hit);
     tip.hidden = !hit;
     if (!hit) return;
-    tip.textContent = hitText(hit, hit.kind === 'part' ? found.parts.get(hit.id) : null, hit.side, hit.below);
+    tip.textContent = hitText(hit, hit.kind === 'part' ? found.parts.get(hit.id) : null, hit.side, hit.next);
     const x = stage.stage.panes[e.pane].el.offsetLeft + e.px;
     tip.style.setProperty('--x', `${Math.max(0, Math.min(x + 14, stageWrap.clientWidth - tip.offsetWidth - 4))}px`);
     tip.style.setProperty('--y', `${e.py + 18 + tip.offsetHeight > stageWrap.clientHeight ? e.py - 8 - tip.offsetHeight : e.py + 18}px`);

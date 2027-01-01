@@ -396,10 +396,11 @@ class ProjectReview:
             if has:
                 layers.append(entry(lid, "drill", "none",
                                     lambda sn, _l=lid: (files.get(sn) or {}).get("drill", {}).get(_l)))
-        for lid in sorted(spans["base"] | spans["head"], key=lambda k: [order.index(x) for x in k.split("-")]):
+        pairs = stack.spans([x for x in order if x.endswith(".Cu")])
+        for lid in [k for k in pairs if k in spans["base"] | spans["head"]]:
             # blind and buried vias: a file for each pair of layers
             e = entry(lid, "drill", "none", lambda sn, _l=lid: (files.get(sn) or {}).get("drill", {}).get(_l))
-            layers.append({**e, "span": lid.split("-")})
+            layers.append({**e, "span": pairs[lid]})
         gbrjob = {sn: (files.get(sn) or {}).get("gbrjob") for sn in SIDES}
         pos = {sn: (files.get(sn) or {}).get("pos") for sn in SIDES}
         return {"board": board, "layers": layers, "gbrjob": gbrjob, "pos": pos, "changes": changes,

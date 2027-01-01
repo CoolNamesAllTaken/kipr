@@ -87,54 +87,71 @@ export function netNote(name, net, paint, { layer = null, version = 'both' } = {
 }
 
 /**
- * Everything under a point of the board, first what a click there means: [{kind: 'net', id, item, layer} |
- * {kind: 'part', id, box}], each net and part once. Pads, vias and tracks come before the parts whose outline is there,
- * and those before the zones (a plane lies under every part and over most tracks); right under the point before beside it.
- *   copper    createCopper(); found: found.js; side: 'base' | 'head'
- *   layers    the copper layers one can see, nearest first; below: those under them, which come after everything else
+ * Everything under a point of the board, first what a click there means: [{kind: 'net', id, item, layer, side, hidden} |
+ * {kind: 'part', id, box, side}], each net and part once. `hidden`: of a layer one doesn't see (`below`).
+ *   As one sees the board: what lies on top, then layer by layer down; on a layer its pads, vias and tracks before its
+ *   zone, and the parts whose outline is there before the first zone (a plane lies under every part).
+ *   `through` (X-ray): the pads, vias and tracks of all layers, then the parts, then the zones.
+ * Right under the point comes before beside it.
+ *   copper    createCopper(); found: found.js; side: 'base' | 'head', or both where they lie over each other, [front, back]
+ *   layers    the copper layers in the picture, nearest first; below: those under them, which one doesn't see
  *   world     the point in the gerbers' frame, kicad: in KiCad mm; at(layer): the point on that layer, when one looks at
  *             the board aslant; faces: the board sides whose parts count, the nearer one first
  *   selected  the id of the selected net: its lines are drawn over all others, so they are what is there
  */
-export async function boardHits({ copper, found, side, layers, below = [], world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null }) {
-  const nets = async (among) => {
-    const all = [];
-    for (const [i, l] of among.entries()) {
+export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null }) {
+  const sides = [side].flat();
+  const exact = (a, b) => (a.d > 0) - (b.d > 0) || (a.d > 0 ? a.d - b.d : 0);
+  /** [{things, zones}] of each layer. */
+  const nets = async (among, hidden = false) => {
+    const out = [];
+    for (const l of among) {
       const [x, y] = at ? at(l) || [NaN, NaN] : world;
-      for (const { item, d } of hitsCopper((await copper.layer(l, side)).items, x, y, slack)) all.push({ kind: 'net', id: item.net, item, layer: l, d, i });
+      const all = [];
+      for (const s of sides) for (const { item, d } of hitsCopper((await copper.layer(l, s)).items, x, y, slack)) all.push({ kind: 'net', id: item.net, item, layer: l, side: s, hidden, d });
+      out.push({ things: all.filter((h) => h.item.kind !== 'zone').sort(exact), zones: all.filter((h) => h.item.kind === 'zone') });
     }
-    const zone = (h) => h.item.kind === 'zone';
-    return { things: all.filter((h) => !zone(h)).sort((a, b) => (a.d > 0) - (b.d > 0) || (a.d > 0 ? a.d - b.d : 0) || a.i - b.i), zones: all.filter(zone) };
+    return out;
   };
   const parts = [];
-  for (const p of found?.parts.values() || []) {
-    const boards = p.sides[side]?.boards || [];
-    for (const b of boards) {
-      const depth = faces.indexOf(b.side);
-      if (!b.box || depth < 0) continue;
-      const { x, y, w, h } = b.box;
-      if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
-      // the nearer, then the smaller part; of a reference used more than once the copy that is there, not all of them
-      parts.push({ kind: 'part', id: p.id, box: b.box, depth, area: w * h, copies: boards.length });
+  for (const s of sides) {
+    for (const p of found?.parts.values() || []) {
+      const boards = p.sides[s]?.boards || [];
+      for (const b of boards) {
+        const depth = faces.indexOf(b.side);
+        if (!b.box || depth < 0) continue;
+        const { x, y, w, h } = b.box;
+        if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
+        // the nearer, then the smaller part; of a reference used more than once the copy that is there, not all of them
+        parts.push({ kind: 'part', id: p.id, box: b.box, side: s, depth, area: w * h, copies: boards.length });
+      }
     }
   }
   parts.sort((a, b) => a.depth - b.depth || a.area - b.area || a.copies - b.copies);
-  const [near, far] = [await nets(layers), await nets(below)];
-  const own = [...near.things, ...far.things].filter((h) => h.id === selected);
+  const [near, far] = [await nets(layers), await nets(below, true)];
+  const all = (list, k) => list.flatMap((l) => l[k]);
+  const own = [...all(near, 'things'), ...all(far, 'things')].filter((h) => h.id === selected).map((h) => ({ ...h, hidden: false }));
+  const order = [];
+  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...parts, ...all([...near, ...far], 'zones'));
+  else {
+    const k = near.findIndex((l) => l.zones.length);
+    const open = k < 0 ? near : near.slice(0, k); // no zone yet: one sees down to the next layer
+    order.push(...all(open, 'things'), ...(k < 0 ? [] : near[k].things), ...parts, ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]));
+  }
   const seen = new Set();
-  return [...own, ...near.things, ...parts, ...near.zones, ...far.things, ...far.zones]
-    .filter((h) => { const k = `${h.kind}:${h.id}`; return !seen.has(k) && seen.add(k); })
-    .map((h) => (h.kind === 'part' ? { kind: h.kind, id: h.id, box: h.box } : { kind: h.kind, id: h.id, item: h.item, layer: h.layer }));
+  return [...own, ...order]
+    .filter((h) => { const key = `${h.kind}:${h.id}`; return !seen.has(key) && seen.add(key); })
+    .map((h) => (h.kind === 'part' ? { kind: h.kind, id: h.id, box: h.box, side: h.side } : { kind: h.kind, id: h.id, item: h.item, layer: h.layer, side: h.side, ...(h.hidden ? { hidden: true } : {}) }));
 }
 
 /** What a click on a point of the board means: the first of boardHits(), or null. */
-export async function boardHit(o) { return (await boardHits(o))[0] || null; }
+export async function boardHit(o) { const [h] = await boardHits(o); return h && !h.hidden ? h : null; }
 
 const AGAIN_PX = 4;
 const DOUBLE_MS = 350; // the second half of a double click is no second click
 /**
  * Clicks that go down through the board: next(hits, spot, selected) is the hit a click takes: the first, and on the same
- * spot again the one below the last. A spot is {x, y: window px, at: [x, y], near: mm of the board, view, t}. The same
+ * spot again the one below the last. Where there is nothing to see, the first click takes nothing (null). A spot is {x, y: window px, at: [x, y], near: mm of the board, view, t}. The same
  * one: the pointer has not moved, or it is on the same place of the board (the first click opens the selection bar, which
  * moves the picture under the pointer). `view`: anything that names the picture; `t`: when it was clicked, ms (not when
  * its hits were there: the first look at a layer takes a while). `selected`: 'net:GND', what is selected now (picked
@@ -148,7 +165,7 @@ export function clickThrough() {
       && (Math.hypot(x - last.x, y - last.y) <= AGAIN_PX || Math.hypot(at[0] - last.at[0], at[1] - last.at[1]) <= near);
     if (same && t - last.t <= DOUBLE_MS) last.t = t;
     else if (same && last.hits.length) last = { ...last, x, y, t, i: (last.i + 1) % last.hits.length };
-    else last = { x, y, at, view, t, hits, i: 0 };
+    else last = { x, y, at, view, t, hits: hits[0]?.hidden ? [null, ...hits] : hits, i: 0 };
     return last.hits[last.i] || null;
   };
   next.reset = () => { last = null; };
@@ -156,10 +173,10 @@ export function clickThrough() {
 }
 
 /** What a boardHit() is, in one line: "Pad U3.7 · net /SCL", "Track · net GND · In1.Cu · 0.25 mm", "Part R5 · 10k".
- * `below`: how many more there are, which another click goes on to. */
-export function hitText(hit, entry = null, side = 'head', below = 0) {
+ * `next`: the hit another click goes on to; named where the first one may hide what was meant, a zone or a part. */
+export function hitText(hit, entry = null, side = 'head', next = null) {
   if (!hit) return '';
-  const more = below ? `${below} more below` : null;
+  const more = next && (hit.kind === 'part' || hit.item.kind === 'zone') ? `click again for ${next.kind} ${next.kind === 'net' ? plainName(next.id) : next.id}` : null;
   if (hit.kind === 'part') return [`Part ${hit.id}`, entry?.sides[side]?.value, more].filter(Boolean).join(' · ');
   const { item, layer } = hit;
   const what = { pad: `Pad ${[item.ref, item.pin].filter(Boolean).join('.')}`.trim(), via: 'Via', track: 'Track', zone: 'Zone' }[item.kind];

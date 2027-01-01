@@ -103,11 +103,18 @@ export function sortLayers(layers) {
 }
 
 /** Paint order seen from a side of the board: from below the stack turns over, the bottom's layers come last.
- * `layers` as sortLayers() gives them; outline and drills stay on top. */
+ * `layers` as sortLayers() gives them; outline and through holes stay on top. Blind and buried holes (`span`) lie on
+ * the layer they begin at, seen from this side: what is over that one covers them. */
 export function paintOrder(layers, side) {
-  if (side !== 'bottom') return [...layers];
   const stack = (l) => ['top', 'inner', 'bottom'].includes(l.side);
-  return [...layers.filter(stack).reverse(), ...layers.filter((l) => !stack(l))];
+  const out = side === 'bottom' ? [...layers.filter(stack).reverse(), ...layers.filter((l) => !stack(l))] : [...layers];
+  for (const l of layers.filter((x) => x.span)) {
+    const at = out.findIndex((x) => x.id === l.span[side === 'bottom' ? 1 : 0]);
+    if (at < 0) continue;
+    out.splice(out.indexOf(l), 1);
+    out.splice(out.findIndex((x) => x.id === l.span[side === 'bottom' ? 1 : 0]) + 1, 0, l);
+  }
+  return out;
 }
 
 /** Layers that become part of the board, not drawings about it (fab, courtyard, comments, adhesive, User.N). */

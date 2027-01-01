@@ -291,11 +291,12 @@ function distanceTo(it, x, y) {
 
 const HIT_ORDER = { pad: 0, via: 0, track: 1, zone: 2 };
 /** The objects with a net under a point, [{item, d}], `d` how far beside it (up to `slack`): what is right there
- * first (a pad or via, a track, a zone), then the nearest beside it. A zone counts only right there. */
+ * first (a pad or via, a track, a zone), then the nearest beside it. Only vias and tracks are thin enough to be missed:
+ * beside a pad is the part it belongs to. */
 export function hitsCopper(items, x, y, slack = 0) {
   const out = [];
   for (const it of items) {
-    const b = it.box; const s = it.kind === 'zone' ? 0 : slack;
+    const b = it.box; const s = it.kind === 'zone' || it.kind === 'pad' ? 0 : slack;
     if (!it.net || x < b[0] - s || x > b[2] + s || y < b[1] - s || y > b[3] + s) continue;
     const d = it.kind === 'zone' ? (inPolygon(it.pts, x, y) ? 0 : Infinity) : distanceTo(it, x, y);
     if (d <= s) out.push({ item: it, d });

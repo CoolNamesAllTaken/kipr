@@ -305,6 +305,7 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .layer-row { display: flex; align-items: center; gap: 5px; padding: 1px 2px; border-radius: 4px; }
 .layer-row.focus { background: var(--accent-soft); }
 .layer-name { flex: 1; min-width: 0; text-align: left; font: inherit; font-size: 12.5px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name:has(wbr) { white-space: normal; line-height: 1.2; } /* F.Cu-In1.Cu: in two lines rather than cut off */
 .layer-name:hover { text-decoration: underline; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; background: #888; display: inline-block; flex: none; }
 

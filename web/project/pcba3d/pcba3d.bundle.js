@@ -48410,6 +48410,7 @@ void main() {
     );
     const xrayLegend = stage.querySelector(".kp3d-legend.xray");
     const netLegend = stage.querySelector(".kp3d-legend.net");
+    const whose = h("em", {});
     const tip = h("div", { class: "kp3d-tip", hidden: true });
     const DEFAULT_CHIPS = ["added", "removed", "changed"];
     const filters = new Set(options.chips || DEFAULT_CHIPS);
@@ -48790,13 +48791,17 @@ void main() {
     }
     function xrayText() {
       const seen = boardState.xray;
+      whose.textContent = view.overlaid && view.lines ? `Copper of ${view.lines.head ? "head" : "base"}.` : "";
       root.dataset.xray = seen ? "1" : "0";
       xrayLegend.dataset.net = seen ? net.id : "";
       if (!seen) {
         xrayLegend.replaceChildren();
         return;
       }
-      const on = view.shown.map((k) => seen[k]).filter(Boolean);
+      const drawn = view.overlaid ? [seen.head ? "head" : "base"] : view.shown;
+      const on = drawn.map((k) => seen[k]).filter(Boolean);
+      const names = (s) => s.layers.map((l) => `${l.id}${l.only ? " (vias only)" : ""}`).join(", ");
+      const other = view.overlaid && seen.head && seen.base ? names(seen.base) : "";
       const layers2 = /* @__PURE__ */ new Map();
       for (const l of on.flatMap((s) => s.layers)) layers2.set(l.id, { ...l, only: layers2.has(l.id) ? layers2.get(l.id).only && l.only : l.only });
       const key = (color, ...text) => {
@@ -48811,7 +48816,8 @@ void main() {
           return e;
         }),
         on.some((s) => s.holes) ? key(BARREL_CSS, "plated holes") : "",
-        on.some((s) => s.even) ? h("em", {}, "Layers evenly spaced: the board file has no stackup.") : ""
+        view.overlaid && seen[drawn[0]] ? h("em", {}, `Copper of ${drawn[0]}.${other && other !== names(seen.head) ? ` In base: ${other}.` : ""}`) : "",
+        on.some((s) => s.even) ? h("em", {}, "Layers evenly spaced: the board file does not say how thick they are.") : ""
       );
     }
     const api = {
@@ -48824,6 +48830,7 @@ void main() {
         root.dataset.mode = mode;
         for (const b of modeButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
         view.setMode(mode);
+        xrayText();
       },
       /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
       focus(ref, { frame = true } = {}) {
@@ -48867,7 +48874,7 @@ void main() {
           const s = h("span", { class: `kp3d-swatch${more}` });
           s.style.setProperty("--key", c);
           return h("span", {}, s, text);
-        }));
+        }), whose);
         xrayRun++;
         view.setNet(net);
         updateXray();
