@@ -213,3 +213,10 @@ export function union(boxes) {
   const x1 = Math.max(...bs.map((b) => b.x + b.w)); const y1 = Math.max(...bs.map((b) => b.y + b.h));
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
+
+/** Where a layer differs, in mm, as the review has counted it (contract "Areas"): boxes, and how many there are. */
+export function areasOf(layer) {
+  const a = layer?.areas;
+  if (!a || typeof a !== 'object' || !Number.isInteger(a.count) || a.count < 0) return layer?.status === 'unchanged' ? { count: 0, boxes: [] } : null;
+  return { count: a.count, boxes: (Array.isArray(a.boxes) ? a.boxes : []).map(bbox).filter(Boolean) };
+}

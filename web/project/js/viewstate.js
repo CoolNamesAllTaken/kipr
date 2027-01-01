@@ -125,3 +125,15 @@ export function sheetNote(sheet, mode, { hasBase = true, hasHead = true, bothSid
   if (mode === 'diff' && sheet.status === 'unchanged') return 'This sheet is identical in base and head: the diff shows no changes.';
   return null;
 }
+
+/**
+ * What a diff says about how much differs: "top: 3 changed areas on F.Cu, F.Paste", "B.Cu: 2 zones refilled, no visible
+ * change". Never a zero: the change list beside it may have a change there that no drawing shows. `on`: [{id, count}]
+ * of the layers compared, `refills`: zones on them that were only filled again, `names`: say which layers.
+ */
+export function areasText(what, on, { refills = 0, names = false } = {}) {
+  const n = on.reduce((a, l) => a + l.count, 0);
+  const zones = refills ? `${refills} zone${refills === 1 ? '' : 's'} refilled, no visible change` : '';
+  if (!n) return zones ? `${what}: ${zones}` : '';
+  return [`${what}: ${n} changed area${n === 1 ? '' : 's'}${names ? ` on ${on.filter((l) => l.count).map((l) => l.id).join(', ')}` : ''}`, zones].filter(Boolean).join(' · ');
+}

@@ -89,11 +89,11 @@ export function tabsOfEntry(entry, { parts, bom }) {
 }
 
 const among = new WeakMap();
-/** The references the 3D view and the BOM have. */
+/** The references the 3D view has, and those the BOM lists as changed. */
 function partsIn(project) {
   if (!among.has(project)) {
     const refs = (rows, get) => new Set(arr(rows).filter(obj).flatMap(get).filter((r) => typeof r === 'string'));
-    among.set(project, { parts: refs(obj(project.pcba3d)?.components, (c) => [c.ref]), bom: refs(obj(project.bom)?.rows, (r) => arr(r.refs)) });
+    among.set(project, { parts: refs(obj(project.pcba3d)?.components, (c) => [c.ref]), bom: refs(obj(project.bom)?.rows, (r) => (r.status === 'unchanged' || r.minor ? [] : arr(r.refs))) });
   }
   return among.get(project);
 }
@@ -117,6 +117,7 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
   let active = false; // and whether it is what the views show (not after a part or net was picked)
   let at = 0; // which of its places
   let bring = false; // the view that applies it next also goes there
+  let auto = false; // a view has picked it when it first opened, not the reader
   let peek = null; // where a view opens that can't show the picked one
   let query = '';
   let hide = false; // reviewed ones
@@ -214,12 +215,13 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
   function tell() { for (const fn of [...listeners]) fn(); }
 
   /** Show an entry; picked again: its next place. `go: false`: in the view that is opening, whichever has it. */
-  function pick(e, { place = null, go: open = true } = {}) {
+  function pick(e, { place = null, go: open = true, byItself = false } = {}) {
     const again = active && e === current;
     const here = e.places[tab()] || [];
     at = place ?? (again && here.length > 1 ? (at + 1) % here.length : 0);
     current = e;
     active = true;
+    auto = byItself;
     bring = true;
     if (e.group) unfolded.add(e.group);
     if (selection()) select(null);
@@ -282,13 +284,15 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     /** Go there again, or in the view that opens next. */
     askBring() { bring = active; },
     get entry() { return active ? current : null; },
+    /** Whether the reader picked it: then every view goes to it, also one that was left somewhere else. */
+    get asked() { return active && !auto; },
     /** A view opens for the first time and nothing else is asked for: pick the first change it can show that is not
      * reviewed; when another one is picked already, the view only opens there (now().passive). */
     open(view) {
       const all = listed().filter((e) => tabsOf(e).includes(view));
       const e = all.find((x) => !done(x)) || all[0];
       if (!e || (active && tabsOf(current).includes(view))) return;
-      if (active) peek = e; else pick(e, { go: false });
+      if (active) peek = e; else pick(e, { go: false, byItself: true });
     },
     /** The view to see a change in, and that of the first one that is not reviewed. */
     tabOf: (e) => tabsOf(e).find((t) => t !== 'bom') || null,
@@ -307,7 +311,7 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     /** change= of a route; whether it names one of this project. `goThere`: false when the route says what to zoom to. */
     fromParams(params, goThere = true) {
       const e = params?.change ? data.items.find((x) => x.id === params.change) : null;
-      if (e && !(active && e === current)) { current = e; active = true; at = 0; bring = goThere; if (e.group) unfolded.add(e.group); render(); reveal(); tell(); }
+      if (e && !(active && e === current)) { current = e; active = true; auto = false; at = 0; bring = goThere; if (e.group) unfolded.add(e.group); render(); reveal(); tell(); }
       return !!e;
     },
     clear() { if (!active) return; active = false; render(); tell(); changed(); },

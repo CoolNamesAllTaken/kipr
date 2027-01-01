@@ -782,7 +782,23 @@ await part('views', async () => {
   await pick('Board side', 'top');
   await box('paste').uncheck().catch(() => {});
   await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
-  same(await areas(), 'top: 1 changed area on F.Paste', 'solder paste counts, though it is not ticked');
+  same(await areas(), 'top: 1 changed area on F.Paste · 1 zone refilled, no visible change', 'solder paste counts, though it is not ticked; a refill is named, not counted');
+  // the count is in mm: the same however far one is zoomed in or out, also where the view opens
+  await open(`${S}/layout/F.Cu-In1.Cu?mode=diff`);
+  const count = () => page.locator('.diff-count').textContent().catch(() => '');
+  const wide = await count();
+  await page.locator('.diff-count').click(); await settle(page);
+  const closer = (await zoomAt())[2];
+  same([wide, await count(), closer < 20], ['F.Cu-In1.Cu: 1 changed area', wide, true], 'a hole 0.1 mm smaller counts at the size of the board, and a click goes there');
+  await open(`${S}/layout/F.Cu-In1.Cu?mode=diff&z=150,100,0.5`);
+  same(await count(), wide, 'and when the view opens zoomed in somewhere else');
+  await open('#/p/planes/layout/B.Cu?mode=diff');
+  same([await count(), await page.locator('.layer-note').textContent()], ['B.Cu: 1 zone refilled, no visible change', 'Zones of B.Cu were filled again. No visible change.'], 'a layer that was only refilled: no zero beside the listed change');
+  await open(`${P}/schematic/root%2Fpower?mode=diff`);
+  const sheet = await soon(count, Boolean);
+  await open(`${P}/schematic/root%2Fpower?mode=diff&z=100,80,20`);
+  same(await soon(count, Boolean), sheet, `a sheet's count does not follow the zoom either: ${sheet}`);
+  await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
   await pick('Board side', 'bottom');
   same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Zones refilled, no visible change: B.Cu. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
   await open(`${S}/layout?view=real&side=top&mode=diff&show=parts,paste`);

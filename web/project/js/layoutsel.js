@@ -98,8 +98,13 @@ export function netNote(name, net, paint, { layer = null, version = 'both' } = {
  *   world     the point in the gerbers' frame, kicad: in KiCad mm; at(layer): the point on that layer, when one looks at
  *             the board aslant; faces: the board sides whose parts count, the nearer one first
  *   selected  the id of the selected net: its lines are drawn over all others, so they are what is there
+ *   outlined  whether one sees where the parts are (their pads and silkscreen, on the board as it is made): then a part
+ *             comes before the plane it stands on. Among layers it is not drawn, and comes after what is
+ *   body      {id, side, box}: the part whose 3D model is drawn there, over all the copper
+ * A part that spans the board (a display, a battery) is under every click: it comes last, or, when its body is drawn, after the
+ * traces, vias and pads of the layer in the picture.
  */
-export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null }) {
+export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null, outlined = true, body = null }) {
   const sides = [side].flat();
   const exact = (a, b) => (a.d > 0) - (b.d > 0) || (a.d > 0 ? a.d - b.d : 0);
   /** [{things, zones}] of each layer. */
@@ -128,21 +133,42 @@ export async function boardHits({ copper, found, side, layers, below = [], throu
     }
   }
   parts.sort((a, b) => a.depth - b.depth || a.area - b.area || a.copies - b.copies);
+  const wide = WIDE * partsArea(found);
+  const small = parts.filter((p) => p.area <= wide);
+  const large = parts.filter((p) => p.area > wide);
+  const drawn = body ? [{ kind: 'part', ...body }] : [];
+  const over = body?.box && body.box.w * body.box.h > wide; // drawn, but one means what is under it
   const [near, far] = [await nets(layers), await nets(below, true)];
   const all = (list, k) => list.flatMap((l) => l[k]);
   const own = [...all(near, 'things'), ...all(far, 'things')].filter((h) => h.id === selected).map((h) => ({ ...h, hidden: false }));
   const order = [];
-  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...parts, ...all([...near, ...far], 'zones'));
+  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...(outlined ? small : []), ...all([...near, ...far], 'zones'), ...small, ...large);
   else {
     const k = near.findIndex((l) => l.zones.length);
     const open = k < 0 ? near : near.slice(0, k); // no zone yet: one sees down to the next layer
-    order.push(...all(open, 'things'), ...(k < 0 ? [] : near[k].things), ...parts, ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]));
+    const front = [...all(open, 'things'), ...(k < 0 ? [] : near[k].things)];
+    order.push(...(over ? [...front, ...drawn] : [...drawn, ...front]), ...(outlined ? small : []), ...(k < 0 ? [] : near[k].zones), ...small,
+      ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]), ...large);
   }
   const seen = new Set();
   return [...own, ...order]
     .filter((h) => { const key = `${h.kind}:${h.id}`; return !seen.has(key) && seen.add(key); })
     .map((h) => (h.kind === 'part' ? { kind: h.kind, id: h.id, box: h.box, side: h.side } : { kind: h.kind, id: h.id, item: h.item, layer: h.layer, side: h.side, ...(h.hidden ? { hidden: true } : {}) }));
 }
+
+const WIDE = 0.2; // a part this much of all that is covered with parts spans the board
+const areas = new WeakMap();
+/** The area (mm²) from the first to the last part: about the board. */
+function partsArea(found) {
+  if (!found) return Infinity;
+  if (!areas.has(found)) {
+    const boxes = [...found.parts.values()].flatMap((p) => Object.values(p.sides)).flatMap((s) => s?.boards || []).map((b) => b.box).filter(Boolean);
+    const span = (lo, size) => Math.max(...boxes.map((b) => b[lo] + b[size])) - Math.min(...boxes.map((b) => b[lo]));
+    areas.set(found, found.parts.size > FEW ? span('x', 'w') * span('y', 'h') : Infinity);
+  }
+  return areas.get(found);
+}
+const FEW = 7; // on a board with so few parts none is large beside the others
 
 /** What a click on a point of the board means: the first of boardHits(), or null. */
 export async function boardHit(o) { const [h] = await boardHits(o); return h && !h.hidden ? h : null; }

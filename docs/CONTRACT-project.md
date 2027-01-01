@@ -260,7 +260,10 @@ moved items with the same connections, minor differences.
     "side": "top",                      // top | bottom | inner | none
     "status": "modified",
     "semantic_changes": 5,              // number of `changes` that touch this layer
-    "refilled": true,                   // only when all of them are quiet refills (see Refills): modified, but nothing to see
+    "areas": {"count": 2, "boxes": [[x, y, w, h], …]},   // modified layers: where base and head draw something else (see
+                                        //   Areas); absent when that is not known
+    "refilled": true,                   // only when its zones were filled again and nothing else differs (see Refills):
+                                        //   modified, but nothing to see
     "base": {"gerber": "p/<slug>/pcb/base/F_Cu.gbr", "svg": "p/<slug>/pcb/base/F_Cu.svg"},
     "head": {"gerber": "…", "svg": "…"}, // drill layers: {"gerber": "…/PTH.drl", "svg": null}
     "extent_mm": [x, y, w, h]           // fab / user layers only: box of what the layer draws (both sides'
@@ -281,6 +284,10 @@ the rest in head order, then base-only layers), followed by
 falls back to "some semantic change touches this layer". Files that differ only in the order of
 their objects, aperture numbers or attributes count as unchanged (a regenerated panel): an unchanged copper layer can
 still name its nets and parts differently in base and head.
+
+**Areas.** `areas` is counted from the objects in the two files (`kipr/project/areas.py`), in mm, not from a picture: places
+closer together than 1.5 mm are one. So a hole 0.05 mm wider counts at any zoom. What draws the same does not count (a track
+in two pieces), nor do the zones of quiet refills. `boxes` has the first 200.
 
 **Depth.** `board.{base,head}.copper_z_mm` is where each copper layer is in the board: `[bottom, top]` in mm above the
 underside of the lowest copper, from the board's stackup (dielectrics with sublayers count whole, soldermask not at all).

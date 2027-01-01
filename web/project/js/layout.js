@@ -9,10 +9,10 @@ import { loadView2d, view2dNow, createKiprStage } from './stage2d.js';
 import { createModeBar, legend, boxesToggle } from './widgets.js';
 import { boxesShown, toggleBoxes } from './boxes.js';
 import { showCompare, compareSliders, setCompareSliders, preferredMode, setPreferredMode } from './compare.js';
-import { stepItem, layerNote, layoutView, layoutParams } from './viewstate.js';
+import { stepItem, layerNote, layoutView, layoutParams, areasText } from './viewstate.js';
 import {
   layerList, sortLayers, defaultOn, docExtent, frameBox, faceLayers, gerberOf, svgOf, boardRect, gerberOrigin,
-  layerColor, cssColor, layerAlpha, paintOrder, isPhysical, grow, union,
+  layerColor, cssColor, layerAlpha, paintOrder, isPhysical, grow, union, areasOf,
 } from './board.js';
 import { getRenderer, gerberUnavailableReason } from './gerber.js';
 import { onlyVersion, versionOf } from './version.js';
@@ -455,23 +455,36 @@ export function createLayoutView(project, container, ctx) {
     return true;
   }
 
-  // a diff's changed areas (KiCad boxes) from its first render: they don't follow the zoom, and a diff
-  // shown again keeps its tiles (no new render)
+  // Where the layers compared differ: as the review has counted it, in mm. An older review, or a layer it could not
+  // count: the changed areas of the diff's first render (boxes in KiCad mm; they don't follow the zoom from then on).
   const diffRegions = new WeakMap();
   function onRender(e) {
     if (destroyed || !e.info?.regions || diffRegions.has(e.content)) return;
-    diffRegions.set(e.content, e.info.regions.map((q) => stage.frame.box(q)));
+    const boxes = e.info.regions.map((q) => stage.frame.box(q));
+    diffRegions.set(e.content, { count: boxes.length, boxes });
     if (diffShown.some((d) => d.content === e.content)) showDiffRegions();
   }
+  let areaAt = -1; // the one gone to last
   function showDiffRegions() {
-    if (!diffShown.length || !diffShown.every((d) => diffRegions.has(d.content))) return;
-    const regions = diffShown.flatMap((d) => diffRegions.get(d.content).map((q) => ({ ...q, id: d.layer.id })));
-    const what = view === 'real' ? face : diffShown[0].layer.id;
+    const on = diffShown.map((d) => ({ id: d.layer.id, ...(areasOf(d.layer) || diffRegions.get(d.content)) }));
+    if (!on.length || on.some((l) => l.count === undefined)) return;
+    const ids = on.map((l) => l.id);
+    const face1 = faceLayers(layers, face).copper?.id;
+    const refills = allChanges.filter((c) => obj(c.refill)?.quiet === true && arr(c.layers).some((l) => ids.includes(l) || (view === 'real' && l === face1))).length;
+    const boxes = on.flatMap((l) => l.boxes);
+    const text = areasText(view === 'real' ? face : ids[0], on, { refills, names: view === 'real' });
     legendBox.querySelector('.diff-count')?.remove();
-    legendBox.append(el('span', { class: 'muted diff-count' }, `${what}: ${regions.length} changed area${regions.length === 1 ? '' : 's'}${view === 'real' && regions.length ? ` on ${[...new Set(regions.map((q) => q.id))].join(', ')}` : ''}`));
+    areaAt = -1;
+    if (text) {
+      legendBox.append(boxes.length ? el('button', { class: 'pick diff-count', title: 'Go to the next one', onclick: () => {
+        areaAt = (areaAt + 1) % boxes.length;
+        stage.zoomTo(grow(boxes[areaAt], Math.max(1, Math.max(boxes[areaAt].w, boxes[areaAt].h) * 0.4)));
+        stage.highlight(boxes[areaAt]);
+      } }, text) : el('span', { class: 'muted diff-count' }, text));
+    }
     if (!allChanges.length) { // the drawings are all that is known to differ
-      for (const d of diffShown) ctx.changes.setRegions('layout', d.layer.id, diffRegions.get(d.content));
-      stage.setMarks(regions.map((q) => ({ box: q })));
+      for (const l of on) ctx.changes.setRegions('layout', l.id, l.boxes);
+      stage.setMarks(boxes.map((b) => ({ box: b })));
     }
   }
 
@@ -640,8 +653,7 @@ export function createLayoutView(project, container, ctx) {
   const stopSelection = onSelection(() => { applySelection(); });
   const stopChanges = ctx.changes.on(() => { applyChange(); });
 
-  /** What is under a point of a pane, first what a click there means (boardHits), a part's body before all else where
-   * parts are on the board. `deep`: also what one doesn't see there. */
+  /** What is under a point of a pane, first what a click there means (boardHits). `deep`: also what one doesn't see there. */
   async function hitsAt(e, deep = true) {
     const pane = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;
     const over = pane === 'base' || pane === 'head' ? [pane] : ['head', 'base']; // Diff, Onion skin: both in one picture
@@ -649,12 +661,11 @@ export function createLayoutView(project, container, ctx) {
     const front = (one ? [one] : view === 'real' ? [faceLayers(layers, face).copper] : shownCopper()).filter((l) => l?.kind === 'copper');
     const below = deep || net ? paintOrder(copper.layers, face).reverse().filter((l) => !front.includes(l) && (view === 'real' || layerVisible.get(l.id))) : [];
     const near = view === 'real' ? [face] : one?.side === 'top' || one?.side === 'bottom' ? [one.side] : [face, face === 'top' ? 'bottom' : 'top'];
+    const bodyOf = (s) => { const id = bodies() && mode !== 'diff' ? picture.at(s, face, e.x, e.y) : null; return id && { id, side: s, box: found.parts.get(id)?.sides[s]?.boards[0]?.box }; };
     const hits = await boardHits({ copper, found, side: over, layers: front, below, through: view === 'layers' && look === 'xray' && !one, world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y),
-      slack: 3 * stage.stage.mmPerPx(), faces: near, selected: net ? plainName(net.id) : null });
+      slack: 3 * stage.stage.mmPerPx(), faces: near, selected: net ? plainName(net.id) : null, outlined: view === 'real', body: over.map(bodyOf).find(Boolean) || null });
     if (destroyed) return [];
-    const bodyOf = (s) => { const id = bodies() && mode !== 'diff' ? picture.at(s, face, e.x, e.y) : null; return id && { kind: 'part', id, side: s, box: found.parts.get(id)?.sides[s]?.boards[0]?.box }; };
-    const body = over.map(bodyOf).find(Boolean);
-    return [...(body ? [body] : []), ...hits.filter((h) => !body || h.kind !== 'part' || h.id !== body.id)].map((h) => (h.kind === 'net' ? { ...h, id: netId(found, h.id) } : h));
+    return hits.map((h) => (h.kind === 'net' ? { ...h, id: netId(found, h.id) } : h));
   }
 
   /** A click on the board: the net of the copper there, or the part; on the same spot again: what lies below that. */

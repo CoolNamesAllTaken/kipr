@@ -17,6 +17,7 @@ from boarddd.io.kicad import read_kicad_copper
 from boarddd.io.kicad.sexpr import parse
 
 from . import geom
+from .areas import edge_key, inside
 
 VISIBLE_MM = 0.02  # an edge that moved less can't be seen, nor made
 NOISE_MM = 0.002  # distances within the rounding of the edges' arcs
@@ -59,6 +60,16 @@ class Zones:
             name = head.value("net_name")
             self._net[uuid] = str((name if name is not None else head.value("net", "")) or "")
         return self._net[uuid]
+
+    def edge_keys(self, uuid: str) -> dict[str, set]:
+        """{layer: the edges of a zone's fill} as areas.py knows them."""
+        out: dict[str, set] = {}
+        for poly in self.blocks[uuid].split("(filled_polygon")[1:]:
+            on = _LAYER.search(poly)
+            ring = [(float(x), -float(y)) for x, y in _XY.findall(poly)]
+            if on:
+                out.setdefault(on[1], set()).update(edge_key(p, q) for p, q in zip(ring, ring[1:] + ring[:1]) if p != q)
+        return out
 
     def edges(self, uuid: str, layer: str) -> np.ndarray:
         """The edges of a zone's fill on a layer, KiCad's cuts to its holes among them: those run inside the copper."""
@@ -217,18 +228,6 @@ def geom_arc(a, m, b) -> list:
     return arc_points(a, m, b)
 
 
-def _inside(points: np.ndarray, rings: list[np.ndarray]) -> np.ndarray:
-    """Which points a filled area (outline and holes as edges) covers: even-odd."""
-    odd = np.zeros(len(points), bool)
-    for e in rings:
-        y, x = points[:, 1][:, None], points[:, 0][:, None]
-        cross = (e[:, 1] > y) != (e[:, 3] > y)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            at = e[:, 0] + (y - e[:, 1]) * (e[:, 2] - e[:, 0]) / (e[:, 3] - e[:, 1])
-        odd ^= (np.count_nonzero(cross & (x < at), axis=1) % 2).astype(bool)
-    return odd
-
-
 def _touched(items, net, fill) -> dict[str, int]:
     """{item of the net: the filled area it has contact with}, areas counted by size."""
     order = sorted(range(len(fill)), key=lambda i: -cu.fill_area([fill[i]]))
@@ -239,7 +238,7 @@ def _touched(items, net, fill) -> dict[str, int]:
         p = np.asarray(outline, float)
         p = np.vstack([p, (p + np.roll(p, -1, axis=0)) / 2, p.mean(0)[None]])
         for rank, i in enumerate(order):
-            if _inside(p, [_edges([r]) for r in (fill[i].outline, *fill[i].holes)]).any():
+            if inside(p, [_edges([r]) for r in (fill[i].outline, *fill[i].holes)]).any():
                 out[name] = rank
                 break
     return out
@@ -344,5 +343,7 @@ def annotate(changes: list[dict], base_text: str | None, head_text: str | None, 
             err(f"zone refill of {c.get('net') or 'a zone'} could not be compared: {e}")
             continue
         c["refill"] = {k: v for k, v in r.items() if v is not None}
+        if r["quiet"]:
+            c["_edges"] = [z.edge_keys(i) for z, i in zip(both, c["_zone"])]  # not counted as changed (areas.py)
         if isinstance(c.get("say"), dict):
             c["say"]["is"] = [[words(r), None, None]]

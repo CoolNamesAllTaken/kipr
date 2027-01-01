@@ -18,7 +18,7 @@ from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, refill, say, sch, stack
+from . import areas, changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, refill, say, sch, stack
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -369,9 +369,21 @@ class ProjectReview:
             e["status"] = status
             e["semantic_changes"] = sum(1 for c in changes if lid in (c.get("layers") or [])
                                         or lid in (c.get("holes") or []))
-            here = [c for c in changes if lid in (c.get("layers") or []) and not c.get("minor")]
-            if status == "modified" and here and all((c.get("refill") or {}).get("quiet") for c in here):
-                e["refilled"] = True  # its zones were filled again, nobody can see where
+            if status == "modified":
+                here = [c for c in changes if lid in (c.get("layers") or []) and not c.get("minor")]
+                quiet = [c for c in here if (c.get("refill") or {}).get("quiet")]
+                at = None
+                if sources("base") and sources("head"):
+                    skip = frozenset().union(*(x.get(lid, ()) for c in quiet for x in c.get("_edges", ())))
+                    try:
+                        at = areas.changed(os.path.join(self.out, sources("base")), os.path.join(self.out, sources("head")),
+                                           board.get("gerber_origin_mm") or (0, 0), skip)
+                    except OSError:
+                        pass
+                if at is not None:
+                    e["areas"] = at
+                if quiet and (len(quiet) == len(here) if at is None else not at["count"]):
+                    e["refilled"] = True  # its zones were filled again, nobody can see where
             if kind in pcb.DOC_KINDS:
                 # notes and drawings often sit outside the board: where they are, for the frame and report crop
                 ext = []

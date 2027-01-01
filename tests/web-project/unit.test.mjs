@@ -14,6 +14,8 @@ import {
 import {
   mergeParams, sameSize, stepItem, rememberRoute, routeFor, layerNote, sheetNote, layoutView, layoutParams,
 } from '../../web/project/js/viewstate.js';
+import { areasText } from '../../web/project/js/viewstate.js';
+import { areasOf } from '../../web/project/js/board.js';
 import { safeUrl, assetUrl, commitUrl, blobUrl, bbox, parseViewBox, cellText, parseAtParam } from '../../web/project/js/util.js';
 import { matchesQuery, statusCounts, dnpWords, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
 import { sheetSpotHash, sheetIdOf, boardSpotOf, findingsOf, openCount, impedanceState, gridState } from '../../web/project/js/findings.js';
@@ -310,7 +312,7 @@ const listed = () => ({
   slug: 'demo',
   schematic: { sheets: [{ id: 'root', title: 'Main', changes: [{ kind: 'symbol', ref: 'R7', what: 'value', bbox_mm: [1, 2, 3, 4] }, { kind: 'text', bbox_mm: [9, 9, 1, 1] }, { kind: 'symbol', ref: 'C1', move_only: true }] }, { id: 'root/a', title: 'Amp', changes: [{ kind: 'text', bbox_mm: [8, 8, 1, 1] }] }] },
   pcb: { changes: [{ kind: 'footprint', ref: 'R7', layer: 'B.Cu', layers: ['B.Fab'], holes: ['PTH'], bbox_mm: [5, 6, 1, 1], head_bbox_mm: [5, 6, 1, 1] }, { kind: 'zone', layer: 'B.Cu', refill: { quiet: true } }, { kind: 'track', layer: 'F.Cu' }] },
-  pcba3d: { components: [{ ref: 'R7' }, { ref: 'U1' }] }, bom: { rows: [{ refs: ['R7'] }] },
+  pcba3d: { components: [{ ref: 'R7' }, { ref: 'U1' }] }, bom: { rows: [{ refs: ['R7'], status: 'changed' }, { refs: ['C1'], status: 'unchanged' }] },
   change_list: {
     items: [{ id: 'aa', kind: 'part', ref: 'R7', say: { title: 'R7', is: [['', '10k', '4k7']] }, sch: [['root', 0]], pcb: [0] },
       { id: 'bb', kind: 'text', say: { title: 'Text' }, sch: [['root', 1], ['root/a', 0]] }, { id: 'cc', kind: 'zone', say: { title: 'GND zone' }, group: 'refill', pcb: [1] },
@@ -1160,6 +1162,41 @@ test('layout: under a point first the traces, behind planes too, then planes; cl
   const run = { kind: 'net', id: 'RUN', item: track('RUN', 0), layer: I };
   assert.equal(hitText({ kind: 'net', id: 'GND', item: plane('GND'), layer: F }, null, 'head', run), 'Zone · net GND · F.Cu · click again for net RUN');
   assert.equal(hitText(run, null, 'head', { kind: 'net', id: 'GND' }), 'Track · net RUN · In1.Cu · 0.2 mm');
+});
+
+test('layout: a part as large as the board does not stand before what one means', async () => {
+  const track = (net, y) => ({ kind: 'track', net, pts: [0, y, 10, y], width: 0.2, box: [-0.1, y - 0.1, 10.1, y + 0.1] });
+  const plane = (net) => ({ kind: 'zone', net, pts: [0, -5, 10, -5, 10, 5, 0, 5], box: [0, -5, 10, 5] });
+  const on = { 'F.Cu': [plane('GND')], 'In1.Cu': [track('RUN', 0)] };
+  const copper = { layer: async (l) => ({ items: on[l.id] || [] }) };
+  const [F, I] = CU;
+  const part = (id, box) => [id, { id, sides: { base: null, head: { boards: [{ side: 'top', box }] } } }];
+  const small = { x: 4, y: -1, w: 2, h: 2 }; const all = { x: -50, y: -50, w: 100, h: 100 };
+  const found = { nets: new Map(), parts: new Map([part('LCD1', all), part('BT1', { ...all, w: 90 }), part('R5', small), ...Array.from({ length: 8 }, (_, k) => part(`C${k}`, { x: -50 + 10 * k, y: 40, w: 1, h: 1 }))]) };
+  const ids = async (o) => (await boardHits({ copper, found, side: 'head', layers: [F], below: [I], world: [5, 0], kicad: [5, 0], slack: 0.1, ...o })).map((h) => h.id);
+  const layers = { outlined: false };
+  assert.deepEqual(await ids(layers), ['GND', 'R5', 'RUN', 'BT1', 'LCD1']); // Opaque: what is drawn, then the part there, what lies below, the board-sized ones
+  assert.deepEqual(await ids({ ...layers, kicad: [5, 3], world: [5, 0] }), ['GND', 'RUN', 'BT1', 'LCD1']); // a trace under a plane: the second click
+  assert.deepEqual(await ids({ ...layers, layers: [F, I], below: [], through: true }), ['RUN', 'GND', 'R5', 'BT1', 'LCD1']); // X-ray: all copper is drawn
+  assert.deepEqual(await ids(), ['R5', 'GND', 'RUN', 'BT1', 'LCD1']); // Real: one sees the part's pads and silkscreen
+  // Real with parts: a body lies over the copper; the board-sized one after the traces, vias and pads in the picture
+  const body = (id, box) => ({ body: { id, side: 'head', box } });
+  on['F.Cu'].push(track('OPEN', 0));
+  assert.deepEqual(await ids(body('R5', small)), ['R5', 'OPEN', 'GND', 'RUN', 'BT1', 'LCD1']);
+  assert.deepEqual(await ids(body('LCD1', all)), ['OPEN', 'LCD1', 'R5', 'GND', 'RUN', 'BT1']);
+  // a board with a handful of parts has none that is large beside the others
+  const few = { nets: new Map(), parts: new Map([part('U1', all), part('R5', small)]) };
+  assert.deepEqual(await ids({ found: few, kicad: [5, 3] }), ['OPEN', 'U1', 'GND', 'RUN']);
+});
+
+test('layout: how much differs is counted in the review, and never said as a zero', () => {
+  assert.deepEqual(areasOf({ status: 'modified', areas: { count: 2, boxes: [[1, 2, 3, 4], ['x', 0, 0, 0]] } }), { count: 2, boxes: [{ x: 1, y: 2, w: 3, h: 4 }] });
+  assert.deepEqual(areasOf({ status: 'unchanged' }), { count: 0, boxes: [] });
+  for (const areas of [undefined, null, 5, 'x', [], { count: -1 }, { count: '3' }, { count: 1.5 }]) assert.equal(areasOf({ status: 'modified', areas }), null);
+  assert.equal(areasText('top', [{ id: 'F.Cu', count: 2 }, { id: 'F.Mask', count: 0 }, { id: 'PTH', count: 1 }], { names: true }), 'top: 3 changed areas on F.Cu, PTH');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 1 }], { refills: 1 }), 'B.Cu: 1 changed area · 1 zone refilled, no visible change');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 0 }], { refills: 2 }), 'B.Cu: 2 zones refilled, no visible change');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 0 }]), ''); // a part's value is in no drawing: the change list has it
 });
 
 test('found: a click on the board or on a sheet', async () => {

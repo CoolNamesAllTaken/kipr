@@ -33,7 +33,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 sys.path.insert(0, str(ROOT))
-from kipr.project import changelist, say  # noqa: E402
+from kipr.project import areas, changelist, say  # noqa: E402
 
 # ─── board model ───────────────────────────────────────────────────────────────────────────────
 # KiCad frame, mm, y down. The board: 60 x 40 mm at (100, 70).
@@ -951,6 +951,11 @@ def make(out: Path) -> dict:
                   "fetch": True},
     }
     for p in review["projects"]:
+        for ly in (p["pcb"] or {}).get("layers", []):
+            plots = [(ly.get(s) or {}).get("gerber") for s in ("base", "head")]
+            at = areas.changed(*(str(out / f) for f in plots)) if ly["status"] == "modified" and all(plots) else None
+            if at:
+                ly["areas"] = at
         p["change_list"] = changelist.build(p)
         changelist.strip(p)
     (out / "project-review.json").write_text(json.dumps(review, indent=1))

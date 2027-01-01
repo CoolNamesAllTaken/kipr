@@ -227,7 +227,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
   const allSheetChanges = arr(sheet.changes).filter(obj);
   let contractChanges = [];
   let movedItems = [];
-  let regions = null; // the diff's changed areas from its first render (they don't follow the zoom)
+  let regions = null; // the diff's changed areas (they don't follow the zoom)
   let selected = null; // the moved item picked in the list
   const parts = (c) => {
     const p = arr(c.parts_mm).map(bbox).filter(Boolean);
@@ -304,7 +304,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     cmp?.destroy();
     clear(extra); clear(legendBox);
     stageWrap.className = `stage-wrap paper${m === 'side' ? ' split' : ''}`;
-    if (m === 'diff') { legendBox.append(...legend()); showDiffRegions(); }
+    if (m === 'diff') { legendBox.append(...legend()); if (regions) showDiffRegions(); else measure(); }
     stage.setQuiet(m === 'diff' ? quietArea() : null);
     cmp = showCompare(stage, m, m === 'diff' ? { diff: content.diff } : { base: content.base, head: content.head }, extra,
       { single: version === 'base' ? 'base' : 'head', onSlide: () => writeView() });
@@ -320,12 +320,20 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     if (move && here) stage.zoomTo(around(here.box, 12));
   }
 
-  function onRender(e) {
-    if (destroyed || e.content !== content?.diff || !e.info?.regions || regions) return;
-    regions = e.info.regions.map((q) => stage.frame.box(q));
+  /** The changed areas, from the whole sheet at one resolution whatever the zoom is: their number is always the same. */
+  async function measure() {
+    if (measured) return;
+    measured = true;
+    const { rect } = content.diff;
+    const [w, h] = [rect.maxX - rect.minX, rect.maxY - rect.minY];
+    const scale = Math.min(SHEET_R, Math.sqrt(16e6 / (w * h))); // a very large sheet: in 16 megapixels
+    const out = await v2.renderContent(content.diff, { rect, r: scale, width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)) }).catch(() => null);
+    if (destroyed || !out?.info?.regions) return;
+    regions = out.info.regions.map((q) => stage.frame.box(q));
     if (!allSheetChanges.length && regions.length) showRegionItems();
     showDiffRegions();
   }
+  let measured = false;
   // no itemised changes at all: where the drawings differ is where the change is
   function showRegionItems() {
     ctx.changes.setRegions('schematic', sheet.id, regions);
@@ -338,7 +346,9 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     const q = smartOn() ? quietArea() : { boxes: [], holes: [] };
     const n = regions.filter((r) => !onlyMoved(r, q)).length;
     const hidden = regions.length - n;
-    legendBox.append(el('span', { class: 'muted diff-count', title: hidden ? `${hidden} more where items only moved (smart diff)` : null }, `${n} changed area${n === 1 ? '' : 's'}${hidden ? ` (+${hidden} moved)` : ''}`));
+    // no zero beside a listed change that no drawing shows (a field)
+    const text = [n ? `${n} changed area${n === 1 ? '' : 's'}` : '', hidden ? `${n ? '+' : ''}${hidden} moved` : ''].filter(Boolean).join(' ');
+    if (text) legendBox.append(el('span', { class: 'muted diff-count', title: hidden ? `${hidden} where items only moved (smart diff)` : null }, text));
   }
 
   // view2d and the sheets' viewBoxes first (they define the world), then build the stage
@@ -354,7 +364,6 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
       clear(stageWrap).append(readouts);
       stage = createKiprStage(v2, stageWrap, { box: worldBox(), readout, zoomLabel: zoomLbl, boxes: boxesShown(), minRender: SHEET_R });
       stage.onTransform(() => writeView());
-      stage.stage.on('render', onRender);
       stage.stage.on('click', (e) => {
         if (stage.measuring) return;
         const side = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;

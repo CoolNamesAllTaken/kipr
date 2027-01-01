@@ -321,7 +321,7 @@ function route() {
   // a tab opened with a change or selection it has not shown yet goes to it, unless the link says what to show
   if (p && pickedKey()) {
     if (r.params.at) takeMove(); // a link to a spot goes there, not to the selection (at= is never remembered); a table's tab leaves the request untaken
-    else if (state.movedTo.get(key) !== pickedKey() && !(first && (r.params.z || r.params.cam))) { if (selection()) askMove(); else changes.askBring(); }
+    else if (state.movedTo.get(key) !== pickedKey() && !(first && (r.params.z || r.params.cam))) { if (selection()) askMove(); else if (changes.asked || fresh) changes.askBring(); }
     state.movedTo.set(key, pickedKey());
   }
   renderList();
