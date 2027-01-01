@@ -434,6 +434,7 @@ const SHORTCUTS = [
   ['↑ / ↓', 'layer above / below in the layer list (layout; stops at the ends)'],
   ['[ / ]', 'previous / next layer (layout: that one layer, base vs head, in any compare mode) or sheet (schematic); the mode, slider and zoom stay'],
   ['n / p', 'next / previous change (zooms to it)'],
+  ['click', 'board: select the trace, pad, via or part on top; on the same spot again: the next one below. In an X-ray traces come before planes'],
   ['c', 'compare base and head / show only base / show only head (every tab)'],
   ['m', 'cycle compare mode (side by side, diff, onion, swipe)'],
   ['v', 'layout: Real (the board as it is made) / Layers'],
