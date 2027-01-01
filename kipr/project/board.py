@@ -180,9 +180,9 @@ def whole(it) -> str:
 
 
 def footprint(f) -> str:
-    """All one can see of a footprint, in one form."""
+    """All there is of a footprint, in one form: hidden fields with their places, too."""
     n = node(f)
-    return " ".join(x for x in (normal(c) for c in _seen(n, LINKS)) if x) if n is not None else ""
+    return " ".join(sorted(x for x in (normal(c, drop=set(LINKS)) for c in n.children() if c.name not in LINKS) if x)) if n is not None else ""
 
 
 def _seen(n: Node, drop) -> list[Node]:

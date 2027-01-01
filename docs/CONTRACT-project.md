@@ -251,7 +251,8 @@ solder mask it leaves open). Where a variable of unknown value or an unlisted di
 
 Items are compared by everything the board's file says of them, fields this tool has never heard of included, in one form
 (`kipr/project/normal.py`): another order, another number format, the words of an older KiCad and values that are only the
-default make no change, so a board saved by a newer KiCad stays the same board.
+default make no change, so a board saved by a newer KiCad stays the same board. Where a part's hidden fields stand, empty fields
+and its embedded fonts make no change of their own either, as nothing shows them; they do count in the id of a part that changed.
 
 Groups hold routing, parts of which only fields or attributes differ, power symbols, and more than 30 changes that say
 the same ("400 parts added"). `quiet` ones need no look and count as no change: zones refilled without a visible change,
