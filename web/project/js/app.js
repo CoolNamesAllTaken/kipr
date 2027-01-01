@@ -111,7 +111,7 @@ function renderHeader(p = null, { middle = [], tools = [] } = {}) {
     ...middle,
     el('span', { class: 'spacer' }),
     ...tools,
-    el('button', { class: 'btn small', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', onclick: () => toggleHelp() }, '?'),
+    el('button', { class: 'btn small keys', title: 'Keyboard shortcuts (?)', 'aria-label': 'Keyboard shortcuts', onclick: () => toggleHelp() }, '?'),
     themeButton(),
   ]);
 }

@@ -184,6 +184,7 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     const plain = data.items.filter((x) => !x.group || (x.group === 'moved' && !smartOn()));
     title.textContent = `${all.length} change${all.length === 1 ? '' : 's'}`;
     count.textContent = all.length ? (n === all.length ? 'all reviewed' : `${n} reviewed`) : '';
+    count.hidden = !n;
     tools.hidden = data.items.length <= LONG;
     prevBtn.disabled = nextBtn.disabled = !all.length;
     const shown = plain.filter(matches);
