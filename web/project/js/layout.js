@@ -394,7 +394,7 @@ export function createLayoutView(project, container, ctx) {
     if (useGl) {
       const drill = layer.kind === 'drill';
       return memo(`diff|${layer.id}|${whole}`, () => Promise.all(['base', 'head'].map((s) => (sides[s] ? source(gerberOf(layer, s), layer.id, drill) : null)))
-        .then(([b, h]) => v2.diff(b, h, { colors: GPU_DIFF_COLORS, style: { unchanged: { alpha: 0.45 } }, showUnchanged: !whole, regions: true })));
+        .then(([b, h]) => v2.diff(b, h, { colors: GPU_DIFF_COLORS, style: { unchanged: { alpha: 0.45 } }, showUnchanged: !whole, regions: !areasOf(layer) }))); // reading the pixels back takes longer than painting them: only to count what the review has not
     }
     const one = (s) => (sides[s] && svgOf(layer, s) ? svgImage(svgOf(layer, s)) : Promise.resolve(null));
     return memo(`diff|svg|${layer.id}|${boxKey(box)}`, () => Promise.all([one('base'), one('head')])

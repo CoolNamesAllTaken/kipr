@@ -157,6 +157,7 @@ a.pick { white-space: nowrap; }
 .pick:hover { text-decoration: underline; }
 .tab-count { margin-left: 6px; font-size: 11px; background: rgba(127, 127, 127, .22); border-radius: 8px; padding: 0 6px; }
 .view-box { min-width: 0; }
+.view-box.parked { position: fixed; top: 0; left: 0; width: var(--parked-w); visibility: hidden; pointer-events: none; z-index: -1; } /* the 3D view while another tab is open */
 .notice { background: var(--chg-bg); padding: 6px 10px; border-radius: 6px; margin-bottom: 10px; }
 .notice summary { cursor: pointer; font-weight: 600; }
 .fatal { max-width: 640px; margin: 60px auto; }

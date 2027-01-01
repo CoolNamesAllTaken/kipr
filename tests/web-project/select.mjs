@@ -580,6 +580,12 @@ await part('kept', async () => {
   const before = await cam();
   check(q().get('mode') === 'overlay' && (q().get('cam') || '').split(',').length === 9, `3D: mode and camera are in the address: ${page.url()}`);
   const link = `#${page.url().split('#')[1]}`;
+  const frames = () => page.evaluate(() => window.kept.view.viewer.stats.frames);
+  await tab('schematic');
+  const drawn3d = await frames();
+  await page.waitForTimeout(1000);
+  await tab('pcba3d');
+  same([await frames() - drawn3d, await page.evaluate(() => window.kept.view.canvas.clientWidth > 300)], [0, true], '3D: it does not draw while another tab is open, nor because one comes back');
   await tab('schematic');
   await row('U1').locator('.change').click(); // something else is picked meanwhile
   await settle(page);

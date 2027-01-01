@@ -40,12 +40,14 @@ export function createPcba3dView(project, container, ctx) {
   // the address names the compare mode and where one looks from, once it was moved by hand
   const writeView = debounce(() => { if (!destroyed && !parked && handle?.view) ctx.setRoute({ params: { mode: handle.mode === 'side' ? null : handle.mode, cam: handle.camera() } }); }, 250);
   host.append(el('div', { class: 'loading' }, 'Loading 3D view…'));
+  let version = null; // that the module shows
+  function setVersion(v) { version = v; handle?.setVersion?.(v); }
   const mount = async (mod) => {
     clear(host);
     const h = await mod.mountPcba3d(host, project, baseUrl, options);
     if (destroyed) { h?.destroy?.(); return; }
     handle = h;
-    h?.setVersion?.(versionOf(project)); // picked while the module was loading
+    setVersion(versionOf(project)); // picked while the module was loading
     stops = [syncToggle(host, 'markers', { get: boxesShown, set: setBoxesShown, on: onBoxes }), syncToggle(host, 'mask', { get: maskShown, set: setMaskShown, on: onMask }),
       onSelection(() => { applySelection(); }), onXray((on) => { h?.setXray?.(on); noteNet(); }), ctx.changes.on(() => { applyChange(); })];
     h?.setXray?.(xrayShown());
@@ -184,7 +186,7 @@ export function createPcba3dView(project, container, ctx) {
     destroy() { destroyed = true; writeView.cancel(); stopFill(); for (const s of stops) s(); try { handle?.destroy?.(); } catch { /* module teardown errors are not ours */ } },
     focusRef(ref) { handle?.focus?.(ref); },
     /** Compare, or base / head alone (version.js): the camera and the selection stay. */
-    setVersion(v) { handle?.setVersion?.(v); applySelection(); },
+    setVersion(v) { setVersion(v); applySelection(); },
     onParams(p) {
       if (p.mode && p.mode !== handle?.mode) handle?.setMode?.(p.mode);
       if (p.cam && p.cam !== handle?.camera?.()) handle?.setCamera?.(p.cam);
@@ -196,10 +198,9 @@ export function createPcba3dView(project, container, ctx) {
       ctx = context;
       parked = false;
       stopFill = fillViewport(host, { watch: [ctx.head] });
-      handle?.setVersion?.(versionOf(project));
-      handle?.view?.redraw();
+      if (handle && versionOf(project) !== version) setVersion(versionOf(project)); // only what is different: each draws the boards again
+      if (handle?.mode && ctx.route.params.mode && ctx.route.params.mode !== handle.mode) handle.setMode(ctx.route.params.mode);
       noteNet();
-      if (ctx.route.params.mode) handle?.setMode?.(ctx.route.params.mode);
       if (missed) { applySelection(); applyChange(); }
     },
     onKey(e) {

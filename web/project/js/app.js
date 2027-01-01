@@ -342,7 +342,10 @@ function closeView() {
   state.view = null;
   if (view?.park && shell && state.route.tab === 'pcba3d') {
     view.park();
-    shell.box.remove();
+    // out of sight, but as large as it was: so it is not drawn again when one comes back
+    shell.box.style.setProperty('--parked-w', `${shell.box.getBoundingClientRect().width}px`);
+    shell.box.classList.add('parked');
+    document.body.append(shell.box);
     shell.kept = { view, box: shell.box };
   } else view?.destroy?.();
 }
@@ -440,6 +443,7 @@ function closeProject() {
   state.shell = null;
   shell.stop();
   shell.kept?.view.destroy(); // its 3D view gives its memory back
+  shell.kept?.box.remove();
 }
 
 /** The list has no change left in this direction: the next project's. Returns false when there is none. */
@@ -469,6 +473,7 @@ function showTab(p, r) {
   shell.bar.setNote(null);
   const kept = r.tab === 'pcba3d' ? shell.kept : null;
   shell.box = kept?.box || el('div', { class: `view-box tab-${r.tab}` });
+  shell.box.classList.remove('parked');
   main.replaceChildren(shell.head, shell.box);
   if (kept) { shell.kept = null; state.view = kept.view; kept.view.resume(viewContext()); } else state.view = VIEWS[r.tab](p, shell.box, viewContext());
 }
