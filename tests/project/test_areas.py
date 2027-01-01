@@ -99,6 +99,17 @@ def test_what_cannot_be_counted_is_not_guessed(count, monkeypatch):
     assert count("", "".join(flash(5 * i, 0) for i in range(4))) is None
 
 
+def test_the_edge_of_a_large_refilled_zone_is_counted(count, monkeypatch):
+    """Thousands of short edges: joined where they lie together, with the same result as one by one."""
+    import math
+    def zone(r):  # a comb of arcs in short pieces, in two places 30 mm apart
+        ring = [(r * math.cos(k / 400 * math.pi), r * math.sin(k / 400 * math.pi)) for k in range(800)]
+        return region(*ring) + region(*((x + 30, y) for x, y in ring))
+    few = count(zone(4), zone(4.05))
+    monkeypatch.setattr(areas, "MAX_OBJECTS", 200)
+    assert count(zone(4), zone(4.05)) == few and few["count"] == 2 and few["boxes"][0] == [-4.05, -4.05, 8.1, 8.1]
+
+
 def test_more_boxes_than_shown_are_still_counted(count, monkeypatch):
     monkeypatch.setattr(areas, "MAX_BOXES", 2)
     got = count("", "".join(flash(5 * i, 0) for i in range(5)))

@@ -122,6 +122,14 @@ def test_a_text_on_two_instances_of_a_sheet_is_one_entry():
     assert [(x["kind"], x["sch"]) for x in got] == [("wire", [["root/a", 1], ["root/b", 1]]), ("text", [["root/a", 0], ["root/b", 0]])]
 
 
+def test_labels_that_moved_are_as_many_entries():
+    """What they are is in the note alone."""
+    moved = [{"kind": "label", "what": "moved", "move_only": True, "say": say.make("Label", [["moved", None, None]], note=n)} for n in ("SDA", "SCL", "SDA")]
+    got = changelist.build(doc([("root", moved)]))
+    assert [(x["say"]["note"], x["sch"]) for x in got["items"]] == [("SDA", [["root", 0], ["root", 2]]), ("SCL", [["root", 1]])]
+    assert got["groups"]["moved"]["label"] == "2 items moved, same connections"
+
+
 def test_a_drawing_that_differs_without_a_known_change_is_listed():
     d = doc([("root", [])], [], [{"id": "F.SilkS", "status": "modified"}, {"id": "F.Cu", "status": "unchanged"}])
     assert [(x["say"]["title"], x.get("sch"), x.get("layer")) for x in items(d)] == [("Layer F.SilkS", None, "F.SilkS"), ("Sheet root", [["root", None]], None)]

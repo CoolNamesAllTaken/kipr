@@ -174,7 +174,20 @@ def _drill(base: Counter, head: Counter) -> list | None:
                 continue
             r = float(dia or 0) / 2
             out.append([min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r])
-    return out if len(out) <= MAX_OBJECTS else None
+    return out
+
+
+def _joined(boxes: list) -> list:
+    """Small boxes in one cell of GAP_MM belong together anyway: the edge of a refilled zone has tens of thousands."""
+    cells: dict = {}
+    out = []
+    for b in boxes:
+        if b[2] - b[0] > GAP_MM or b[3] - b[1] > GAP_MM:
+            out.append(b)
+            continue
+        cell = (b[0] // GAP_MM, b[1] // GAP_MM)
+        cells[cell] = geom.union(cells[cell], b) if cell in cells else b
+    return out + list(cells.values())
 
 
 def _scale(text: str) -> float:
@@ -199,6 +212,7 @@ def changed(a: str, b: str, origin=(0.0, 0.0), skip=frozenset()) -> dict | None:
             boxes = _gerber(*(gerber_objects(t) for t in texts), scale, skip)
     except (ValueError, IndexError, OverflowError):
         return None
+    boxes = boxes and _joined(boxes)
     if boxes is None or len(boxes) > MAX_OBJECTS:
         return None
     n = None

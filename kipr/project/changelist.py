@@ -60,7 +60,7 @@ def _key(c: dict, where: str, n: int):
         return "part", ref
     if where == _SCH and kind in ("text", "label", "sheet"):
         s = say.of_change(c)
-        return kind, repr([s[k] for k in ("title", "is", "lines", "more_lines")]), bool(c.get("move_only"))
+        return kind, repr([s[k] for k in ("title", "is", "note", "lines", "more_lines")]), bool(c.get("move_only"))
     if where == _SCH and c.get("_fp"):
         return kind, c["_fp"]  # the same wires, on another instance of the sheet
     return where, n
