@@ -150,15 +150,27 @@ def _strip(a, b, w) -> list:
     return [(c[0] + w / 2 * math.cos(s + math.pi * i / 8), c[1] + w / 2 * math.sin(s + math.pi * i / 8)) for c, s in ends for i in range(9)]
 
 
+def _ring(v: cu.Via, layer: str, order: list[str]) -> float:
+    """The diameter of a via's copper on a layer: its ring, its bare barrel where it has none, 0 outside its span."""
+    if layer not in order or not all(s in order for s in v.span):
+        return 0.0
+    first, last = sorted(order.index(s) for s in v.span)
+    if not first <= order.index(layer) <= last:
+        return 0.0
+    if v.pad_layers is not None and layer not in v.pad_layers:
+        return v.drill
+    return next((p.diameter for p in v.padstack or [] if p.layer == layer), v.diameter)
+
+
 class _Copper:
     """The copper of a board on one layer as outlines: [(net, name, outline)], and its zones' fills by id."""
 
     def __init__(self, doc: cu.Copper, layer: str):
         self.items = [(p.net, f"{p.ref}.{p.number}@{p.at[0]:.3f},{p.at[1]:.3f}", poly) for p in doc.pads if layer in p.layers for poly in p.polygons]
         for v in doc.vias:
-            for pad in v.pads:
-                if pad.layer == layer:
-                    self.items.append((v.net, f"via@{v.at[0]:.3f},{v.at[1]:.3f}", _circle(v.at, pad.diameter / 2)))
+            d = _ring(v, layer, doc.layers)
+            if d:
+                self.items.append((v.net, f"via@{v.at[0]:.3f},{v.at[1]:.3f}", _circle(v.at, d / 2)))
         for t in doc.tracks:
             if t.layer == layer:
                 pts = [t.start, t.end] if t.mid is None else geom_arc(t.start, t.mid, t.end)
