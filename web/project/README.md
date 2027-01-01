@@ -74,7 +74,8 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff), without parts.
   The pointer names and outlines what a click selects: a pad, via, track or zone (its net) or a part, whatever lies on
   top (`boardHits`): on a layer its tracks before its zone; in the X-ray the tracks, pads and vias of all layers before
-  the planes. Another click on the same spot goes on to what lies below (`clickThrough`), also to what one doesn't see.
+  the planes. Another click on the same spot goes on to what lies below (`clickThrough`), also to what one doesn't see: its
+  tracks, pads and vias, then its planes. Among layers, where parts are not drawn, they come after the copper; a part as large as the board comes last.
   A selected part is outlined and the rest dimmed; one on the other side turns the board over. A selected net is drawn
   over the dimmed board (`layoutsel.js`), always along its whole length: in full where the picture shows it, as dashes
   where it runs under the board (Real), behind the layer in front (Opaque) or on a layer that isn't ticked. Real: this

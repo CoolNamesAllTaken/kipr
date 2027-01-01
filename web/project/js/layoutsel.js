@@ -99,7 +99,7 @@ export function netNote(name, net, paint, { layer = null, version = 'both' } = {
  *             the board aslant; faces: the board sides whose parts count, the nearer one first
  *   selected  the id of the selected net: its lines are drawn over all others, so they are what is there
  *   outlined  whether one sees where the parts are (their pads and silkscreen, on the board as it is made): then a part
- *             comes before the plane it stands on. Among layers it is not drawn, and comes after what is
+ *             comes before the plane it stands on. Among layers it is not drawn, and comes after the copper
  *   body      {id, side, box}: the part whose 3D model is drawn there, over all the copper
  * A part that spans the board (a display, a battery) is under every click: it comes last, or, when its body is drawn, after the
  * traces, vias and pads of the layer in the picture.
@@ -137,7 +137,7 @@ export async function boardHits({ copper, found, side, layers, below = [], throu
   const small = parts.filter((p) => p.area <= wide);
   const large = parts.filter((p) => p.area > wide);
   const drawn = body ? [{ kind: 'part', ...body }] : [];
-  const over = body?.box && body.box.w * body.box.h > wide; // drawn, but one means what is under it
+  const over = body?.box && body.box.w * body.box.h > wide; // drawn, but one means what is under it; it hides the small ones
   const [near, far] = [await nets(layers), await nets(below, true)];
   const all = (list, k) => list.flatMap((l) => l[k]);
   const own = [...all(near, 'things'), ...all(far, 'things')].filter((h) => h.id === selected).map((h) => ({ ...h, hidden: false }));
@@ -147,8 +147,9 @@ export async function boardHits({ copper, found, side, layers, below = [], throu
     const k = near.findIndex((l) => l.zones.length);
     const open = k < 0 ? near : near.slice(0, k); // no zone yet: one sees down to the next layer
     const front = [...all(open, 'things'), ...(k < 0 ? [] : near[k].things)];
-    order.push(...(over ? [...front, ...drawn] : [...drawn, ...front]), ...(outlined ? small : []), ...(k < 0 ? [] : near[k].zones), ...small,
-      ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]), ...large);
+    const under = [...(k < 0 ? [] : near.slice(k + 1)), ...far];
+    // below what one sees: first what one aims at, then the other planes
+    order.push(...(over ? [...front, ...drawn] : [...drawn, ...front]), ...(outlined && !over ? small : []), ...(k < 0 ? [] : near[k].zones), ...all(under, 'things'), ...all(under, 'zones'), ...small, ...large);
   }
   const seen = new Set();
   return [...own, ...order]

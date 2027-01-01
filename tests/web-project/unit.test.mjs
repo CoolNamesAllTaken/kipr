@@ -1175,15 +1175,18 @@ test('layout: a part as large as the board does not stand before what one means'
   const found = { nets: new Map(), parts: new Map([part('LCD1', all), part('BT1', { ...all, w: 90 }), part('R5', small), ...Array.from({ length: 8 }, (_, k) => part(`C${k}`, { x: -50 + 10 * k, y: 40, w: 1, h: 1 }))]) };
   const ids = async (o) => (await boardHits({ copper, found, side: 'head', layers: [F], below: [I], world: [5, 0], kicad: [5, 0], slack: 0.1, ...o })).map((h) => h.id);
   const layers = { outlined: false };
-  assert.deepEqual(await ids(layers), ['GND', 'R5', 'RUN', 'BT1', 'LCD1']); // Opaque: what is drawn, then the part there, what lies below, the board-sized ones
+  assert.deepEqual(await ids(layers), ['GND', 'RUN', 'R5', 'BT1', 'LCD1']); // Opaque: what is drawn, the copper below, then the part there, the board-sized ones last
   assert.deepEqual(await ids({ ...layers, kicad: [5, 3], world: [5, 0] }), ['GND', 'RUN', 'BT1', 'LCD1']); // a trace under a plane: the second click
   assert.deepEqual(await ids({ ...layers, layers: [F, I], below: [], through: true }), ['RUN', 'GND', 'R5', 'BT1', 'LCD1']); // X-ray: all copper is drawn
   assert.deepEqual(await ids(), ['R5', 'GND', 'RUN', 'BT1', 'LCD1']); // Real: one sees the part's pads and silkscreen
   // Real with parts: a body lies over the copper; the board-sized one after the traces, vias and pads in the picture
   const body = (id, box) => ({ body: { id, side: 'head', box } });
+  on['In1.Cu'].unshift(plane('+3V3')); // one more plane over the trace
+  assert.deepEqual(await ids(layers), ['GND', 'RUN', '+3V3', 'R5', 'BT1', 'LCD1']);
+  on['In1.Cu'].shift();
   on['F.Cu'].push(track('OPEN', 0));
   assert.deepEqual(await ids(body('R5', small)), ['R5', 'OPEN', 'GND', 'RUN', 'BT1', 'LCD1']);
-  assert.deepEqual(await ids(body('LCD1', all)), ['OPEN', 'LCD1', 'R5', 'GND', 'RUN', 'BT1']);
+  assert.deepEqual(await ids(body('LCD1', all)), ['OPEN', 'LCD1', 'GND', 'RUN', 'R5', 'BT1']); // what it hides, parts too, comes later
   // a board with a handful of parts has none that is large beside the others
   const few = { nets: new Map(), parts: new Map([part('U1', all), part('R5', small)]) };
   assert.deepEqual(await ids({ found: few, kicad: [5, 3] }), ['OPEN', 'U1', 'GND', 'RUN']);
