@@ -73,6 +73,10 @@ function poison(dir) {
   // extra projects: a hostile slug (must be dropped) and one with nothing but hostile strings
   r.projects.push({ slug: '../../x"><img src=x onerror=window.__pwned=1>', name: P, status: 'added' });
   r.projects.push({ slug: 'hostile', name: P, path: P, status: P, summary: { sheets_changed: P, components: P, grid: { count: P }, impedance: { violations: P, rows: P, new_violations: P } }, schematic: { sheets: [P, { id: P, title: P, status: P, changes: [SAY] }] }, pcb: { layers: [P], changes: [P, { bbox_mm: [P, 1, 2, 3], kind: P }, SAY, { say: { title: P, is: P, lines: [P, [P, P]], fields: [[P, 5, {}]], more_lines: P } }] }, bom: { rows: [P, { refs: P, status: P }, { refs: [P], status: P, base: { value: P, dnp: P, mpn: P, supplier: P, fields: { [P]: P } }, head: { value: P, dnp: true, fields: P } }] }, netlist: { changes: [{ net: P, added: [P] }] }, checks: { erc: { new: [{ description: P, pos_mm: [JS, 1] }, FOUND], existing: [FOUND, P], fixed: P, head_count: P }, drc: { compared: false, unsorted: [FOUND], new: P, head_count: 5 }, grid: { grid_mil: P, mode: P, checked: P, items: [P, { kind: P, change: P, ref: P, text: P, detail: P, sheet: P, file: P, line: P, bbox_mm: [JS, 1, 2, 3], pos_mm: [P, 1], related: [P, { kind: P, text: P, line: P }] }] }, impedance: { method: P, solver: P, solver_note: P, boarddd: P, count: { rows: P, violations: 1, new_violations: 1 }, stackup_changes: [P, { layer: P, field: P, base: P, head: P }], rows: [P, { class: P, layer: P, severity: 'bad', flags: [P, 'new_violation'], shift_pct: P, target: { kind: P, target: P, tolerance_pct: P }, base: P, head: { structure: P, model: P, solver: P, error_pct: P, Z_closedform: P, length_out_mm: P, routed_mm: P, segments: [P, { width: P, gap: P, length_mm: P, Z: P, deviation_pct: P, within: P, error: P }], excluded: [P, { width: P, reason: P, length_mm: P }], width: P, gap: P, Z: P, deviation_pct: P, nets: [P], widths: [P, { width: P, length_mm: P }], params: { [P]: P }, validity: [P], notes: [P], error: P } }] } }, errors: [P] });
+  // the change list: hostile words, ids, groups and places
+  const E = { id: P, kind: P, ref: P, say: SAY.say, only: P, group: P, sch: [[P, 0], [P, 9], P], pcb: [0, 2, P, -1], layer: P };
+  r.projects.at(-1).change_list = { items: [E, { ...E, id: JS, group: undefined }, { id: 5, say: 4, sch: P, pcb: P }, P, null], groups: { [P]: { label: P, quiet: P }, [JS]: P } };
+  r.pr = P;
   fs.writeFileSync(f, JSON.stringify(r));
   return r;
 }
@@ -84,11 +88,12 @@ function views(review) {
     const h = `#/p/${encodeURIComponent(p.slug)}`;
     for (const t of ['schematic', 'layout', 'bom', 'netlist', 'checks']) out.push(`${h}/${t}`);
     for (const s of p.schematic?.sheets || []) {
-      if (s && typeof s === 'object') for (const m of ['side', 'diff']) out.push(`${h}/schematic/${encodeURIComponent(s.id)}?mode=${m}&c=0`);
+      if (s && typeof s === 'object') for (const m of ['side', 'diff']) out.push(`${h}/schematic/${encodeURIComponent(s.id)}?mode=${m}`, `${h}/schematic?change=${encodeURIComponent(P)}`);
     }
     if (p.pcba3d) out.push(`${h}/pcba3d`);
     if (p === first) for (const s of ['schematic?net', 'schematic?part', 'layout?net', 'layout?part', 'netlist?ver=base&net', 'bom?ver=head&part']) out.push(`${h}/${s}=${encodeURIComponent(P)}`);
-    out.push(`${h}/layout?view=layers&mode=side&c=0`, `${h}/layout?view=top&mode=diff`, `${h}/layout?view=real&show=parts,paste&side=${encodeURIComponent(P)}`,
+    for (const x of (p.change_list?.items || []).slice(0, 3)) out.push(`${h}/layout?change=${encodeURIComponent(x?.id)}`);
+    out.push(`${h}/layout?view=layers&mode=side`, `${h}/layout?view=top&mode=diff`, `${h}/layout?view=real&show=parts,paste&side=${encodeURIComponent(P)}`,
       `${h}/layout?view=layers&look=xray&on=${encodeURIComponent(P)}`, `${h}/pcba3d?net=%2FSTEPS&xray=1`, `${h}/bom?q=${encodeURIComponent(P)}`);
   }
   return out;

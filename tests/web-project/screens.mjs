@@ -8,7 +8,7 @@
 // or failed requests, and writes one PNG per view/theme/size into --shots.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, more3d } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { mode: 'http', shots: 'shots' });
 if (!a.site) { console.error('usage: node screens.mjs --site OUT --shots DIR [--mode http|file] [--quick]'); process.exit(2); }
@@ -16,13 +16,16 @@ fs.mkdirSync(a.shots, { recursive: true });
 const hasPcba3d = fs.existsSync(path.join(a.site, 'pcba3d', 'index.js'));
 
 const P = '#/p/demo_board';
+const data = JSON.parse(fs.readFileSync(path.join(a.site, 'project-review.json'), 'utf8'));
+/** change=ID of a project's n-th change that is listed, among those with a place in `where` ('sch' | 'pcb'). */
+const change = (slug, where, n = 0, sheet = null) => `change=${(data.projects.find((p) => p.slug === slug)?.change_list?.items || []).filter((x) => !x.group && x[where] && (!sheet || x.sch.some(([s]) => s === sheet)))[n]?.id}`;
 const MOCK_VIEWS = [
   ['sch-side', `${P}/schematic/root?mode=side`],
   ['sch-diff', `${P}/schematic/root?mode=diff`],
   ['sch-onion', `${P}/schematic/root?mode=onion`],
   ['sch-swipe', `${P}/schematic/root?mode=swipe`],
-  ['sch-change', `${P}/schematic/root?mode=side&c=0`],
-  ['sch-power-diff', `${P}/schematic/root%2Fpower?mode=diff&c=0`],
+  ['sch-change', `${P}/schematic/root?mode=side&${change('demo_board', 'sch', 0, 'root')}`],
+  ['sch-power-diff', `${P}/schematic/root%2Fpower?mode=diff&${change('demo_board', 'sch', 0, 'root/power')}`],
   ['sch-added', `${P}/schematic/root%2Fsensors`],
   ['sch-removed', `${P}/schematic/root%2Flegacy?mode=diff`],
   ['pcb-top-side', `${P}/layout?view=top&mode=side`],
@@ -32,7 +35,7 @@ const MOCK_VIEWS = [
   ['pcb-bottom-swipe', `${P}/layout?view=bottom&mode=swipe`],
   ['pcb-diff-fcu', `${P}/layout/F.Cu?view=top&mode=diff`],
   ['pcb-diff-bcu', `${P}/layout/B.Cu?view=bottom&mode=diff`],
-  ['pcb-change', `${P}/layout?view=top&mode=side&c=0`],
+  ['pcb-change', `${P}/layout?view=top&mode=side&${change('demo_board', 'pcb')}`],
   ['pcb-drc-at', `${P}/layout?view=top&mode=side&at=135.3,91.6`],
   ['bom', `${P}/bom`],
   ['bom-filter', `${P}/bom?q=4.7k&st=changed`],
@@ -43,7 +46,8 @@ const MOCK_VIEWS = [
   ['added-layout', '#/p/sensor_breakout/layout?view=top&mode=single'],
   ['removed-sch', '#/p/old_adapter/schematic'],
   ['panel-layout', '#/p/demo_panel/layout?view=top&mode=side'],
-  ['panel-change', '#/p/demo_panel/layout?view=top&mode=side&c=1'],
+  ['panel-change', `#/p/demo_panel/layout?view=top&mode=side&${change('demo_panel', 'pcb', 1)}`],
+  ['planes-first', '#/p/planes'],
   ['panel-checks', '#/p/demo_panel/checks'],
   ['unknown', '#/p/nope'],
 ];
@@ -58,12 +62,12 @@ function autoViews(review) {
     if (sh) {
       const item = encodeURIComponent(sh.id);
       v.push([`${p.slug}-sch-side`, `${h}/schematic/${item}?mode=side`], [`${p.slug}-sch-diff`, `${h}/schematic/${item}?mode=diff`]);
-      if ((sh.changes || []).length) v.push([`${p.slug}-sch-change`, `${h}/schematic/${item}?mode=diff&c=0`]);
+      if ((sh.changes || []).length) v.push([`${p.slug}-sch-change`, `${h}/schematic/${item}?mode=diff&${change(p.slug, 'sch', 0, sh.id)}`]);
     }
     if (p.pcb) {
       v.push([`${p.slug}-pcb-top`, `${h}/layout?view=top&mode=side`], [`${p.slug}-pcb-bottom`, `${h}/layout?view=bottom&mode=side`],
         [`${p.slug}-pcb-layers`, `${h}/layout?view=layers&mode=onion`], [`${p.slug}-pcb-diff`, `${h}/layout/F.Cu?view=top&mode=diff`]);
-      if ((p.pcb.changes || []).length) v.push([`${p.slug}-pcb-change`, `${h}/layout?view=top&mode=side&c=0`]);
+      if ((p.pcb.changes || []).length) v.push([`${p.slug}-pcb-change`, `${h}/layout?view=top&mode=side&${change(p.slug, 'pcb')}`]);
     }
     if (hasPcba3d && (p.pcba3d?.base?.glb || p.pcba3d?.head?.glb)) v.push([`${p.slug}-pcba3d`, `${h}/pcba3d`]);
     if (p.schematic) v.push([`${p.slug}-bom`, `${h}/bom`], [`${p.slug}-netlist`, `${h}/netlist`]);
@@ -71,7 +75,7 @@ function autoViews(review) {
   }
   return v;
 }
-const review = JSON.parse(fs.readFileSync(path.join(a.site, 'project-review.json'), 'utf8'));
+const review = data;
 const isMock = (review.projects || []).some((p) => p.slug === 'demo_board');
 const VIEWS = [['overview', '#/'], ...(isMock ? MOCK_VIEWS : autoViews(review))];
 const THEMES = a.quick ? ['light'] : ['light', 'dark'];
@@ -148,7 +152,7 @@ for (const theme of THEMES) {
     await page.keyboard.press('n');
     await page.keyboard.press('n');
     await settle(page);
-    if (!page.url().includes('c=1')) problems.push(`${tag}: 'n' twice did not select change 1 (${page.url()})`);
+    if (!page.url().includes(change('demo_board', 'sch', 1))) problems.push(`${tag}: 'n' twice did not pick the second change (${page.url()})`);
     await page.keyboard.press('?');
     await page.screenshot({ path: path.join(a.shots, `help.${theme}.${sizeName}.png`) });
     await page.keyboard.press('Escape');
@@ -239,7 +243,7 @@ async function checkBoxes(page, tag, suffix) {
   await shot('boxes-off-sch');
   // a change in the list still zooms there and flashes its outline, which goes away
   const before = await page.locator('.readout.zoom').textContent();
-  await page.locator('.change').first().click();
+  await page.locator('.change-row', { hasText: 'R2' }).first().locator('.change').click();
   await page.waitForTimeout(150);
   if (await page.locator('svg.bd2-overlay .hl.flash').count() < 1) problems.push(`${tag} boxes: no flash on a selected change`);
   if ((await page.locator('.readout.zoom').textContent()) === before) problems.push(`${tag} boxes: selecting a change did not zoom`);
@@ -264,6 +268,7 @@ async function checkBoxes(page, tag, suffix) {
     const gone = await page.locator('.kp3d-nomodel').allTextContents();
     if (gone.join('|') !== '3D model missing: R1 (<b>no_such_file.step), also on base') problems.push(`${tag} 3D: missing model line ${JSON.stringify(gone)}`);
     if (await page.locator('input[data-toggle="markers"]').isChecked()) problems.push(`${tag} boxes: 3D Markers still on while boxes are hidden`);
+    await more3d(page);
     await page.locator('input[data-toggle="markers"]').click(); // turning Markers on shows the boxes again
   } else {
     await page.goto(base + `${P}/layout?view=top&mode=side`);
@@ -292,26 +297,26 @@ async function checkBoxes(page, tag, suffix) {
  */
 async function checkSmart(page, tag, suffix) {
   const shot = (name) => page.screenshot({ path: path.join(a.shots, `${name}.${suffix}.png`) });
-  const listed = () => page.locator('ol.change-list > li > .change').count();
+  const listed = () => page.locator('.changes-body > .change-list .change').count();
   const sheetCount = (title) => page.locator('.side-item', { hasText: title }).locator('.count').textContent().catch(() => '');
   await page.goto('about:blank');
   await page.goto(base + `${P}/schematic/root?mode=diff`);
   await settle(page);
   if (await page.locator('.smart-toggle[aria-pressed="true"]').count() !== 1) problems.push(`${tag} smart: toggle not on by default`);
-  if (await listed() !== 3) problems.push(`${tag} smart: ${await listed()} changes listed, expected 3 (moved ones grouped)`);
-  if (!(await page.locator('.minor-group summary', { hasText: '3 moved' }).count())) problems.push(`${tag} smart: no "3 moved" group`);
+  if (await listed() !== 12) problems.push(`${tag} smart: ${await listed()} changes listed, expected 12 (moved ones in one line)`);
+  if (!(await page.locator('.change-group summary', { hasText: '5 items moved' }).count())) problems.push(`${tag} smart: no "5 items moved" line`);
   if (await page.locator('svg.bd2-overlay .mark.moved').count() !== 3) problems.push(`${tag} smart: expected 3 faint outlines`);
   if (await page.locator('svg.bd2-overlay .quiet-wash').count() !== 1) problems.push(`${tag} smart: no wash over the moved items in the diff`);
   if (!(await page.locator('.side-item', { hasText: 'Mounting' }).locator('.badge.quiet-moved').count())) problems.push(`${tag} smart: moved-only sheet not marked`);
-  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '4') problems.push(`${tag} smart: schematic tab count is not 4`);
+  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '9') problems.push(`${tag} smart: schematic tab count is not 9`);
   await shot('smart-sch-diff');
   await page.keyboard.press('s');
   await page.waitForTimeout(150);
-  if (await listed() !== 6) problems.push(`${tag} raw: ${await listed()} changes listed, expected 6`);
+  if (await listed() !== 17) problems.push(`${tag} raw: ${await listed()} changes listed, expected 17`);
   if (await page.locator('svg.bd2-overlay .mark.moved').count()) problems.push(`${tag} raw: faint outlines left`);
   if (await page.locator('svg.bd2-overlay .quiet-wash').count()) problems.push(`${tag} raw: wash left`);
   if (!page.url().includes('smart=0')) problems.push(`${tag} raw: smart=0 not in the URL (${page.url()})`);
-  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '5') problems.push(`${tag} raw: schematic tab count is not 5`);
+  if ((await page.locator('.tab[data-tab="schematic"] .tab-count').textContent()) !== '14') problems.push(`${tag} raw: schematic tab count is not 14`);
   if ((await sheetCount('Mounting')) !== '2') problems.push(`${tag} raw: Mounting sheet count is not 2`);
   await shot('raw-sch-diff');
   // remembered across a reload without the URL param; a smart=1 link wins for that visit
@@ -322,12 +327,12 @@ async function checkSmart(page, tag, suffix) {
   await page.goto('about:blank');
   await page.goto(base + `${P}/schematic/root?mode=side&smart=1`);
   await settle(page);
-  if (await listed() !== 3) problems.push(`${tag} smart=1 link: ${await listed()} changes listed`);
+  if (await listed() !== 12) problems.push(`${tag} smart=1 link: ${await listed()} changes listed`);
   await page.locator('.smart-toggle').click(); // the button: raw
   await page.waitForTimeout(100);
   await page.locator('.smart-toggle').click(); // and back to smart (remembered for the next checks)
   await page.waitForTimeout(100);
-  if (await listed() !== 3 || page.url().includes('smart=')) problems.push(`${tag} smart: button did not switch back (${page.url()})`);
+  if (await listed() !== 12 || page.url().includes('smart=')) problems.push(`${tag} smart: button did not switch back (${page.url()})`);
 }
 
 await browser.close();

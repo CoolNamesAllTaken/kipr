@@ -260,6 +260,7 @@ moved items with the same connections, minor differences.
     "side": "top",                      // top | bottom | inner | none
     "status": "modified",
     "semantic_changes": 5,              // number of `changes` that touch this layer
+    "refilled": true,                   // only when all of them are quiet refills (see Refills): modified, but nothing to see
     "base": {"gerber": "p/<slug>/pcb/base/F_Cu.gbr", "svg": "p/<slug>/pcb/base/F_Cu.svg"},
     "head": {"gerber": "…", "svg": "…"}, // drill layers: {"gerber": "…/PTH.drl", "svg": null}
     "extent_mm": [x, y, w, h]           // fab / user layers only: box of what the layer draws (both sides'

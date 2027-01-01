@@ -69,3 +69,16 @@ export function args(argv, defaults) {
   }
   return out;
 }
+
+/** Another sheet, by the menu in the schematic's toolbar. `want`: a part of its name, or its id. */
+export async function pickSheet(page, want) {
+  await page.locator('.sheet-menu > summary').click();
+  await page.locator('.side-item', /\//.test(want) ? { has: page.locator(`.side-name[title="${want}"]`) } : { hasText: want }).click();
+}
+/** The layer list shows the changed layers; with this, all of them. */
+export async function allLayers(page) {
+  const more = page.locator('.all-layers[aria-expanded="false"]');
+  if (await more.count()) await more.click();
+}
+/** What is behind "More" in the 3D view's toolbar. */
+export async function more3d(page) { if (!await page.locator('.kp3d-more[open]').count()) await page.locator('.kp3d-more > summary').click(); }

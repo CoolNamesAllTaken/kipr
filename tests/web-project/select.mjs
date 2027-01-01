@@ -1,9 +1,14 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,findings,changes,names,views,3d,xray,planes]     (OUT: make_mock.py --site)
+//                   [--only version,find,findings,changes,list,names,views,3d,kept,xray,planes]     (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
+// list: the one change list beside every view: opens on the first change, stays the same from tab to tab, n and p go
+//   through all of it, ticks are kept and fall off a change that was altered, folded lines, filter, Copy link and
+//   pasting, one header line, the drawing's share of a laptop's window, and a phone.
+// kept: the 3D view is the same one after another tab, its mode and camera are in the address, and it is freed when
+//   another project opens.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
 //   other side of the board turned up, "only in head" said; a net is drawn and the rest dimmed, in every compare
 //   mode; a click on copper, a part, a wire, a symbol; on to the right sheet, through a net's places, and back.
@@ -23,7 +28,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as playwright from 'playwright';
-import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, pickSheet, more3d } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '', mode: 'http', browser: 'chromium' });
 if (!a.site) { console.error('usage: node select.mjs --site OUT [--mode http|single] [--browser NAME] [--shots DIR]'); process.exit(2); }
@@ -111,7 +116,7 @@ await part('version', async () => {
   await version('base');
   same([await pressed(), await panes(), q().get('ver'), await page.locator('.seg[aria-label="Compare mode"]').isVisible()], ['Base', ['base'], 'base', false], 'schematic: base alone');
   await shot('version-schematic-base');
-  await page.locator('.side-item', { hasText: 'Sensors' }).click();
+  await pickSheet(page, 'Sensors');
   await settle(page);
   check(/only in head/.test(await page.locator('.sheet-note').textContent()), 'schematic: a sheet the base does not have says so');
   await tab('layout');
@@ -306,18 +311,21 @@ await part('findings', async () => {
 
 await part('changes', async () => {
   await open(`${P}/schematic/root`);
-  const row = page.locator('ol.change-list > li').first();
+  const row = page.locator('.change-row', { hasText: 'R2' }).first();
   const line = async (l) => (await l.innerText()).replace(/\s+/g, ' ').trim();
   same(await line(row.locator('.change')), 'R2 10k DNP → 4.7k footprint R_0402 → R_0603 RC0603FR-074K7L · C99782', 'a part: before and after, the rest below');
   same([await row.locator('del').first().textContent(), await row.locator('ins').first().textContent(), await row.locator('.say-fields').isVisible()], ['10k DNP', '4.7k', false], 'old and new marked, fields hidden');
+  await row.locator('.change').click(); // the fields are offered on the picked change
   await row.locator('summary').click();
   same(await row.locator('.say-fields tr').count(), 2, 'Show fields');
   await row.locator('.change').click();
   await page.waitForTimeout(300);
-  check(await row.locator('.say-fields').isVisible(), 'the fields stay open when the change is selected');
+  check(await row.locator('.say-fields').isVisible(), 'the fields stay open when the change is picked again');
   await shot('changes');
   await open(`${P}/schematic/root%2Fpower`);
-  const note = page.locator('ol.change-list > li', { hasText: 'Revision history' });
+  const note = page.locator('.change-row', { hasText: 'Revision history' });
+  await note.locator('.change').click();
+  await settle(page);
   same([await note.locator('.change .say-row').count(), (await note.locator('.say-row').first().innerText()).replace(/\s+/g, ' ')], [8, '−Rev A: first board'], 'an edited text: its changed lines');
   same((await note.locator('summary').textContent()), 'Show 7 more lines', 'and the others behind a click');
   await note.locator('summary').click();
@@ -339,6 +347,227 @@ const ready = async () => {
   await page.waitForFunction(() => document.querySelector('.kp3d')?.dataset.painting !== '1', null, { timeout: 60000 });
   await page.waitForTimeout(700);
 };
+
+/** The change list as it is: title, rows by name, the picked one, what is ticked. */
+const changeList = () => page.evaluate(() => ({
+  head: [...document.querySelectorAll('.changes-head h2, .changes-done')].map((e) => e.textContent).join(', '),
+  names: [...document.querySelectorAll('.changes-body > .change-list > .change-row')].map((r) => r.querySelector('.change-title').textContent),
+  on: document.querySelector('.change.active .change-title')?.textContent ?? null,
+  ticked: [...document.querySelectorAll('.change-row > input:checked')].map((c) => c.closest('.change-row').querySelector('.change-title').textContent),
+  folds: [...document.querySelectorAll('.change-group > summary')].map((s) => s.textContent),
+}));
+const row = (name) => page.locator('.change-row', { has: page.locator('.change-title', { hasText: new RegExp(`^${name}$`) }) }).first();
+const outlined = () => page.locator('svg.bd2-overlay .hl').count();
+const storedTicks = () => page.evaluate(() => { try { return Object.values(JSON.parse(localStorage.getItem('kipr.reviewed')) || {}).flatMap((v) => v.ids).length; } catch { return -1; } });
+
+await part('list', async () => {
+  // it opens on the first change, on the sheet and side where that is
+  await open(P);
+  let l = await changeList();
+  same([l.head, l.on, /\/schematic\/root%2Fsensors\?/.test(page.url()), (await outlined()) > 0], ['12 changes, 0 reviewed', 'C2', true, true], `a project opens on its first change: ${page.url()}`);
+  check((await zoomAt())[2] < 80, `and zoomed to it: ${q().get('z')}`);
+  await shot('list-first');
+  await open('#/p/planes');
+  same([await on('Board side'), (await changeList()).on, (await outlined()) > 0], ['Top', 'R1', true], 'a board opens on the side of its first change');
+  await open('#/p/planes/layout?view=real&side=bottom');
+  same([await on('Board side'), (await changeList()).on], ['Bottom', null], 'an address that names a side is not overruled');
+
+  // the same list beside every view, the picked change with it
+  await open(`${P}/schematic/root`);
+  const { names } = await changeList();
+  same(names.slice(0, 5), ['C2', 'R2', 'U1', 'U5', 'U9'], 'each part once, though the schematic and the board both have it');
+  await row('R2').locator('.change').click();
+  await settle(page);
+  for (const t of ['layout', 'bom', 'netlist', 'checks', 'schematic']) {
+    await tab(t);
+    l = await changeList();
+    same([l.names, l.on, q().get('change') !== null], [names, 'R2', true], `the list in ${t}`);
+    if (t === 'layout') { const z = await zoomAt(); check(Math.hypot(z[0] - 130, z[1] - 84) < 2 && z[2] < 30 && await outlined(), `layout: gone to the picked change: ${z}`); }
+    if (t === 'bom') same(await page.locator('tr.current').evaluateAll((rs) => rs.map((r) => r.children[1].textContent)), ['R2'], 'BOM: its row is marked');
+  }
+  await tab('layout');
+  await page.keyboard.press('f');
+  await page.waitForTimeout(400);
+  await tab('schematic');
+  await tab('layout');
+  same(q().get('z'), null, 'a tab one comes back to is as it was left');
+
+  // n goes through all of it, into the view that can show the change, and on to the next project
+  await open(`${P}/layout?view=real&side=top`);
+  const seen = [];
+  for (let k = 0; k < names.length; k++) { await page.keyboard.press('n'); await settle(page); seen.push([(await changeList()).on, page.url().split('/')[5].split('?')[0].split('%')[0]]); }
+  same(seen.map(([x]) => x), names, 'n goes through the whole list');
+  same([seen.find(([x]) => x === 'U5')[1], seen.find(([x]) => x === 'zone')[1]], ['schematic', 'layout'], 'a change the open view does not have opens the one that has it');
+  await page.keyboard.press('n');
+  await settle(page);
+  check(!/demo_board/.test(page.url()) && (await changeList()).on !== null, `at its end the next project: ${page.url()}`);
+  await page.keyboard.press('p');
+  await settle(page);
+  same([/demo_board/.test(page.url()), (await changeList()).on], [true, names.at(-1)], 'and p back again');
+
+  // ticks: kept in the browser, one key ticks and goes on
+  await open(`${P}/schematic/root`);
+  await row('R2').locator('.change').click();
+  await settle(page);
+  await page.keyboard.press('e');
+  await settle(page);
+  l = await changeList();
+  same([l.head, l.on, l.ticked], ['12 changes, 1 reviewed', 'U1', ['R2']], 'e marks a change as reviewed and goes to the next one');
+  await row('U5').locator('input').check();
+  check(/2 of 12 reviewed/.test(await page.locator('.item-link.active').innerText()), 'the project list counts along');
+  await page.reload();
+  await settle(page);
+  same((await changeList()).ticked, ['R2', 'U5'], 'a reload keeps the ticks');
+  await open(P);
+  same((await changeList()).on, 'C2', 'it opens on the first change that is not reviewed');
+  await row('C2').locator('input').check();
+  await open(P);
+  same((await changeList()).on, 'U1', 'the first one reviewed: on the next');
+  await page.locator('.mark-reviewed').click();
+  await settle(page);
+  await row('U1').locator('.change').click();
+  same(await page.locator('.mark-reviewed').textContent(), 'Mark as not reviewed', 'a reviewed change can be taken back');
+  await page.locator('.mark-reviewed').click();
+  same((await changeList()).ticked.includes('U1'), false, 'and then is not reviewed');
+  if (a.mode === 'http') {
+    // a later push altered R2 and nothing else: its tick falls off, the others stay
+    await page.route('**/project-review.json', async (route) => {
+      const d = JSON.parse(fs.readFileSync(path.join(a.site, 'project-review.json'), 'utf8'));
+      const x = d.projects.find((p) => p.slug === 'demo_board').change_list.items.find((i) => i.ref === 'R2');
+      x.id = 'ffffffffffffffff'; x.say.is[0][2] = '4.3k';
+      d.head = { ...d.head, sha: '9'.repeat(40), ref: '9'.repeat(40), short: '9999999' };
+      await route.fulfill({ json: d });
+    });
+    await open(`${P}/schematic/root`);
+    same((await changeList()).ticked, ['C2', 'U5'], 'a change that a later push altered is not ticked any more, the others are');
+    const header = await page.locator('#header').innerText();
+    same([header.split('9999999').length - 1, /9{8}/.test(header)], [1, false], 'the header names each commit once');
+    await page.unroute('**/project-review.json');
+    // the review of one project: no list of projects, its header in one line, and the drawing gets most of a laptop's window
+    await page.route('**/project-review.json', async (route) => { const d = JSON.parse(fs.readFileSync(path.join(a.site, 'project-review.json'), 'utf8')); await route.fulfill({ json: { ...d, fonts: null, projects: d.projects.filter((p) => p.slug === 'planes') } }); });
+    await page.setViewportSize({ width: 1366, height: 650 });
+    await open('#/');
+    same([/#\/p\/planes\/layout/.test(page.url()), await page.locator('#project-list').count()], [true, 0], 'a review of one project opens it');
+    const size = (sel) => page.locator(sel).first().evaluate((e) => { const b = e.getBoundingClientRect(); return [b.width, b.height]; });
+    const [[w, h], [, line]] = [await size('.stage-wrap'), await size('#header')];
+    check(w * h > 0.66 * 1366 * 650 && line < 46, `the drawing gets ${(100 * w * h / 1366 / 650).toFixed(0)} % of the window, the header is ${line} px high`);
+    await shot('list-laptop');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.unroute('**/project-review.json');
+  }
+  await page.evaluate(() => localStorage.removeItem('kipr.reviewed'));
+  same(await storedTicks(), 0, 'nothing is kept without ticks');
+
+  // folded lines
+  await open('#/p/planes/layout?view=layers&side=top');
+  l = await changeList();
+  same([l.head, l.names, l.folds], ['263 changes, 0 reviewed', ['R1', 'R10', 'GND zone'], ['260 tracks rerouted', '2 zones refilled, no visible change']], 'many of a kind are one line, the refill that came closer to another net is not');
+  same([await page.locator('.change-group .change-row').count(), await page.locator('.change-fold.quiet input').count()], [0, 0], 'folded rows are not made yet, and quiet ones need no tick');
+  same(await page.locator('.bd2-pane').first().locator('.mark').count(), 3, 'no boxes around refills nobody can see');
+  await shot('list-folds');
+  await page.locator('.change-group > summary', { hasText: 'refilled' }).click();
+  await page.locator('.change-group[data-group="refill"] .change').first().click();
+  await settle(page);
+  same([(await changeList()).on, (await outlined()) > 0], ['GND zone', true], 'the folded line opens, and a click shows the zone');
+  same((await page.locator('.layer-row[data-layer="B.Cu"] .badge').textContent()), 'refilled', 'a layer that was only refilled says so');
+  const fold = page.locator('.change-fold', { hasText: '260 tracks' });
+  await fold.locator(':scope > input').check();
+  check(/^263 changes, 260 reviewed/.test((await changeList()).head), 'a tick for the whole line');
+  await fold.locator(':scope > input').uncheck();
+  await row('GND zone').locator('.change').click();
+  await page.keyboard.press('n');
+  await settle(page);
+  same([(await changeList()).on, await fold.locator('.change-row').count()], ['/D0', 200], 'n opens the folded line; a long one is cut');
+  await page.locator('.changes-filter').fill('/D255');
+  same(await fold.locator('.change-title').allTextContents(), ['/D255'], 'the filter finds what was cut');
+  await page.locator('.changes-filter').fill('');
+  await row('R1').locator('input').check();
+  await page.locator('.changes-tools input[type=checkbox]').check();
+  same((await changeList()).names, ['R10', 'GND zone'], 'Hide reviewed');
+  await page.locator('.changes-tools input[type=checkbox]').uncheck();
+  await row('R1').locator('input').uncheck();
+
+  // what is copied opens for a colleague: here the page's address would not
+  await open(`${P}/layout?view=real&side=top`);
+  await row('U1').locator('.change').click();
+  await settle(page);
+  const copied = await page.evaluate(async () => {
+    let text = null;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { text = t; } } });
+    document.querySelector('.copy-link').click();
+    await new Promise((f) => { setTimeout(f, 50); });
+    return text;
+  });
+  const lines = (copied || '').split('\n');
+  check(lines.length === 3 && lines[0] === 'https://github.com/example/boards/pull/12' && lines[1] === 'demo_board, Layout, U1' && /paste this line into the review: #\/p\/demo_board\/layout\?change=[0-9a-f]{16}$/.test(lines[2]), `Copy link: ${copied}`);
+  await open('#/p/stacked/layout?view=real&side=bottom');
+  await page.evaluate((text) => { const d = new DataTransfer(); d.setData('text/plain', text); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, copied);
+  await settle(page);
+  const z = await zoomAt();
+  check(/demo_board\/layout/.test(page.url()) && (await changeList()).on === 'U1' && Math.hypot(z[0] - 119.5, z[1] - 85) < 3, `pasted into the review it goes there: ${page.url()}`);
+  await open(`${P}/layout?change=0000000000000000`);
+  check(/not in this review/.test(await page.locator('.view-head > .notice:visible').innerText()), 'a change that is gone: said');
+
+  // a phone: the drawing on top, the list one row under it, and a tap shows the change
+  await page.setViewportSize({ width: 390, height: 700 });
+  await open(`${P}/layout?view=real&side=top`);
+  const at = (sel) => page.locator(sel).first().evaluate((e) => { const b = e.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; });
+  const [stage, strip] = [await at('.stage-wrap'), await at('.changes')];
+  check(stage.top >= 0 && stage.bottom <= strip.top + 1 && strip.bottom <= 701 && stage.height > 300, `phone: the drawing ${Math.round(stage.top)}-${Math.round(stage.bottom)}, the list under it ${Math.round(strip.top)}-${Math.round(strip.bottom)}`);
+  await row('U1').locator('.change').click();
+  await settle(page);
+  const now = await at('.stage-wrap'); const hl = await at('svg.bd2-overlay .hl');
+  check(now.top === stage.top && hl.top > now.top && hl.bottom < now.bottom, 'phone: a tap on a change shows it, the drawing stays where it is');
+  await shot('list-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+
+await part('kept', async () => {
+  const ready = () => page.waitForFunction(() => document.querySelector('.pcba3d-host')?.dataset.ready !== undefined && document.querySelector('.kp3d')?.dataset.painting !== '1' && document.querySelector('.kp3d-progress')?.hidden, null, { timeout: 120000 });
+  const cam = () => page.evaluate(() => { const v = document.querySelector('.pcba3d-host').viewer3d.view; return v.cameraText().split(',').map(Number); });
+  const apart = (x, y) => Math.max(...x.map((v, i) => Math.abs(v - y[i])));
+  await open(`${P}/layout?view=real&side=top`);
+  await row('R2').locator('.change').click();
+  await settle(page);
+  await page.keyboard.press('3');
+  await ready();
+  await page.waitForTimeout(600);
+  const selected = () => page.evaluate(() => [...document.querySelector('.pcba3d-host').viewer3d.view.selected.head]);
+  same([await selected(), q().get('cam'), q().get('mode')], [['R2'], null, null], '3D: the picked change is selected and gone to');
+  await page.evaluate(() => { window.kept = document.querySelector('.pcba3d-host').viewer3d; });
+  await page.locator('.kp3d-modes [data-mode="overlay"]').click();
+  const c = await page.locator('.kp3d-canvas').boundingBox();
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height * 0.3);
+  await page.mouse.down(); await page.mouse.move(c.x + c.width / 2 + 90, c.y + c.height * 0.3 + 50, { steps: 5 }); await page.mouse.up();
+  await page.waitForTimeout(1500);
+  const before = await cam();
+  check(q().get('mode') === 'overlay' && (q().get('cam') || '').split(',').length === 9, `3D: mode and camera are in the address: ${page.url()}`);
+  const link = `#${page.url().split('#')[1]}`;
+  await tab('schematic');
+  await row('U1').locator('.change').click(); // something else is picked meanwhile
+  await settle(page);
+  const t0 = Date.now();
+  await page.keyboard.press('3');
+  await page.waitForTimeout(300);
+  same(await page.evaluate(() => [document.querySelector('.pcba3d-host').viewer3d === window.kept, document.querySelector('.kp3d').dataset.mode, document.querySelector('.kp3d-progress').hidden]), [true, 'overlay', true], '3D: back in the tab it is the same view, not loaded again');
+  same(await selected(), ['U1'], '3D: with what was picked meanwhile');
+  check(Date.now() - t0 < 5000, `3D: back after ${Date.now() - t0} ms`);
+  await page.locator('.item-link', { hasText: 'demo_panel' }).click();
+  await settle(page);
+  same(await page.evaluate(() => window.kept.view.disposed), true, '3D: another project opens: its memory is given back');
+  await open(link);
+  await ready();
+  await page.waitForTimeout(800);
+  same(await page.evaluate(() => document.querySelector('.kp3d').dataset.mode), 'overlay', '3D: a copied link opens the mode');
+  check(apart(await cam(), before) < 0.2, `3D: and looks from the same place: ${await cam()} / ${before}`);
+  // a part on the other side: the board turns
+  await open('#/p/planes/pcba3d');
+  await ready();
+  await row('R10').locator('.change').click();
+  await page.waitForTimeout(1200);
+  check((await cam())[2] < 0, `3D: a part on the bottom is seen from below: ${await cam()}`);
+  await shot('kept-bottom');
+});
 
 await part('names', async () => {
   const N = '#/p/renumbered';
@@ -553,7 +782,7 @@ await part('views', async () => {
   await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
   same(await areas(), 'top: 1 changed area on F.Paste', 'solder paste counts, though it is not ticked');
   await pick('Board side', 'bottom');
-  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
+  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Zones refilled, no visible change: B.Cu. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
   await open(`${S}/layout?view=real&side=top&mode=diff&show=parts,paste`);
   const label = page.locator('.layer-row[data-layer="F.Cu-In1.Cu"] .layer-name');
   await pick('Board view', 'layers');

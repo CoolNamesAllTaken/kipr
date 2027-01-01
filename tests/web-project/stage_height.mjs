@@ -32,7 +32,7 @@ const measure = (sel) => {
   const s = document.querySelector(sel);
   if (!s) return null;
   const r = s.getBoundingClientRect();
-  const bottoms = [...document.querySelectorAll('.side-col, .diff-changes')].map((e) => e.getBoundingClientRect().bottom);
+  const bottoms = [...document.querySelectorAll('.side-col, .changes')].map((e) => e.getBoundingClientRect().bottom);
   return {
     top: r.top, h: r.height, w: r.width, vh: innerHeight, vw: innerWidth,
     mainScrolls: m.scrollHeight > m.clientHeight + 1,

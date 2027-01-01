@@ -242,7 +242,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     selected = place ? movedItems.find((m) => m.change === place.change) || null : null; // shown unwashed
     stage.setQuiet(mode === 'diff' ? quietArea() : null);
     if (!place?.box) { stage.highlight(null); return; }
-    if (now.bring) stage.zoomTo(place.box);
+    if (now.bring) stage.zoomTo(around(place.box, 10));
     if (now.passive) stage.highlight(null); else stage.highlight(place.box, place.sides);
     if (now.bring) writeRoute();
   }
@@ -317,7 +317,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     const base = on('base'); const head = on('head');
     const here = place?.sheet === sheet.id ? place : null;
     if (entry?.kind === 'net') { stage.setFocus(null); stage.setWires({ base, head, now: here?.box }); } else { stage.setWires(null); stage.setFocus({ base: base.map((p) => p.box), head: head.map((p) => p.box) }); }
-    if (move && here) stage.zoomTo(grow(here.box, Math.max(12, Math.max(here.box.w, here.box.h) * 0.4)));
+    if (move && here) stage.zoomTo(around(here.box, 12));
   }
 
   function onRender(e) {
@@ -377,7 +377,7 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
     }).catch((e) => { if (!destroyed) clear(stageWrap).append(el('div', { class: 'empty' }, e.message)); });
 
   // "at=x,y[,w,h]" (links from the ERC/DRC tab, e.g. a grid finding): zoom there and outline it
-  function showAt(box) { stage.zoomTo(box); stage.highlight(box); }
+  function showAt(box) { stage.zoomTo(around(box, 10)); stage.highlight(box); }
 
   return {
     get mode() { return compareMode; },
@@ -423,3 +423,5 @@ function createSheetView(project, sheet, mainBox, sheetMenu, ctx, params, bothSi
 
 
 const grow = (b, d) => ({ x: b.x - d, y: b.y - d, w: b.w + 2 * d, h: b.h + 2 * d });
+/** A box with what is around it, `least` mm of it: one sees where it is. */
+const around = (b, least) => grow(b, Math.max(least, Math.max(b.w, b.h) * 0.4));

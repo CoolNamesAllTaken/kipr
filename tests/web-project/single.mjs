@@ -10,7 +10,7 @@
 // Exits 1 on any difference, page or console error, or request. Prints what was used.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, allLayers, more3d } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '' });
 if (!a.site) { console.error('usage: node single.mjs --site OUT [--page FILE] [--shots DIR]'); process.exit(2); }
@@ -108,7 +108,7 @@ for (const p of review.projects || []) {
       if (n) { await single.locator('.find-row').first().click(); await settle(single); check(single.url().includes(`${kind}=`) && await single.locator('.selection-bar').isVisible(), `${p.slug} ${name}: find a ${kind} (of ${n})`); await shot(`${p.slug}-${name}-${kind}`); }
       await single.locator('.find-popup .seg [data-kind="all"]').evaluate((b) => b.click());
       await single.evaluate(() => document.activeElement?.blur());
-      await single.locator('h1').first().click();
+      await single.locator('.changes-head h2').click();
       await single.keyboard.press('Escape');
     }
     await single.keyboard.press('f'); // as it was
@@ -146,8 +146,12 @@ for (const p of review.projects || []) {
     if (await single.locator('.change').count()) {
       await single.keyboard.press('n');
       await single.waitForTimeout(400);
-      check(/[?&]c=/.test(single.url()), `${p.slug} ${name}: next change (n)`);
+      check(/[?&]change=/.test(single.url()), `${p.slug} ${name}: next change (n)`);
+      await single.locator('.change-row > input').first().check();
+      check(await single.locator('.change-row > input').first().isChecked() && !/^0 reviewed/.test(await single.locator('.changes-done').textContent()), `${p.slug} ${name}: tick a change`);
+      await single.locator('.change-row > input').first().uncheck();
       await single.keyboard.press('Escape');
+      if (!single.url().includes(`/${name}`)) { await single.locator(`.tab[data-tab="${name}"]`).click(); await settle(single); } // it was in another view
     }
     const boxes = single.locator('.boxes-toggle');
     const pressed = await boxes.getAttribute('aria-pressed');
@@ -191,6 +195,7 @@ for (const p of review.projects || []) {
         await box.uncheck();
       }
     }
+    await allLayers(single);
     await single.locator('.view-box button', { hasText: /^Copper$/ }).first().click();
     await settle(single);
     await changes(single, STAGE, `${p.slug} layout: tick a layer`, () => single.locator('input#ly-F_Cu').uncheck());
@@ -216,13 +221,15 @@ for (const p of review.projects || []) {
     const button = (text, where = '.kp3d-toolbar') => single.locator(`${where} button`, { hasText: new RegExp(`^${text}`) }).first();
     for (const m of ['Overlay', 'Changes', 'Side by side']) { await changes(single, S, `${p.slug} 3D: ${m}`, () => button(m).click()); await shot(`${p.slug}-3d-${m.replace(/\W+/g, '-')}`); }
     for (const v of ['Bottom', 'Top', 'Iso']) { await changes(single, S, `${p.slug} 3D: ${v} view`, () => button(v).click()); await shot(`${p.slug}-3d-${v}`); }
+    await more3d(single);
     if (await button('GLB').isEnabled()) { await changes(single, S, `${p.slug} 3D: board from the GLB`, () => button('GLB').click()); if (silk) { await changes(single, S, `${p.slug} 3D: silk off (the GLB's board)`, () => single.locator('input[data-toggle="silk"]').uncheck()); await single.locator('input[data-toggle="silk"]').check(); } await button('Fab').click(); await single.waitForTimeout(800); used.push(`${p.slug} 3D: board from the gerbers`); }
-    for (const t of ['components', 'board', 'mask']) {
+    for (const t of ['components', 'board', 'mask']) { // (beside the panel: it closes)
       const cb = single.locator(`input[data-toggle="${t}"]`);
       await changes(single, S, `${p.slug} 3D: ${t} off`, () => cb.uncheck());
       await cb.check();
       await single.waitForTimeout(300);
     }
+    await more3d(single);
     const paste = single.locator('button[data-toggle="paste"]');
     const was = await paste.getAttribute('aria-pressed');
     await paste.click();
@@ -240,6 +247,7 @@ for (const p of review.projects || []) {
     await changes(single, S, `${p.slug} 3D: drag to turn`, async () => { await single.mouse.move(st.x + st.width / 4, st.y + st.height / 2); await single.mouse.down(); await single.mouse.move(st.x + st.width / 4 + 120, st.y + st.height / 2 + 30, { steps: 5 }); await single.mouse.up(); });
     await changes(single, S, `${p.slug} 3D: wheel zoom`, () => single.mouse.wheel(0, -500));
     const listed = () => single.locator('.kp3d-rows li[data-ref]').count();
+    await single.locator('button[data-toggle="parts"]').click();
     const chip = single.locator('.kp3d-chip[data-status="unchanged"]');
     const n0 = await listed();
     await chip.click();
@@ -293,9 +301,9 @@ if (part('shell')) {
   check(await single.locator('#help').isVisible(), 'help (?)');
   await single.keyboard.press('Escape');
   if ((review.projects || []).length) {
-    await single.locator('#sidebar input').fill('zzzz');
+    await single.locator('#sidebar .filter input').fill('zzzz');
     check(await single.locator('#project-list .item-link').count() === 0, 'project filter');
-    await single.locator('#sidebar input').fill('');
+    await single.locator('#sidebar .filter input').fill('');
     await single.locator('#project-list .item-link').first().click();
     await settle(single);
     for (const key of ['2', '4', '1']) await single.keyboard.press(key);

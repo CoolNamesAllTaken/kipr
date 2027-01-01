@@ -156,7 +156,7 @@ export function createLayoutView(project, container, ctx) {
     if (!place) { stage.highlight(null); return; }
     if (now.bring && zoom) {
       if (place.layer) showLayer(layers.find((x) => x.id === place.layer));
-      if (place.box) stage.zoomTo(place.box);
+      if (place.box) stage.zoomTo(grow(place.box, Math.max(4, Math.max(place.box.w, place.box.h) * 0.4))); // with what is around it
       pushRoute();
     }
     stage.highlight(now.passive ? null : place.box, place.sides);
@@ -232,8 +232,10 @@ export function createLayoutView(project, container, ctx) {
     if (drawn.length) return null;
     // a part's value, or whether it is fitted, is in no drawing
     const parts = [...new Set(allChanges.filter((c) => c.kind === 'footprint' && !c.minor && faceOf(c.layer) === face && typeof c.ref === 'string').map((c) => c.ref))];
-    const elsewhere = [...layers].reverse().filter((l) => l.status && l.status !== 'unchanged' && isPhysical(l)).map((l) => l.id);
-    return [parts.length ? `The ${face} is drawn the same in base and head. Changed parts: ${some(parts)}.` : `The ${face} is identical in base and head: the diff shows no changes.`,
+    const elsewhere = [...layers].reverse().filter((l) => l.status && l.status !== 'unchanged' && l.refilled !== true && isPhysical(l)).map((l) => l.id);
+    const refilled = layers.filter((l) => l.refilled === true && l.side === face).map((l) => l.id);
+    return [parts.length || refilled.length ? `The ${face} is drawn the same in base and head.` : `The ${face} is identical in base and head: the diff shows no changes.`,
+      parts.length ? `Changed parts: ${some(parts)}.` : '', refilled.length ? `Zones refilled, no visible change: ${some(refilled)}.` : '',
       elsewhere.length ? `Changed elsewhere: ${some(elsewhere)}.` : ''].filter(Boolean).join(' ');
   }
 
@@ -267,7 +269,7 @@ export function createLayoutView(project, container, ctx) {
       ul.append(el('li', { class: `layer-row${few && !differs(l) ? ' rest' : ''}`, dataset: { layer: l.id } },
         cb, sw,
         el('button', { class: 'layer-name', title: `${l.id}: show only this layer (↑ / ↓ or [ / ] step); click again for the ticked layers`, onclick: () => { if (solo && focus === l) showTicked(); else selectLayer(l); } }, l.span ? [`${l.span[0]}-`, el('wbr'), l.span[1]] : l.id),
-        badge('status', l.status)));
+        l.refilled === true ? el('span', { class: 'badge status-minor', title: 'Its zones were filled again. No visible change.' }, 'refilled') : badge('status', l.status)));
     }
     if (layers.some(differs) && !layers.every(differs)) ul.after(el('button', { class: 'btn small all-layers', 'aria-expanded': String(!few), onclick: () => { allLayers = few; renderLayerPanel(); } }, few ? `All ${layers.length} layers` : 'Only changed layers'));
     layerPanel.append(el('p', { class: 'hint' }, 'Tick the layers to show. Click a name to show only that layer (↑ / ↓ or [ / ] step), again for the ticked layers.'));
@@ -309,13 +311,13 @@ export function createLayoutView(project, container, ctx) {
     const f = faceLayers(layers, face);
     return [f.outline, f.copper, f.mask, f.silk, SHOW.paste.get() ? f.paste : null, ...f.drills].filter(Boolean);
   }
-  /** Everything of this side that differs, whether it is switched on or not: its layers, the solder paste, the holes
+  /** Everything of this side that differs to see, whether it is switched on or not: its layers, the solder paste, the holes
    * through the board and the blind ones that begin here. {drawn, undrawn}: `undrawn` has no file to compare. */
   function changedLayers() {
     const f = faceLayers(layers, face);
     const outer = f.copper?.id;
     const all = [f.outline, f.copper, f.mask, f.silk, f.paste, ...layers.filter((l) => l.kind === 'drill' && (!l.span || l.span.includes(outer)))];
-    const changed = all.filter((l) => l?.status && l.status !== 'unchanged');
+    const changed = all.filter((l) => l?.status && l.status !== 'unchanged' && l.refilled !== true);
     const has = (l) => ['base', 'head'].some((s) => (useGl ? gerberOf(l, s) : svgOf(l, s)));
     return { drawn: changed.filter(has), undrawn: changed.filter((l) => !has(l)) };
   }

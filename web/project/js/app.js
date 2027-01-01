@@ -101,7 +101,7 @@ function renderHeader(p = null, { middle = [], tools = [] } = {}) {
   const src = p ? blobUrl(r.repo, obj(p.status === 'removed' ? r.base : r.head)?.sha, typeof p.path === 'string' ? p.path : '') : null;
   const name = p ? String(p.name || p.slug) : '';
   append(clear($('#header')), [
-    !p || state.projects.length > 1 ? el('a', { class: 'title', href: '#/', title: p ? 'All projects of this review' : null }, p ? 'All projects' : 'Project review') : null,
+    !p || state.projects.length > 1 ? el('a', { class: 'title', href: '#/', title: p ? 'All projects of this review' : null }, p ? '‹ Projects' : 'Project review') : null,
     p ? el('h1', { title: [String(p.path || name), kindIcon(p) ? kindTitle(p) : ''].filter(Boolean).join('\n') }, kindIcon(p), src ? el('a', { href: src }, name) : name) : null,
     p && p.status !== 'modified' ? badge('status', p.status) : null,
     !p && repo ? el('span', { class: 'hdr-item' }, el('a', { href: repo }, repo.replace(/^https?:\/\/(www\.)?/, ''))) : null,
@@ -265,13 +265,14 @@ function setRoute(partial, replace = true) {
 /** The view that shows the first change, else the first there is. */
 function defaultTab(p) {
   const t = state.shell?.changes.firstTab();
-  if (t && t !== 'bom') return t;
+  if (t) return t;
   if (p.schematic) return 'schematic';
   if (p.pcb) return 'layout';
   return 'bom';
 }
 
-const PLACED = ['z', 'at', 'part', 'net', 'change', 'cam', 'q'];
+// a route with one of these says what to show; else a view opens on the first change
+const PLACED = ['z', 'at', 'part', 'net', 'change', 'cam', 'view', 'side', 'on', 'q', 'st'];
 
 function route() {
   const r = parseHash(location.hash);
@@ -285,7 +286,9 @@ function route() {
   const changes = state.shell?.changes;
   const arrive = state.arrive?.slug === p?.slug ? state.arrive : null;
   state.arrive = null;
-  if (p && (!r.tab || !tabsOf(p).some(([t]) => t === r.tab))) r.tab = defaultTab(p);
+  const all = arrive ? sequence(changes.data) : []; // n or p came from another project: where it goes on
+  const going = arrive?.undone ? all.find((x) => !state.reviewed.has(`${p.slug}:${x.id}`)) : all.at(arrive?.end ?? 0);
+  if (p && (!r.tab || !tabsOf(p).some(([t]) => t === r.tab))) r.tab = (going && changes.tabOf(going)) || defaultTab(p);
   // The item (layer, sheet) is not part of the key: back / forward or a link to another layer or sheet of
   // the view on show goes to its onParams(params, item), which keeps the compare mode, zoom etc.
   const key = p ? `${p.slug}|${r.tab}` : null;
@@ -312,7 +315,7 @@ function route() {
   }
   state.viewKey = key;
   state.project = p;
-  if (arrive) { const all = sequence(changes.data); const e = arrive.undone ? all.find((x) => !state.reviewed.has(`${p.slug}:${x.id}`)) : all.at(arrive.end); if (e) changes.pick(e, { place: 0, go: false }); }
+  if (going) changes.pick(going, { place: 0, go: false });
   // nothing asked for: the first change, on the sheet or the side of the board where it is
   else if (fresh && !selection()) changes.open(r.tab);
   // a tab opened with a change or selection it has not shown yet goes to it, unless the link says what to show
@@ -389,10 +392,10 @@ export function fontWarning(holder) {
   const faces = arr(obj(obj(holder)?.fonts)?.missing).filter((x) => typeof x === 'string' && x).slice(0, 20);
   if (!faces.length) return null;
   const one = faces.length === 1;
-  return el('div', { class: 'notice font-warning', role: 'note' }, el('b', {}, 'Fonts: '),
+  return el('details', { class: 'notice font-warning' }, el('summary', {}, `Font${one ? '' : 's'} replaced: ${faces.join(', ')}`), el('p', {},
     `Font${one ? '' : 's'} ${faces.map((f) => `'${f}'`).join(', ')} ${one ? 'is' : 'are'} not available in CI; KiCad substituted ${one ? 'it' : 'them'}, `
     + 'so silkscreen text sizes and text-dependent DRC results (silk_edge_clearance, silk_overlap, text clearance…) may differ from '
-    + "the designer's machine. DRC violations involving that text are marked font-dependent.");
+    + "the designer's machine. DRC violations involving that text are marked font-dependent."));
 }
 
 // --- project page -------------------------------------------------------------------------------------
@@ -412,9 +415,9 @@ function openProject(p) {
   const note = el('div', { class: 'notice small', role: 'status' });
   note.hidden = true;
   const errors = arr(p.errors).filter((x) => typeof x === 'string');
-  const head = el('div', { class: 'view-head' }, panelLine(p, obj(state.review) || {}), ...(state.projects.length === 1 ? runNotices() : []),
+  const head = el('div', { class: 'view-head' }, el('div', { class: 'notices' }, panelLine(p, obj(state.review) || {}), ...(state.projects.length === 1 ? runNotices() : []),
     errors.length ? el('details', { class: 'notice' }, el('summary', {}, `${errors.length} export problem${errors.length > 1 ? 's' : ''}`), el('ul', {}, errors.map((e) => el('li', {}, e)))) : null,
-    obj(state.review)?.fonts && state.projects.length === 1 ? null : fontWarning(p), note, bar.el);
+    obj(state.review)?.fonts && state.projects.length === 1 ? null : fontWarning(p)), note, bar.el);
   state.shell = {
     project: p, changes, finder, bar, tabBar, head, box: null, kept: null,
     notice(text) { note.hidden = !text; note.textContent = text || ''; },
@@ -590,7 +593,7 @@ function onKey(e) {
   } else if (e.key === '/') {
     e.preventDefault();
     // the drawings are where a part or net is looked for; from the ERC/DRC tab and the overview / goes to the projects
-    if (state.project && state.route.tab !== 'checks') state.shell?.finder.focus(); else $('#sidebar input')?.focus();
+    if (state.project && state.route.tab !== 'checks') state.shell?.finder.focus(); else ($('#sidebar .filter input') || $('.find-input'))?.focus();
   }
 }
 

@@ -269,8 +269,9 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
       if (!e || (active && tabsOf(current).includes(view))) return;
       if (active) peek = e; else pick(e, { go: false });
     },
-    /** The first change of all, and the view to see it in. */
-    firstTab() { const e = listed().find((x) => !done(x)) || listed()[0]; return e ? tabsOf(e)[0] || null : null; },
+    /** The view to see a change in, and that of the first one that is not reviewed. */
+    tabOf: (e) => tabsOf(e).find((t) => t !== 'bom') || null,
+    firstTab() { const e = listed().find((x) => !done(x)) || listed()[0]; return e ? tabsOf(e).find((t) => t !== 'bom') || null : null; },
     /** A drawing that differs without a known change: where it differs, once that is measured. */
     setRegions(view, item, boxes) {
       for (const e of data.items) {

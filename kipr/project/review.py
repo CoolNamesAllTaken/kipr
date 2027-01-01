@@ -369,6 +369,9 @@ class ProjectReview:
             e["status"] = status
             e["semantic_changes"] = sum(1 for c in changes if lid in (c.get("layers") or [])
                                         or lid in (c.get("holes") or []))
+            here = [c for c in changes if lid in (c.get("layers") or []) and not c.get("minor")]
+            if status == "modified" and here and all((c.get("refill") or {}).get("quiet") for c in here):
+                e["refilled"] = True  # its zones were filled again, nobody can see where
             if kind in pcb.DOC_KINDS:
                 # notes and drawings often sit outside the board: where they are, for the frame and report crop
                 ext = []

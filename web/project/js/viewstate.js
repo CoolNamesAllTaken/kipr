@@ -103,6 +103,7 @@ export function layerNote(layer, mode, { bothSides = true, solo = true, version 
     return bothSides && only && only !== version ? `${id} is only in ${only}.` : null;
   }
   const diff = mode === 'diff';
+  if (layer.refilled === true) return `Zones of ${id} were filled again. No visible change.`;
   if (layer.status === 'unchanged') return `${id} is identical in base and head${diff ? ': the diff shows no changes' : ''}.`;
   if (bothSides && layer.status === 'added') return `${id} is only in head: ${diff ? 'all of it shows as added' : 'the base side is empty'}.`;
   if (bothSides && layer.status === 'removed') return `${id} is only in base: ${diff ? 'all of it shows as removed' : 'the head side is empty'}.`;
