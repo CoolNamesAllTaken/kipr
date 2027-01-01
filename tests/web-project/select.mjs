@@ -462,7 +462,8 @@ await part('ticks', async () => {
     same([/#\/p\/planes\/layout/.test(page.url()), await page.locator('#project-list').count()], [true, 0], 'a review of one project opens it');
     const size = (sel) => page.locator(sel).first().evaluate((e) => { const b = e.getBoundingClientRect(); return [b.width, b.height]; });
     const [[w, h], [, line]] = [await size('.stage-wrap'), await size('#header')];
-    check(w * h > 0.66 * 1366 * 650 && line < 46, `the drawing gets ${(100 * w * h / 1366 / 650).toFixed(0)} % of the window, the header is ${line} px high`);
+    const least = await page.locator('.diff-main > .notice:visible').count() ? 0.6 : 0.66; // without WebGL2 a line says so
+    check(w * h > least * 1366 * 650 && line < 46, `the drawing gets ${(100 * w * h / 1366 / 650).toFixed(0)} % of the window, the header is ${line} px high`);
     await shot('list-laptop');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.unroute('**/project-review.json');
