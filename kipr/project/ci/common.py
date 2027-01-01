@@ -1,59 +1,21 @@
 """Shared helpers for the project-review CI tools.
 
 In the privileged publish job, project-review.json comes from a pull-request run and is
-UNTRUSTED: every value is type-checked here and every string is escaped (kipr.library.ci.common's
-md_* helpers: no raw HTML, @-mentions or remote images) before it reaches markdown or the API.
+UNTRUSTED: every value is type-checked here and every string is escaped (code() and plain() of
+kipr.library.ci.common: no markup, links, mentions or issue references) before it reaches markdown or the API.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from kipr.library.ci.common import (SHA_RE, GitHub, check_repo, check_sha, load_json, log, md_inline,  # noqa: F401
+from kipr.library.ci.common import (SHA_RE, GitHub, check_repo, check_sha, code, load_json, log, plain,  # noqa: F401
                                     parse_pr_number, safe_http_url, safe_repo_path, truncate, write_outputs)
 
 MARKER = "<!-- kipr-project-review -->"
 CHECK_KINDS = ("erc", "drc")
 STATUSES = ("added", "removed", "modified", "unchanged")
 SEVERITY_ICON = {"error": "🔴", "warning": "🟠"}
-
-
-# what markdown or GitHub gives a meaning to: written as character references it stays a character
-_MARKUP = re.compile(r"[&<>\\`*~\[\]|#@]|(?<!\w)_|_(?!\w)|:(?=/)|(?<=mailto):|(?<=xmpp):", re.I)  # an _ within a word is only that
-
-
-ZWSP = "&#8203;"  # a zero-width space: what stands on both sides of it is not read as one
-
-
-def _one_line(v, maxlen: int) -> str:
-    return truncate(re.sub(r"\s+", " ", str(v if v is not None else "").replace("\0", "")).strip(), maxlen)
-
-
-def _characters(s: str) -> str:
-    s = _MARKUP.sub(lambda m: f"&#{ord(m.group())};", s)
-    s = re.sub(r"(?<=[\w.+-])&#64;", "&#64;" + ZWSP, s)  # GitHub makes a link of an e-mail address, also in <code>,
-    return re.sub(r"\b(www)\.", r"\1&#46;", s, flags=re.I)  # and of a bare www.
-
-
-def code(v, maxlen: int = 120) -> str:
-    """A name or a text of the design as <code>: one line, no markup, no links, and GitHub looks for neither
-    mentions nor issue numbers inside (a markdown code span would keep `<` and `|`)."""
-    s = _characters(_one_line(v, maxlen))
-    return f"<code>{s}</code>" if s else ""
-
-
-def plain(v, maxlen: int = 200) -> str:
-    """Untrusted words in the running text, on one line: as code(), with a zero-width space where GitHub would make a
-    mention, an issue or a commit of them, and every $ by itself (two make a formula). GitHub looks for these in
-    the finished page, where a character reference is the character."""
-    s = _one_line(v, maxlen)
-    # commit hashes first, while there are no character references with digits in them; digits alone are a date or a part number
-    s = re.sub(r"(?<![0-9A-Za-z])(?=[0-9]*[a-f])[0-9a-f]{7,40}(?![0-9A-Za-z])", lambda m: "\0".join(re.findall(".{1,6}", m.group())), s, flags=re.I)
-    s = _characters(s).replace("$", "<span>$</span>").replace("&#64;" + ZWSP, "&#64;")
-    s = s.replace("&#64;", "&#64;" + ZWSP).replace("&#35;", "&#35;" + ZWSP)
-    s = re.sub(r"\b(GH-)(?=\d)", "\\1\0", s, flags=re.I)
-    s = re.sub(r"/(issues?|pulls?|discussions)/(?=\d)", "/\\1/\0", s, flags=re.I)
-    return s.replace("\0", ZWSP)
 
 
 def d(v) -> dict:

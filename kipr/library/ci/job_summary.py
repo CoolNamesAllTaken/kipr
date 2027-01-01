@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 
 from .common import (SEVERITY_RANK, finding_line_no, findings_of, item_review, klc_not_checked, load_site,
-                     md_inline, overall_verdict, reencoded_file_notes, reencoded_summary, safe_http_url,
+                     plain, prose, overall_verdict, reencoded_file_notes, reencoded_summary, safe_http_url,
                      safe_repo_path, verdict_of)
 
 MAX_ANNOTATIONS = 50        # GitHub's per-job cap
@@ -38,7 +38,8 @@ def annotations(manifest, review) -> list[str]:
     for item in manifest["items"]:
         for f in findings_of(item_review(review, item.get("id"))):
             rows.append((item, f))
-    for f in (review or {}).get("pr_findings") or []:
+    of_pr = (review or {}).get("pr_findings")
+    for f in of_pr if isinstance(of_pr, list) else ():
         if isinstance(f, dict):
             rows.append(({}, f))
     rows.sort(key=lambda r: -SEVERITY_RANK.get(r[1].get("severity"), -1))
@@ -84,15 +85,15 @@ def summary(site: Path, manifest, review, links: list[tuple[str, str]]) -> str:
                 f"{verdicts.count('pass')} pass" if review else "")
              + f" · findings: {sev['error']} error(s), {sev['warning']} warning(s), {sev['info']} info"
              + (f" · **KLC could not check {n_klc} item(s)**" if n_klc else "")
-             + (f" · not counted: {md_inline(reencoded_summary(manifest), 120)}" if manifest.get("reencoded_items") else ""),
+             + (f" · not counted: {plain(reencoded_summary(manifest), 120)}" if manifest.get("reencoded_items") else ""),
              ""]
-    lines += [f"> {md_inline(n, 300)}" for n in reencoded_file_notes(manifest)[:20]]
+    lines += [f"> {prose(n, 300)}" for n in reencoded_file_notes(manifest)[:20]]
     if reencoded_file_notes(manifest):
         lines.append("")
     good = [(n, safe_http_url(u)) for n, u in links]
     good = [(n, u) for n, u in good if u]
     if good:
-        lines += ["**Artifacts:** " + " · ".join(f"[{md_inline(n, 80)}]({u})" for n, u in good), ""]
+        lines += ["**Artifacts:** " + " · ".join(f"[{plain(n, 80)}]({u})" for n, u in good), ""]
         lines += ["Open `component-review.html` straight in the browser (no JavaScript, everything embedded). "
                   "The viewer zip holds the interactive 3D viewer: unzip it and open `index.html`.", ""]
     md = site / "review.md"

@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 import lib_mock_site as make_mock  # noqa: E402
 
 from kipr.library.ci import common, deploy_pages, job_summary, post_review, resolve_pr, sanitize_site  # noqa: E402
-from kipr.library.ci.make_comment import Ctx, build_comment, finding_key  # noqa: E402
+from kipr.library.ci.make_comment import Ctx, build_comment, finding_key, reencoded_section  # noqa: E402
 
 HEAD = "1627ad2136c15edddf09c6034d03ee3de04acf9b"
 PAGES = "0123456789abcdef0123456789abcdef01234567"
@@ -51,13 +51,129 @@ class TestValidation(unittest.TestCase):
             common.check_repo("a/../b")
 
     def test_markdown_escaping(self):
-        s = common.md_inline("<img src=x onerror=alert(1)> @team | ![p](http://e/x.png)\n<!-- component-review -->")
-        self.assertNotIn("<", s)
-        self.assertNotIn("@team", s)
-        self.assertNotIn("![", s)
-        self.assertNotIn("\n", s)
-        self.assertIn("\\|", s)
-        self.assertNotIn(common.MARKER, common.md_block(common.MARKER))
+        text = "<img src=x onerror=alert(1)> @team | ![p](http://e/x.png)\n<!-- component-review -->"
+        for s in (common.plain(text), common.code(text)[6:-7], common.prose(text).replace("<br>", "")):
+            for bad in "<>@|[]\n":
+                self.assertNotIn(bad, s)
+        self.assertNotIn(common.MARKER, common.prose(common.MARKER))
+
+    def test_plain_text_makes_no_reference(self):
+        """GitHub looks for mentions, issues, commits and formulas in the finished page: a zero-width space parts them."""
+        z = common.ZWSP
+        for text, want in (("a @team", f"a &#64;{z}team"), ("me@x.example", f"me&#64;{z}x.example"), ("#12", f"&#35;{z}12"), ("gh-12", f"gh-{z}12"),
+                           ("o/r/issues/12", f"o/r/issues/{z}12"), ("o/r/pull/7", f"o/r/pull/{z}7"), ("$x$", "<span>$</span>x<span>$</span>"),
+                           ("7fd1a60b01f9", f"7fd1a6{z}0b01f9"), ("www.x.example", "www&#46;x.example"), ("https://x.example", "https&#58;//x.example")):
+            self.assertEqual(common.plain(text), want)
+        # what a library's names and texts really look like stays as it is
+        for text in ("R_0402_1005Metric", "SOIC-8-1EP_3.9x4.9mm", "LQW15AN3N9B00D", "0.5 mm (min. 0.2)", "format 20231120 → 20251024", "Custom_Audio:NS4168", "10 µF ±10 %"):
+            self.assertEqual(common.plain(text), text)
+        self.assertEqual(common.plain("a\0b"), "ab")
+
+    def test_letters_as_github_counts_them(self):
+        """An _ or an é before it does not hide a www., a GH- or an _ from GitHub, as Python's \\b and \\w would have it."""
+        z, u = common.ZWSP, "&#95;"
+        for text, want in (("X_www.x.example", "X_www&#46;x.example"), ("éwww.x.example", "éwww&#46;x.example"), ("éGH-1", f"éGH-{z}1"), ("_gh-1", f"{u}gh-{z}1"),
+                           ("__i__", f"{u}{u}i{u}{u}"), ("a__b", f"a{u}{u}b"), ("a_b", "a_b"),
+                           ("CVE-2021-44228", f"CVE-{z}2021-44228"), ("xGHSA-jfh8-c2jp-5v3q", f"xGHSA-{z}jfh8-c2jp-5v3q"), (":tada:", f":{z}tada:"), ("a:+1:", f"a:{z}+1:")):
+            self.assertEqual(common.plain(text), want)
+            self.assertEqual(common.prose(text), want)
+        self.assertEqual(common.code("X_www.x.example"), "<code>X_www&#46;x.example</code>")
+        for text in ("12:30:45", "Device:R:C", "a: b: c"):
+            self.assertEqual(common.plain(text).replace(z, ""), text)
+        self.assertEqual(common.plain("12:30:45"), "12:30:45")
+
+    def test_characters_that_nobody_sees_are_left_out(self):
+        for hidden in "\0\x01\x7f\u00ad\u200b\u200d\u200e\u202e\u2066\u2069\ufeff\u3164\U000e0041":
+            for f in (common.plain, common.prose, lambda v: common.code(v)[6:-7]):
+                self.assertEqual(f(f"a{hidden}b"), "ab", ascii(hidden))
+            self.assertEqual(common.plain(f"GH-{hidden}1"), f"GH-{common.ZWSP}1")
+        for seen in ("é 漢 µ Ω °", "😀", "עברית", "a\u00a0b"):
+            self.assertEqual(common.plain(seen), " ".join(seen.split()))
+        self.assertEqual(common.code("a\ud83d"), "<code>a\ufffd</code>")
+
+    def test_a_text_begins_no_list_and_no_line(self):
+        for text, want in (("- a", "&#45; a"), ("+ a", "&#43; a"), ("1. a", "1&#46; a"), ("12) a", "12&#41; a"), ("---", "&#45;--"), ("- - -", "&#45; - -"), ("===", "&#61;=="), ("-", "&#45;"),
+                           ("-5 V", "-5 V"), ("+3V3", "+3V3"), ("1.5 k", "1.5 k"), ("a - b", "a - b"), ("2026-12-31", "2026-12-31")):
+            self.assertEqual((common.plain(text), common.prose(text)), (want, want))
+
+    def test_a_text_is_no_box_to_tick_and_no_coloured_note(self):
+        """GitHub reads "[x] " at the start of a list entry and "[!NOTE]" at the start of a quote, also as character references."""
+        z = common.ZWSP
+        for text, want in (("[x] a", f"&#91;{z}x&#93; a"), ("[X] a", f"&#91;{z}X&#93; a"), ("[ ] a", f"&#91;{z} &#93; a"), ("[!NOTE]", f"&#91;{z}!NOTE&#93;"), ("[!warning]\na", None),
+                           ("[1] a", "&#91;1&#93; a"), ("a [x] b", "a &#91;x&#93; b")):
+            for f in (common.plain, common.prose):
+                self.assertEqual(f(text), want or f"&#91;{z}!warning&#93;" + (" a" if f is common.plain else "<br>a"))
+        manifest = {"items": [], "reencoded_items": [], "reencoded_files": [{"note": "[x] done"}, {"note": "[!NOTE]\nread"}]}
+        ctx = Ctx(Path("none"), REPO, 8, HEAD, "https://x.example", None)
+        body = "\n".join(reencoded_section(ctx, manifest))
+        self.assertIn(f"\n- &#91;{z}x&#93; done\n- &#91;{z}!NOTE&#93;<br>read", body)
+        self.assertIn(f"\n> &#91;{z}!NOTE&#93;<br>read", job_summary.summary(Path("none"), manifest, None, []))
+
+    def test_lengths_count_an_emoji_as_two(self):
+        self.assertEqual((common.size("a😀"), common.cut("a😀b", 2), common.cut("a😀b", 3), common.cut("ab", 9)), (3, "a", "a😀", "ab"))
+        self.assertEqual(common.truncate("😀" * 5, 10), "😀" * 5)
+        self.assertEqual(common.truncate("😀" * 6, 10), "😀" * 4 + "…")
+        self.assertEqual(common.fitting(["😀" * 5, "b"], 11, "{n} more"), ["😀" * 5, "1 more"])
+
+    def test_prose_keeps_our_own_markdown_only(self):
+        s = common.prose("Pin `A|B` has **no** number ([F5.3](https://klc.kicad.org/footprint/f5/f5.3/)).\n\n# not a heading\n- [x](https://e.example) `open")
+        self.assertEqual(s, "Pin <code>A&#124;B</code> has <b>no</b> number ([F5.3](https://klc.kicad.org/footprint/f5/f5.3/))."
+                            f"<br>&#35;{common.ZWSP} not a heading<br>- &#91;x&#93;(https&#58;//e.example) &#96;open")
+        for other in ("[F5.3](https://klc.kicad.org.e.example/)", "[F5.3](https://klc.kicad.org/a)b(c)", "[Fix](https://klc.kicad.org/)", "**a `b** c`"):
+            self.assertNotIn("](https://klc.kicad.org.e", common.prose(other))
+        self.assertNotIn("[Fix]", common.prose("[Fix](https://klc.kicad.org/)"))
+        self.assertEqual((common.prose(None), common.plain(None), common.code(None)), ("", "", ""))
+
+    def test_files_with_odd_values_still_get_a_comment(self):
+        """A list, an object or half a surrogate pair where a text belongs: the PR keeps its comment, and the rest of it is right."""
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td)
+            finding = {"severity": "error", "category": "c", "message": "told", "line": 2, "path": "lib_fp/A.pretty/B.kicad_mod"}
+            item = {"id": "a", "slug": "a", "kind": "footprint", "library": "A", "name": "B", "status": "added", "path": "lib_fp/A.pretty/B.kicad_mod"}
+            for where, keys in (("item", ("id", "kind", "status", "library", "name", "path", "slug", "warnings", "renders", "line_range", "reencode", "datasheet")),
+                                ("finding", ("severity", "category", "message", "suggestion", "path", "line")), ("review", ("verdict", "summary", "checks", "klc", "findings"))):
+                for key in keys:
+                    for odd in ([1], {"a": [1]}, 7, True, "\ud800", "a\udc00b", {"head": {"a": 1}}, {"head": [[1]]}):
+                        i, f = dict(item), dict(finding)
+                        r = {"verdict": "fail", "findings": [f]}
+                        {"item": i, "finding": f, "review": r}[where][key] = odd
+                        manifest = {"items": [i, {**item, "id": "z", "slug": "z", "name": "Other"}]}
+                        (site / "manifest.json").write_text(json.dumps(manifest))
+                        (site / "review.json").write_text(json.dumps({"items": {"a": r, "z": {"verdict": "warn", "findings": [finding]}}, "pr_findings": [f]}))
+                        with self.subTest(where=where, key=key, odd=ascii(odd)):
+                            m, rv = common.load_site(site)
+                            body = build_comment(Ctx(site, REPO, 8, HEAD, "https://x.example", None), m, rv)
+                            self.assertIn("A:Other", body)
+                            self.assertTrue(body.startswith(common.MARKER) and HEAD in body)
+                            inline, _ = post_review.inline_candidates(m, rv, {"lib_fp/A.pretty/B.kicad_mod": {1, 2}})
+                            sent = [body, [post_review.inline_body(x, y) for x, y, _p in inline], post_review.check_payload(HEAD, m, rv, "https://x.example/", "neutral"), job_summary.annotations(m, rv)]
+                            json.dumps(sent, ensure_ascii=False).encode("utf-8")
+
+    def test_findings_of_the_pr_that_are_no_list(self):
+        for odd in (7, True, "text", {"a": 1}, None):
+            review = {"items": {}, "pr_findings": odd}
+            self.assertEqual(job_summary.annotations({"items": []}, review), [], odd)
+            self.assertIn("Component review", job_summary.summary(Path("none"), {"items": []}, review, []))
+
+    def test_a_deeply_nested_file_is_one_that_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td)
+            (site / "manifest.json").write_text('{"items": ' + "[" * 200_000 + "]" * 200_000 + "}")
+            (site / "review.json").write_text('{"items": ' + '{"a":' * 200_000 + "1" + "}" * 200_000 + "}")
+            manifest, review = common.load_site(site)
+            self.assertEqual((manifest["items"], review), ([], None))
+            self.assertTrue(build_comment(Ctx(site, REPO, 8, HEAD, "https://x.example", None), manifest, review).startswith(common.MARKER))
+
+    def test_annotations_stay_one_line_and_one_command(self):
+        text = "x\r\n::error::planted\n##[error]y\u2028\x85\x0b::warning::z%0A::stop-commands::t,title=q:: @team <b>"
+        finding = {"severity": "error", "category": text, "message": text, "suggestion": text, "line": 3}
+        items = [{"id": k, "library": text, "name": text, "path": p} for k, p in (("a", "lib_fp/a,b:.kicad_mod"), ("b", "lib_fp/A.pretty/a,line=9.kicad_mod"))]
+        out = job_summary.annotations({"items": items}, {"items": {k: {"findings": [finding]} for k in "ab"}, "pr_findings": [{**finding, "path": "lib_3d/x.step"}]})
+        self.assertEqual(len(out), 2)  # a path with a colon is none, and that finding is not annotated
+        for line in out:
+            self.assertNotRegex(line, r"[\r\n]")  # what ends a line for the runner
+            self.assertTrue(line.startswith("::error file="))
+            self.assertEqual(line.split("::")[1].count(","), 2, line)  # file, line, title, and no other property
 
     def test_urls(self):
         self.assertIsNone(common.safe_http_url("javascript:alert(1)"))
@@ -245,6 +361,53 @@ class TestReview(Tmp):
         self.assertLess(len(body), 65536)
         self.assertIn("omitted", body)
 
+    HOSTILE = ("<b>x</b> @octocat [a](https://e.example) ![b](https://e.example/i.png) https://e.example www.e.example me@e.example "
+               "#12 GH-12 o/r/issues/12 `c` | <!-- component-review --> $z$")
+
+    def hostile(self, big=1):
+        """The mock review with that text in every field of the manifest and the review that a comment shows."""
+        text = self.HOSTILE * big
+        manifest, review = self.load()
+        finding = {"severity": "error", "category": text, "message": text, "suggestion": text, "path": "lib_fp/A.pretty/B.kicad_mod", "line": 3}
+        for i in manifest["items"]:
+            i.update(name=text, library=text, kind=text, warnings=[text] * 5, datasheet={"url": text})
+            review["items"][i["id"]] = {"verdict": "fail", "summary": text, "findings": [dict(finding, line=n) for n in range(30)],
+                                        "checks": [{"name": text, "result": "fail"}] * 9}
+        manifest["items"][0]["status"] = text
+        manifest["reencoded_items"] = [dict(manifest["items"][1], reencode={"explanation": text})] * 60
+        manifest["reencoded_files"] = [{"note": text}] * 60
+        review.update(summary_markdown=text, generator=text, pr_findings=[finding] * 60)
+        return manifest, review
+
+    def test_hostile_text_in_every_field(self):
+        manifest, review = self.hostile()
+        ctx = Ctx(self.site, REPO, 8, HEAD, "https://o.github.io/r/", PAGES)
+        item = manifest["items"][0]
+        inline = post_review.inline_body(item, review["items"][item["id"]]["findings"][0])
+        check = post_review.check_payload(HEAD, manifest, review, "https://o.github.io/r/", "neutral")["output"]["summary"]
+        for text in (build_comment(ctx, manifest, review, note=self.HOSTILE), inline, check):
+            self.assertIn("octocat", text)
+            for bad in ("<b>x", "@octocat", "](https://e.", "![", "https://e.", "www.e", " #12", "`", "issues/12", "$z$", "me@e"):
+                self.assertNotIn(bad, text)
+            outside = re.sub(r"<code>.*?</code>", "", text)
+            self.assertNotRegex(outside, r"&#(64|35);(?!&#8203;)|GH-12")
+        body = build_comment(ctx, manifest, review)
+        self.assertEqual(body.count(common.MARKER), 1)
+        rows = [r for r in body.splitlines() if r.startswith("| ❌")]
+        self.assertEqual(len(rows), len(manifest["items"]))
+        self.assertTrue(all(r.count("|") == 7 for r in rows))      # the text's own | does not make a cell
+
+    def test_longest_text_stays_under_githubs_limit(self):
+        manifest, review = self.hostile(big=40)
+        manifest["items"] = [dict(i, kind=f"{n} {self.HOSTILE}") for n in range(60) for i in manifest["items"]]
+        ctx = Ctx(self.site, REPO, 8, HEAD, "https://o.github.io/r/", PAGES)
+        body = build_comment(ctx, manifest, review, note=self.HOSTILE * 9)
+        self.assertLess(len(body), 65536)
+        self.assertTrue(body.startswith(common.MARKER))
+        self.assertIn("kipr-sha:" + HEAD, body)
+        self.assertIn("more in the viewer", body)
+        self.assertEqual(body.count("<details>"), body.count("</details>"))
+
     def test_pr_findings_and_generator(self):
         r = json.loads((self.site / "review.json").read_text())
         r["generator"] = "deterministic checks + KLC"
@@ -257,8 +420,8 @@ class TestReview(Tmp):
         ctx = Ctx(self.site, REPO, 8, HEAD, "https://o.github.io/r/", PAGES)
         body = build_comment(ctx, manifest, review)
         self.assertIn("### PR-level findings", body)
-        self.assertIn("`lib_3d/Custom_Module/SH1421-C.step`", body)
-        self.assertIn("unreferenced &lt;b&gt;&#64;x&lt;/b&gt;", body)
+        self.assertIn("<code>lib_3d/Custom_Module/SH1421-C.step</code>", body)
+        self.assertIn(f"unreferenced &#60;b&#62;&#64;{common.ZWSP}x&#60;/b&#62;", body)
         self.assertNotIn("<b>@x", body)
         self.assertNotIn("**info** ·  — ", body)      # message-less finding skipped
         self.assertIn("(deterministic checks + KLC)", body)

@@ -33,7 +33,7 @@ from pathlib import Path
 
 from . import ping
 from .common import (FINDING_MARKER_RE, MARKER, GitHub, check_repo, check_sha, findings_of,
-                     item_review, load_site, log, md_block, md_inline, overall_verdict,
+                     code, item_review, load_site, log, prose, plain, overall_verdict,
                      parse_pr_number, safe_http_url, safe_repo_path, verdict_of)
 from .make_comment import Ctx, build_comment, default_pages_url, finding_key, pr_findings_of
 
@@ -101,11 +101,11 @@ def inline_candidates(manifest, review, allowed: dict[str, object]):
 
 def inline_body(item: dict, f: dict) -> str:
     icon = {"error": "🔴", "warning": "🟠"}.get(f.get("severity"), "🔵")
-    lines = [f"{icon} **Component review · {md_inline(f.get('severity'), 10)}** · "
-             f"{md_inline(f.get('category'), 30)} · `{md_inline(item.get('name'), 80).replace('`', '')}`",
-             "", md_block(f.get("message"), 1500)]
+    lines = [f"{icon} **Component review · {plain(f.get('severity'), 10)}** · "
+             f"{plain(f.get('category'), 30)} · {code(item.get('name'), 80)}",
+             "", prose(f.get("message"), 1500)]
     if f.get("suggestion"):
-        lines += ["", f"_Suggestion:_ {md_block(f.get('suggestion'), 800)}"]
+        lines += ["", f"_Suggestion:_ {prose(f.get('suggestion'), 800)}"]
     lines += ["", f"<!-- cr-finding:{finding_key(f)} -->"]
     return "\n".join(lines)
 
@@ -142,7 +142,7 @@ def check_payload(head_sha: str, manifest, review, viewer_url: str, fail_conclus
             "details_url": viewer_url,
             "output": {"title": title[:200],
                        "summary": f"[Open the viewer]({viewer_url})\n\n"
-                                  + (md_block(review.get("summary_markdown"), 3000) if review else
+                                  + (prose(review.get("summary_markdown"), 3000) if review else
                                      "No review was produced for this run.")}}
 
 
