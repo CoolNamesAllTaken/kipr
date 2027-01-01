@@ -51,6 +51,10 @@ export async function alone(ctx, problems) {
   ctx.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !/^file:.*\/review\.html([#?]|$)/.test(r.url())) problems.push(`the single file asked for ${r.url()}`); });
 }
 
+/** How long a click or a wait may take. Without a graphics card the first 3D view paints the board in software and the page answers
+ *  nothing meanwhile: 20 to 90 s on a busy machine, with CI's 30 s by default a red by chance. */
+export const PATIENCE = 120000;
+
 /** Wait until the viewer has settled: no loading placeholders, no pending renders. */
 export async function settle(page, timeout = 20000) {
   await page.waitForLoadState('networkidle', { timeout }).catch(() => {});

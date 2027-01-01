@@ -10,7 +10,7 @@
 // Exits 1 on any difference, page or console error, or request. Prints what was used.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args, singleFile, alone, allLayers, more3d } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, allLayers, more3d, PATIENCE } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '' });
 if (!a.site) { console.error('usage: node single.mjs --site OUT [--page FILE] [--shots DIR]'); process.exit(2); }
@@ -30,6 +30,7 @@ async function open(offline) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   if (offline) await alone(ctx, problems);
   const page = await ctx.newPage();
+  page.setDefaultTimeout(PATIENCE);
   const tag = offline ? 'single' : 'http';
   page.on('pageerror', (e) => problems.push(`${tag} pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') problems.push(`${tag} console: ${m.text()}`); });

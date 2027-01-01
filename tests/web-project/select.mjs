@@ -29,7 +29,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as playwright from 'playwright';
-import { serve, launch, settle, args, singleFile, alone, pickSheet, more3d } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, pickSheet, more3d, PATIENCE } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '', mode: 'http', browser: 'chromium' });
 if (!a.site) { console.error('usage: node select.mjs --site OUT [--mode http|single] [--browser NAME] [--shots DIR]'); process.exit(2); }
@@ -46,6 +46,7 @@ const browser = a.browser === 'chromium' ? await launch() : await playwright[a.b
 const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
 if (a.mode === 'single') await alone(ctx, problems);
 const page = await ctx.newPage();
+page.setDefaultTimeout(PATIENCE);
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`); });
 
@@ -57,7 +58,7 @@ const zoomAt = async () => {
   return (q().get('z') || '').split(',').map(Number);
 };
 const open = async (hash) => { await page.goto('about:blank'); await page.goto(base + hash); await settle(page); };
-const tab = async (t) => { await page.locator(`.tabs .tab[data-tab="${t}"]`).click(); await settle(page); };
+const tab = async (t) => { await page.locator(`.tabs .tab[data-tab="${t}"]`).click(); await settle(page); if (t === 'pcba3d') await ready(); };
 const version = async (v) => { await page.locator(`.version-bar [data-version="${v}"]`).click(); await settle(page); };
 const pressed = () => page.locator('.version-bar [aria-pressed="true"]').textContent();
 const panes = () => page.locator('.bd2-pane').evaluateAll((ps) => ps.map((p) => p.dataset.side));
