@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 
+from kipr.library.ci.common import cut, size
 from kipr.library.ci.ping import link, sha_marker
 
 from .brief import MAX_ROWS, block, compared, count_of
@@ -71,12 +72,12 @@ def build_comment(doc: dict, run_url=None, site_url=None, report_url=None, data_
     if sha and marker and SHA_RE.fullmatch(sha):
         end += sha_marker(sha) + "\n"
     body = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).rstrip("\n")
-    if len(body) + len(end) > MAX_COMMENT and details:
+    if size(body) + size(end) > MAX_COMMENT and details:
         return build_comment(doc, run_url, site_url, report_url, data_url, head_sha,
                              (note + " " if note else "") + "The details are too long for a comment. Open the review to see them.",
                              details=False, marker=marker, viewer_url=viewer_url)
-    if len(body) + len(end) > MAX_COMMENT:  # hundreds of boards: whole lines, and the end stays (the next run looks for it)
-        body = body[:MAX_COMMENT - len(end) - 60].rsplit("\n", 1)[0] + "\n\nThe list is cut. The review has all of it."
+    if size(body) + size(end) > MAX_COMMENT:  # hundreds of boards: whole lines, and the end stays (the next run looks for it)
+        body = cut(body, MAX_COMMENT - size(end) - 60).rsplit("\n", 1)[0] + "\n\nThe list is cut. The review has all of it."
     return body + end
 
 

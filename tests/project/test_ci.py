@@ -190,7 +190,7 @@ def test_comment_escapes_untrusted_text(tmp_path):
     d["projects"][0]["checks"] = {"drc": {"new": [v]}, "erc": None}
     d["errors"], d["tool"], d["base"]["short"] = [evil], {"kicad": evil}, evil
     body = comment(tmp_path, d, note=evil)
-    for bad in ("<script", "@octocat", "![x]", "](https://evil", "https://evil", "www.evil", " #12", "**b**", " _i_", "~~s", "`"):
+    for bad in ("<script", "@octocat", "![x]", "](https://evil", "https://evil", "www.evil", " #12", "issues/12", "**b**", " _i_", "~~s", "`"):
         assert bad not in body, bad
     # GitHub looks for mentions and issue numbers in the finished page, but not in <code>
     outside = re.sub(r"<code>.*?</code>", "", body)
