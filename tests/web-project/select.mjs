@@ -1,7 +1,7 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,findings,changes,names,views,3d,xray]            (OUT: make_mock.py --site)
+//                   [--only version,find,findings,changes,names,views,3d,xray,planes]     (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
@@ -16,6 +16,8 @@
 //   DRC violation each find the view, the side and the layer they need.
 // xray: with a net selected in 3D the board becomes see-through and the net's copper shows on every layer, inner ones
 //   and blind vias included, with a legend; off, the board is as it was.
+// planes: a trace that runs on under planes, clicked there: it is found, and seen along its whole length (pixels at every
+//   half millimetre), in 2D and 3D, from both sides and aslant; before X-ray as dashes; a plane hides not even its own net.
 // 3d: Overlay and Changes keep the board's soldermask; Soldermask off shows bare copper (mask=0 in the URL); a
 //   part (also one without a 3D model) is framed on its side of the board, a net is drawn on it, a click finds it.
 import fs from 'node:fs';
@@ -198,7 +200,7 @@ await part('find', async () => {
   await page.locator('.seg[aria-label="Board side"] [data-mode="top"]').click();
   await settle(page);
   check(await draws(BLUE, 1), 'copper on the other side, in the other colour');
-  for (const [m, want] of [['diff', ['d-']], ['onion', ['d-d-']], ['swipe', ['d-d-']]]) {
+  for (const [m, want] of [['diff', ['d--']], ['onion', ['d-d-']], ['swipe', ['d-d-']]]) {
     await page.locator(`.seg[aria-label="Compare mode"] [data-mode="${m}"]`).click();
     await settle(page);
     same(await dims(), want, `the net stands out in ${m}`);
@@ -541,8 +543,22 @@ await part('views', async () => {
   same([await box('parts').isChecked(), await box('paste').isDisabled()], [true, true], 'from below: parts stay, no solder paste layer there');
   await pick('Board side', 'top');
   await pick('Compare mode', 'diff');
-  same([await box('parts').isDisabled(), await page.locator('.bd2-label').first().textContent(), await page.locator('.layer-note').textContent()],
-    [true, 'diff: top', 'The top is identical in base and head: the diff shows no changes.'], 'Diff compares the side, without parts');
+  const areas = () => soon(() => page.locator('.diff-count').textContent().catch(() => ''), (v) => /on /.test(v));
+  same([await box('parts').isDisabled(), await page.locator('.bd2-label').first().textContent(), await areas(), await page.locator('.layer-note').isVisible()],
+    [true, 'diff: top', 'top: 1 changed area on F.Cu-In1.Cu', false], 'Diff compares the side, without parts; a blind hole that begins there counts');
+  await pick('Board side', 'bottom');
+  same(await page.locator('.layer-note').textContent(), 'The bottom is identical in base and head: the diff shows no changes. Changed elsewhere: F.Cu-In1.Cu, In2.Cu.', 'nothing on this side: said, and where it is');
+  await pick('Board side', 'top');
+  await box('paste').uncheck().catch(() => {});
+  await open('#/p/planes/layout?view=real&side=top&mode=diff&show=none');
+  same(await areas(), 'top: 1 changed area on F.Paste', 'solder paste counts, though it is not ticked');
+  await pick('Board side', 'bottom');
+  same(await page.locator('.layer-note').textContent(), 'The bottom is drawn the same in base and head. Changed parts: R10. Changed elsewhere: F.Paste, F.Cu, In1.Cu, In2.Cu.', 'a part with another value is in no drawing: said');
+  await open(`${S}/layout?view=real&side=top&mode=diff&show=parts,paste`);
+  const label = page.locator('.layer-row[data-layer="F.Cu-In1.Cu"] .layer-name');
+  await pick('Board view', 'layers');
+  same([await label.evaluate((e) => e.scrollWidth <= e.clientWidth), (await label.getAttribute('title')).split(':')[0]], [true, 'F.Cu-In1.Cu'], 'the layer list names the drill files in full');
+  await pick('Board view', 'real');
   await pick('Compare mode', 'side');
   await box('parts').uncheck(); await box('paste').uncheck();
 
@@ -585,9 +601,10 @@ const in3d = (...colours) => page.evaluate((list) => {
   return list.map(([r, gr, b]) => { let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - r) + Math.abs(d[i + 1] - gr) + Math.abs(d[i + 2] - b) < 24) n++; return n; });
 }, colours);
 
+const LAYER = { 'F.Cu': [255, 65, 65], 'In1.Cu': [164, 255, 164], 'In2.Cu': [255, 154, 53], 'B.Cu': [99, 166, 255] };
+
 await part('xray', async () => {
   if (!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) { console.log(`select (${a.browser}): no WebGL2 here, X-ray not tried`); return; }
-  const LAYER = { 'F.Cu': [255, 65, 65], 'In1.Cu': [164, 255, 164], 'In2.Cu': [255, 154, 53], 'B.Cu': [99, 166, 255] };
   const seen = async () => (await in3d(...Object.values(LAYER))).map((n) => n > 20);
   const legend = () => page.locator('.kp3d-legend.xray').evaluate((e) => (getComputedStyle(e).display === 'none' ? null : [...e.querySelectorAll('[data-layer]')].map((x) => x.textContent)));
   const button = page.locator('.selection-bar [data-xray]');
@@ -617,7 +634,8 @@ await part('xray', async () => {
     return [box.left + ((m % c.width) + 0.5) * box.width / c.width, box.top + (Math.floor(m / c.width) + 0.5) * box.height / c.height];
   }, LAYER['In1.Cu']);
   await page.mouse.move(...at);
-  same(await soon(() => page.locator('.kp3d-tip').evaluate((e) => (e.hidden ? null : e.textContent)), (v) => v === 'In1.Cu'), 'In1.Cu', 'the pointer over inner copper names its layer');
+  const IN1 = 'Track · net /STEPS · In1.Cu · 0.25 mm';
+  same(await soon(() => page.locator('.kp3d-tip').evaluate((e) => (e.hidden ? null : e.textContent)), (v) => v === IN1), IN1, 'the pointer over inner copper names its layer');
   await page.mouse.click(...at); await page.waitForTimeout(400);
   same(q().get('net'), '/STEPS', 'a click on it keeps the net');
   await page.mouse.move(2, 2);
@@ -631,7 +649,7 @@ await part('xray', async () => {
   same(await legend(), ['F.Cu', 'In1.Cu vias only', 'In2.Cu', 'B.Cu vias only'], 'the next net too; where it only passes through is said');
   await version('both');
   await page.waitForTimeout(400);
-  check(/Layers evenly spaced: the board file has no stackup\./.test(await page.locator('.kp3d-legend.xray').textContent()), 'base has no stackup: said');
+  check(/Layers evenly spaced: the board file does not say how thick they are\./.test(await page.locator('.kp3d-legend.xray').textContent()), 'base has no stackup: said');
   same(await page.locator('.kp3d-legend.xray').count(), 1, 'one legend for both');
   await page.locator('.selection-bar button', { hasText: 'Clear' }).click();
   await page.waitForTimeout(400);
@@ -640,6 +658,112 @@ await part('xray', async () => {
   await page.goto(`${base}#/p/stacked/pcba3d?ver=head&net=/STEPS&xray=1`); await settle(page);
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray')?.dataset.net === '/STEPS');
   same(await all(), [true, true, true, true], 'a link opens on it');
+});
+
+await part('planes', async () => {
+  if (!await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))) { console.log(`select (${a.browser}): no WebGL2 here, planes not tried`); return; }
+  const S = '#/p/planes';
+  // the nets' tracks as make_mock.py draws them; a point every half millimetre, clear of vias and pads
+  const TRACKS = {
+    '/RUN': [['F.Cu', [106.5, 90], [111.2, 90]], ['In2.Cu', [112.8, 90], [128, 90]], ['In2.Cu', [128, 90], [139.2, 78.8]], ['B.Cu', [140.4, 79], [148.7, 98.9]]],
+    GND: [['In2.Cu', [120.8, 104], [140, 104]], ['B.Cu', [108, 100], [129.2, 100]]],
+  };
+  const Z = { 'F.Cu': 1.58, 'In1.Cu': 1.35, 'In2.Cu': 0.25, 'B.Cu': 0.02 };
+  const points = (net) => TRACKS[net].flatMap(([layer, [x1, y1], [x2, y2]]) => { const n = Math.round(2 * Math.hypot(x2 - x1, y2 - y1)); return Array.from({ length: n }, (_, k) => ({ layer, x: x1 + ((k + 0.5) / n) * (x2 - x1), y: y1 + ((k + 0.5) / n) * (y2 - y1) })); });
+  /** Where points of the board are in the window. */
+  const on2d = (list) => page.evaluate((l) => {
+    const p = document.querySelector('.bd2-pane').getBoundingClientRect(); const [cx, cy, s] = document.querySelector('.stage-wrap').dataset.view.split(',').map(Number);
+    const flip = document.querySelector('.seg[aria-label="Board side"] [aria-selected="true"]').dataset.mode === 'bottom' ? -1 : 1;
+    return l.map(({ x, y }) => [p.left + p.width / 2 + flip * (x - cx) * s, p.top + p.height / 2 - (-y - cy) * s]);
+  }, list);
+  const on3d = (list, z = Z) => page.evaluate((l) => {
+    const v = document.querySelector('.pcba3d-host').viewer3d.view; const r = v.canvas.getBoundingClientRect(); const c = v.camera;
+    c.aspect = r.width / r.height; c.updateProjectionMatrix(); c.updateMatrixWorld();
+    return l.map(({ x, y, z }) => { const q = new c.position.constructor(x, -y, z).project(c); return [r.left + ((q.x + 1) / 2) * r.width, r.top + ((1 - q.y) / 2) * r.height]; });
+  }, list.map((p) => ({ ...p, z: typeof z === 'number' ? z : z[p.layer] })));
+  const onTop = (list) => on3d(list, 1.62); const onBottom = (list) => on3d(list, -0.02); // the dashes lie on the board
+  /** Of each layer's points the share that has the colour it should, as one sees the page: {layer: 0..1}. */
+  const seen = async (list, at, want) => {
+    const where = await at(list);
+    const png = (await page.screenshot()).toString('base64');
+    const px = await page.evaluate(async ([src, l]) => {
+      const im = new Image(); im.src = `data:image/png;base64,${src}`; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      return l.map(([x, y]) => [...g.getImageData(Math.floor(x) - 1, Math.floor(y) - 1, 3, 3).data]); // a track is a few pixels wide: one of the nine is in its middle
+    }, [png, where]);
+    const n = {};
+    list.forEach(({ layer }, i) => { const s = (n[layer] ||= [0, 0]); s[1]++; const c = want(layer); if ([0, 1, 2, 3, 4, 5, 6, 7, 8].some((j) => Math.abs(px[i][4 * j] - c[0]) + Math.abs(px[i][4 * j + 1] - c[1]) + Math.abs(px[i][4 * j + 2] - c[2]) < 90)) s[0]++; });
+    return Object.fromEntries(Object.entries(n).map(([k, [g, all]]) => [k, +(g / all).toFixed(2)]));
+  };
+  const whole = (s) => Object.values(s).every((v) => v >= 0.95);
+  const dashed = (s, full) => { const rest = Object.entries(s).filter(([l]) => l !== full).map(([, v]) => v); return s[full] >= 0.95 && rest.every((v) => v > 0.4) && rest.reduce((n, v) => n + v, 0) / rest.length < 0.92; };
+  const visible = async (net, at, want, ok, msg) => { await page.mouse.move(2, 2); const s = await soon(() => seen(points(net), at, want), ok); check(ok(s), `${msg}: ${JSON.stringify(s)}`); };
+  const own = (l) => LAYER[l]; const real = (near) => (l) => (l === near ? AMBER : BLUE);
+  const click = async (p, at) => { await page.mouse.click(...(await at([p]))[0]); await page.waitForTimeout(500); return q().get('net'); };
+  const UNDER = { layer: 'In2.Cu', x: 122, y: 90 }; const NEXT = { layer: 'In2.Cu', x: 122, y: 91 }; // two GND planes above, one of +3V3 below
+
+  for (const side of ['top', 'bottom']) {
+    await open(`${S}/layout?view=layers&look=xray&side=${side}&ver=head&boxes=0`);
+    same([await click(UNDER, on2d), await click(NEXT, on2d), await click(UNDER, on2d)], ['/RUN', '/NEXT', '/RUN'], `X-ray from the ${side}: a click takes the trace, not the plane over it`);
+    await visible('/RUN', on2d, own, whole, `X-ray from the ${side}: /RUN along its whole length`);
+    await find('gnd'); await page.keyboard.press('f');
+    await visible('GND', on2d, own, whole, `X-ray from the ${side}: GND's own tracks in its planes`);
+    await pick('Layer look', 'opaque');
+    await page.keyboard.press('Escape'); await page.keyboard.press('f'); await settle(page);
+    same([await click(UNDER, on2d), await click(UNDER, on2d)], [side === 'top' ? 'GND' : '+3V3', '/RUN'], `Opaque from the ${side}: first the plane one sees, then the trace under it`);
+    await page.keyboard.press('f'); await settle(page);
+    const front = side === 'top' ? 'F.Cu' : 'B.Cu';
+    await visible('/RUN', on2d, own, (s) => dashed(s, front), `Opaque from the ${side}: dashed behind the layer in front`);
+    await pick('Board view', 'real');
+    await visible('/RUN', on2d, real(front), (s) => dashed(s, front), `Real from the ${side}: dashed where it goes on under the board`);
+  }
+  await open(`${S}/layout?view=real&side=top&ver=head&boxes=0`);
+  const down = []; for (let i = 0; i < 4; i++) down.push(await click(UNDER, on2d));
+  same(down, ['GND', '/RUN', '+3V3', 'GND'], 'Real: the same spot again goes on to what lies below');
+  await page.mouse.move(2, 2); await page.mouse.move(...(await on2d([UNDER]))[0]);
+  same(await soon(() => page.locator('.hover-tip').textContent(), (v) => /again/.test(v)), 'Zone · net GND · F.Cu · click again for net /RUN', 'the pointer says what comes next');
+  await shot('planes-2d');
+  // base and head over each other: a track that is gone lies under head's plane, on the same layer
+  for (const m of ['onion', 'diff']) {
+    await open(`${S}/layout?view=real&side=top&mode=${m}&boxes=0`);
+    same(await click({ x: 125, y: 95 }, on2d), '/GONE', `${m}: a track only base has can be picked`);
+  }
+
+  const look = async (dir, up) => { await page.evaluate(([d, u]) => { const v = document.querySelector('.pcba3d-host').viewer3d.view; v.viewer.fit({ dir: d, up: u }, v.sceneBox(), 1.05); }, [dir, up]); await page.waitForTimeout(400); };
+  await open(`${S}/pcba3d?ver=head&boxes=0`);
+  await look([0, 0, 1], [0, 1, 0]);
+  same([await click(UNDER, on3d), await click(UNDER, on3d)], ['GND', '/RUN'], '3D: the plane one sees first, then the trace below it');
+  await visible('/RUN', onTop, real('F.Cu'), (s) => dashed(s, 'F.Cu'), '3D from the top: dashed where it goes on inside');
+  await look([0, 0, -1], [0, 1, 0]);
+  await visible('/RUN', onBottom, real('B.Cu'), (s) => dashed(s, 'B.Cu'), '3D from below: the same');
+  await page.keyboard.press('x');
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/RUN');
+  for (const [name, dir, up] of [['the top', [0, 0, 1], [0, 1, 0]], ['below', [0, 0, -1], [0, 1, 0]], ['aslant', [0.4, -1, 0.5], [0, 0, 1]], ['aslant below', [-0.5, -1, -0.45], [0, 0, 1]]]) {
+    await look(dir, up);
+    same([await click(NEXT, on3d), await click(UNDER, on3d)], ['/NEXT', '/RUN'], `3D X-ray from ${name}: a click takes the trace behind the planes`);
+    await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/RUN');
+    await visible('/RUN', on3d, own, whole, `3D X-ray from ${name}: /RUN along its whole length`);
+  }
+  await shot('planes-3d');
+  // one version over the other: the legend names what is drawn
+  await version('both'); await find('/next');
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/NEXT');
+  await page.locator('.kp3d-modes button[data-mode="overlay"]').click();
+  same(await soon(() => page.locator('.kp3d-legend.xray').evaluate((e) => [[...e.querySelectorAll('[data-layer]')].map((x) => x.textContent), e.querySelector('em')?.textContent]), (v) => /head/.test(v[1] || '')),
+    [['In2.Cu'], 'Copper of head. In base: In1.Cu.'], 'Overlay: the legend is that of the copper one sees, and says where base has it');
+  const legends = () => page.locator('.kp3d-legend').evaluateAll((l) => l.filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.className.split(' ')[1]).join());
+  same(await legends(), 'xray', 'one legend at a time');
+  await page.keyboard.press('x');
+  same(await soon(legends, (v) => v === 'net'), 'net', 'without X-ray too');
+  await page.keyboard.press('x'); await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/NEXT');
+  await page.locator('.kp3d-modes button[data-mode="side"]').click(); await version('head');
+  await find('gnd');
+  await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === 'GND');
+  for (const [name, dir, up] of [['the top', [0, 0, 1], [0, 1, 0]], ['aslant below', [-0.5, -1, -0.45], [0, 0, 1]]]) {
+    await look(dir, up);
+    await visible('GND', on3d, own, whole, `3D X-ray from ${name}: GND's own tracks in its planes`);
+  }
 });
 
 await part('3d', async () => {

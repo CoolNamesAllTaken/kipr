@@ -21,9 +21,9 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
 - `project`: one Project from `OUT/project-review.json`. The module reads `pcba3d`, `pcb.board`
   (including `board.base`/`board.head` if present), `project.errors` and `project.status`.
 - `baseUrl`: the OUT directory's URL. Relative paths in the contract are resolved against it.
-- Options: `{baseLabel, headLabel, mode, fabBoard, version, mask, xray, onSelect, onBoard}`. `fabBoard: false` keeps the GLB's
+- Options: `{baseLabel, headLabel, mode, fabBoard, version, mask, xray, onSelect, onBoard, onHint}`. `fabBoard: false` keeps the GLB's
   own board. `onSelect(ref | null, {frame})` is called when a part is picked here (the host then calls `focus`), and
-  `onBoard({side, face, x, y})` when the board is clicked (mm, y up: the gerbers' frame).
+  `onBoard({side, face, x, y, layers, slack, …})` when the board is clicked (mm, y up: the gerbers' frame).
   The handle also has `setBoardSource('gerber' | 'glb')`.
 - The module takes its styles from the host's `--bg --panel --text --muted --border --accent --add --del`,
   with fallbacks, and follows `data-theme` on `<html>`. It loads `pcba3d.css` itself. It needs
@@ -48,10 +48,14 @@ h.dispose();              // (alias: destroy) frees the WebGL context and emptie
   the base's reference, and a selected reference marks what each version calls so. Inside the module a part goes by its
   `key` (`diff.js`), not by a reference.
 - **Selection**: the part is coloured and boxed; a part without a 3D model gets a box over its footprint. Framing it
-  turns the board over when it is on the other side. A selected net is drawn on the dimmed faces and the parts turn faint.
+  turns the board over when it is on the other side. A selected net is drawn on the dimmed faces and the parts turn faint;
+  where it goes on inside the board or on its other side, dashes on the surface show the way (`buildNetLines`).
 - **X-ray** (`setXray`, `xray.js`): the board turns see-through and the selected net shows on every layer, each in its
-  colour, with a legend. `setNet`'s `layers(side)` resolves to `[{id, color, items}]` (`js/copper.js`) and is asked only
-  then. Heights are the stackup's (`pcb.board.{base,head}.copper_z_mm`); without one the layers are spread evenly and the
+  colour, with a legend. `setNet`'s `layers(side)` resolves to `[{id, color, items, lines}]` (`js/copper.js`). Its
+  tracks are drawn over everything else, at least 2.4 px wide from any distance or angle (`ribbon.js`); planes,
+  also its own, are faint sheets behind them; the other nets' tracks (`tracks(side)`) are thin and faint, to be clicked.
+  A click on the board tells the host where the line of sight crosses every copper layer (`onBoard`'s `layers`), and
+  `onHint` what to say about that place. Heights are the stackup's (`pcb.board.{base,head}.copper_z_mm`); without one the layers are spread evenly and the
   legend says so. Barrels come from the drill files, blind and buried vias from their first to their last layer.
 - **Change markers**: a box in the status colour around every changed part, so a moved 0402 is
   easy to find.

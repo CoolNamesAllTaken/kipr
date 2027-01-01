@@ -16268,12 +16268,12 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
   function intersects(p1, q1, p2, q2) {
     const o1 = sign(area(p1, q1, p2));
     const o2 = sign(area(p1, q1, q2));
-    const o3 = sign(area(p2, q2, p1));
+    const o32 = sign(area(p2, q2, p1));
     const o4 = sign(area(p2, q2, q1));
-    if (o1 !== o2 && o3 !== o4) return true;
+    if (o1 !== o2 && o32 !== o4) return true;
     if (o1 === 0 && onSegment(p1, p2, q1)) return true;
     if (o2 === 0 && onSegment(p1, q2, q1)) return true;
-    if (o3 === 0 && onSegment(p2, p1, q2)) return true;
+    if (o32 === 0 && onSegment(p2, p1, q2)) return true;
     if (o4 === 0 && onSegment(p2, q1, q2)) return true;
     return false;
   }
@@ -20196,6 +20196,28 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
       if (/^data:.*,.*$/i.test(url)) return url;
       if (/^blob:.*$/i.test(url)) return url;
       return path + url;
+    }
+  };
+  var InstancedBufferGeometry = class extends BufferGeometry {
+    /**
+     * Constructs a new instanced buffer geometry.
+     */
+    constructor() {
+      super();
+      this.isInstancedBufferGeometry = true;
+      this.type = "InstancedBufferGeometry";
+      this.instanceCount = Infinity;
+    }
+    copy(source) {
+      super.copy(source);
+      this.instanceCount = source.instanceCount;
+      return this;
+    }
+    toJSON() {
+      const data = super.toJSON();
+      data.instanceCount = this.instanceCount;
+      data.isInstancedBufferGeometry = true;
+      return data;
     }
   };
   var _errorMap = /* @__PURE__ */ new WeakMap();
@@ -44912,9 +44934,110 @@ ${content}
     };
   }
 
+  // pcba3d/ribbon.js
+  var VERTEX = `
+attribute vec3 a, b;
+attribute vec2 w;                       // the track's width, how far along its line it starts (mm)
+uniform vec2 res;                       // the pane, px
+uniform float px, grow, wide;           // least width, rim (px); 1: at least as wide as the track is
+varying vec4 q;                         // (along, across, length, half width) px, times clip w
+varying float cw, mm;
+void main() {
+  vec4 A = projectionMatrix * modelViewMatrix * vec4(a, 1.0), B = projectionMatrix * modelViewMatrix * vec4(b, 1.0);
+  const float near = 1e-3;
+  if (A.w < near && B.w < near) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float ta = 0.0, tb = 1.0;
+  if (A.w < near) { ta = (near - A.w) / (B.w - A.w); A = mix(A, B, ta); }
+  else if (B.w < near) { tb = 1.0 - (near - B.w) / (A.w - B.w); B = mix(A, B, tb); }
+  vec2 sa = A.xy / A.w * res * 0.5, sb = B.xy / B.w * res * 0.5;
+  float l = length(sb - sa);
+  vec2 d = l > 1e-4 ? (sb - sa) / l : vec2(1.0, 0.0);
+  bool end = position.x > 0.5;
+  vec4 P = end ? B : A;
+  float perMm = projectionMatrix[1][1] * res.y * 0.5 / P.w;
+  float r = 0.5 * max(px, wide * w.x * perMm) + grow;
+  float along = end ? l + r : -r;
+  vec2 s = sa + d * along + vec2(-d.y, d.x) * position.y * r;
+  gl_Position = vec4(s / (res * 0.5) * P.w, P.z, P.w);
+  q = vec4(along, position.y * r, l, r) * P.w;
+  cw = P.w;
+  mm = w.y + distance(a, b) * (end ? tb : ta);
+}`;
+  var FRAGMENT = `
+uniform vec3 color;
+uniform float opacity, dash;            // dash: mm of a dash and its gap, 0: a full line
+varying vec4 q;
+varying float cw, mm;
+void main() {
+  vec4 p = q / cw;
+  float past = p.x < 0.0 ? -p.x : max(0.0, p.x - p.z);
+  if (past * past + p.y * p.y > p.w * p.w) discard;   // round ends
+  if (dash > 0.0 && mod(mm, dash) > 0.6 * dash) discard;
+  gl_FragColor = vec4(color, opacity);
+  #include <colorspace_fragment>
+}`;
+  var QUAD = new Float32Array([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0]);
+  function ribbon(lines, { color, px: px2 = 2.4, wide = true, grow: grow2 = 0, dashPx = 0, opacity = 1 }) {
+    const a = [], b = [], w = [];
+    for (const { width, pts, z } of lines) {
+      let along = 0;
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        a.push(pts[i], pts[i + 1], z);
+        b.push(pts[i + 2], pts[i + 3], z);
+        w.push(width, along);
+        along += Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+      }
+    }
+    const g = new InstancedBufferGeometry();
+    g.setAttribute("position", new BufferAttribute(QUAD, 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    for (const [name, list, n] of [["a", a, 3], ["b", b, 3], ["w", w, 2]]) g.setAttribute(name, new InstancedBufferAttribute(new Float32Array(list), n));
+    g.instanceCount = w.length / 2;
+    const material = new ShaderMaterial({
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      transparent: true,
+      side: DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+      uniforms: {
+        res: { value: new Vector2(1, 1) },
+        px: { value: px2 },
+        grow: { value: grow2 },
+        wide: { value: wide ? 1 : 0 },
+        color: { value: new Color(color) },
+        opacity: { value: opacity },
+        dash: { value: 0 }
+      }
+    });
+    const mesh = new Mesh(g, material);
+    mesh.frustumCulled = false;
+    mesh.raycast = () => {
+    };
+    const box = new Box3().setFromArray(a.length ? [...a.slice(0, 3e3), ...b.slice(-3e3)] : [0, 0, 0]);
+    const middle = box.getCenter(new Vector3());
+    const pane = new Vector4(), at = new Vector3();
+    mesh.onBeforeRender = (renderer, scene, camera) => {
+      renderer.getCurrentViewport(pane);
+      const u = material.uniforms, ratio = renderer.getPixelRatio();
+      u.res.value.set(pane.z, pane.w);
+      u.px.value = px2 * ratio;
+      u.grow.value = grow2 * ratio;
+      if (dashPx) {
+        const perMm = camera.projectionMatrix.elements[5] * pane.w / 2 / Math.max(1e-3, at.copy(middle).applyMatrix4(mesh.matrixWorld).distanceTo(camera.position));
+        u.dash.value = 2 ** Math.round(Math.log2(dashPx * ratio / perMm));
+      }
+      material.uniformsNeedUpdate = true;
+    };
+    return mesh;
+  }
+
   // pcba3d/xray.js
   var ROUND = 16;
-  var ZONE_OPACITY = 0.38;
+  var ZONE_OPACITY = 0.14;
+  var RIM = "#0b0f14";
+  var LINE_PX = 2.4;
+  var DASH_PX = 13;
   var BARREL_CSS = "#aeb6c2";
   var MIN_COPPER_MM = 0.03;
   function layerHeights(copperIds, stated, thickness) {
@@ -45084,7 +45207,6 @@ ${content}
   function buildNetXray(layers2, heights, holes) {
     const group = new Group();
     group.name = "net-xray";
-    const solids = [];
     const add = (mesh, layer, order) => {
       mesh.renderOrder = order;
       mesh.userData.layer = layer;
@@ -45102,23 +45224,27 @@ ${content}
       const z = heights.z.get(l.id);
       if (!z || !l.items.length) continue;
       const zones = l.items.filter((it) => it.kind === "zone");
-      if (zones.length) add(zoneSheet(zones, l.color, (z[0] + z[1]) / 2, 24e6 / sheets), l.id, 6);
+      if (zones.length) add(zoneSheet(zones, l.color, (z[0] + z[1]) / 2, 24e6 / sheets), l.id, 5);
       const material = () => new MeshBasicMaterial({ color: l.color, transparent: true, side: DoubleSide, toneMapped: false });
       const [z0, z1] = [z[0], Math.max(z[1], z[0] + MIN_COPPER_MM)];
       const lines = outlinesOf(l.items);
-      if (lines.length) solids.push(add(new Mesh(prisms(lines, z0, z1), material()), l.id, 5));
+      if (lines.length) add(new Mesh(prisms(lines, z0, z1), material()), l.id, 8);
+      const tracks = (l.lines || []).map((t) => ({ ...t, z: (z0 + z1) / 2 }));
+      if (tracks.length) {
+        add(ribbon(tracks, { color: RIM, px: LINE_PX, grow: 1.2, opacity: 0.7 }), l.id, 7);
+        add(ribbon(tracks, { color: l.color, px: LINE_PX, wide: false }), l.id, 9);
+      }
       const rounds = roundsOf(l.items);
-      if (rounds.length) solids.push(add(cylinders(rounds.map((c) => [...c, z0, z1]), material()), l.id, 5));
+      if (rounds.length) add(cylinders(rounds.map((c) => [...c, z0, z1]), material()), l.id, 8);
     }
     const barrels = holes.map((h2) => ({ h: h2, z0: heights.z.get(h2.to)?.[0], z1: heights.z.get(h2.from)?.[1] })).filter((b) => b.z0 < b.z1 && b.h.r > 0);
     const metal = () => new MeshStandardMaterial({ color: BARREL_CSS, metalness: 0.2, roughness: 0.5, transparent: true, side: DoubleSide });
     const round = barrels.filter(({ h: h2 }) => h2.x2 === null);
-    if (round.length) solids.push(add(cylinders(round.map(({ h: h2, z0, z1 }) => [h2.x, h2.y, h2.r, z0, z1]), metal(), true), null, 5));
+    if (round.length) add(cylinders(round.map(({ h: h2, z0, z1 }) => [h2.x, h2.y, h2.r, z0, z1]), metal(), true), null, 8);
     const slots = barrels.filter(({ h: h2 }) => h2.x2 !== null);
-    for (const { h: h2, z0, z1 } of slots) solids.push(add(new Mesh(prisms([capsule(h2.x, h2.y, h2.x2, h2.y2, 2 * h2.r)], z0, z1), metal()), null, 5));
+    for (const { h: h2, z0, z1 } of slots) add(new Mesh(prisms([capsule(h2.x, h2.y, h2.x2, h2.y2, 2 * h2.r)], z0, z1), metal()), null, 8);
     return {
       group,
-      solids,
       dispose() {
         group.traverse((o) => {
           o.geometry?.dispose();
@@ -45128,6 +45254,46 @@ ${content}
         });
       }
     };
+  }
+  function buildTracks(tracks, heights) {
+    const group = new Group();
+    group.name = "tracks-xray";
+    for (const l of tracks) {
+      const z = heights.z.get(l.id);
+      if (!z || !l.lines.length) continue;
+      const mesh = ribbon(l.lines.map((t) => ({ ...t, z: (z[0] + z[1]) / 2 })), { color: l.color, px: 1, opacity: 0.3 });
+      mesh.renderOrder = 6;
+      group.add(mesh);
+    }
+    return { group, dispose() {
+      group.traverse((o) => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+    } };
+  }
+  function buildNetLines(layers2, thickness, { near, far }) {
+    const group = new Group();
+    group.name = "net-lines";
+    const order = [...layers2].sort((a, b) => depth(a.id) - depth(b.id));
+    for (const [face2, id, z] of [["top", "F.Cu", thickness + 0.02], ["bottom", "B.Cu", -0.02]]) {
+      const of = (list) => list.flatMap((l) => (l.lines || []).map((t) => ({ ...t, z })));
+      for (const [lines, color, dashPx] of [[of(order.filter((l) => l.id !== id)), far, DASH_PX], [of(order.filter((l) => l.id === id)), near, 0]]) {
+        if (!lines.length) continue;
+        for (const [k, o] of [[0, { color: RIM, px: LINE_PX, grow: 1, opacity: 0.6 }], [1, { color, px: LINE_PX, dashPx }]]) {
+          const mesh = ribbon(lines, o);
+          mesh.renderOrder = 4 + k + (dashPx ? 0 : 2);
+          mesh.userData.face = face2;
+          group.add(mesh);
+        }
+      }
+    }
+    return { group, dispose() {
+      group.traverse((o) => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+    } };
   }
 
   // ../vendor/three/addons/controls/TrackballControls.js
@@ -47334,6 +47500,7 @@ ${content}
   var SELECTED_COLOR = 16756736;
   var MIN_FRAME_MM = 6;
   var VIEWS2 = VIEWS;
+  var o3 = (v) => `${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)};`;
   function ghost(color, opacity) {
     return new MeshStandardMaterial({
       color,
@@ -47405,6 +47572,8 @@ ${content}
         // every part while a net is selected: its copper is under them
       };
       this.glass = { base: null, head: null };
+      this.lines = null;
+      this.layerZ = {};
       this.pressed = null;
       this.canvas.addEventListener("pointerdown", (e) => {
         this.pressed = this.viewer.cubeAt(e.clientX, e.clientY) ? null : { x: e.clientX, y: e.clientY, id: e.pointerId };
@@ -47552,14 +47721,26 @@ ${content}
     /** The selected net ({id, base, head}: draw functions per face), or null; parts are faint meanwhile. */
     setNet(net) {
       this.net = net || null;
-      if (!net) this._dropXray();
+      this._dropXray();
       this.applyMode();
     }
-    /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as before. */
-    setXray(xray) {
+    /** The net's tracks over the board's faces while it is not looked through ({base, head}: buildNetLines()); null: none. */
+    setLines(lines) {
+      this._dropXray();
+      this.lines = this.net && lines && (lines.base || lines.head) ? lines : null;
+      for (const k of ["base", "head"]) if (this.lines?.[k]) this.holders[k].add(this.lines[k].group);
+      this.applyMode();
+    }
+    /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as
+     * before. `tracks`: {base, head}, buildTracks() of each side, kept by the caller. */
+    setXray(xray, tracks = {}) {
       this._dropXray();
       this.xray = this.net && xray && (xray.base || xray.head) ? xray : null;
-      for (const k of ["base", "head"]) if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+      this.tracks = this.xray ? tracks : {};
+      for (const k of ["base", "head"]) {
+        if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+        if (this.tracks[k]) this.holders[k].add(this.tracks[k].group);
+      }
       this.applyMode();
     }
     _dropXray() {
@@ -47569,10 +47750,17 @@ ${content}
           this.holders[k].remove(x.group);
           x.dispose();
         }
+        if (this.tracks?.[k]) this.holders[k].remove(this.tracks[k].group);
+        if (this.lines?.[k]) {
+          this.holders[k].remove(this.lines[k].group);
+          this.lines[k].dispose();
+        }
         for (const m of this.glass[k] || []) m.dispose();
         this.glass[k] = null;
       }
       this.xray = null;
+      this.lines = null;
+      this.tracks = {};
     }
     /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. It covers itself, so that
      * one looks through one face only and not at every hole's wall; the copper then starts afresh (xray.js). */
@@ -47692,7 +47880,11 @@ ${content}
         s.body.renderOrder = this.xray ? 1 : 0;
         s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
       }
-      for (const k of ["base", "head"]) if (this.xray?.[k]) this.xray[k].group.visible = !(overlaid && k === "base" && this.xray.head);
+      for (const k of ["base", "head"]) {
+        const covered = overlaid && k === "base" && (this.xray?.head || this.lines?.head);
+        for (const x of [this.xray?.[k], this.lines?.[k], this.tracks?.[k]]) if (x) x.group.visible = !covered;
+        if (this.lines?.[k] && !(this.usingFabBoard && this.show.board)) this.lines[k].group.visible = false;
+      }
       if (g?.ghost) g.ghost.visible = overlaid;
       this._reportPaint();
     }
@@ -47906,19 +48098,16 @@ ${content}
       this.pressed = null;
       if (!press || press.id !== e.pointerId) return;
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_SLOP_PX2) return;
-      this.onPick(this.pickClient(e.clientX, e.clientY));
+      const hit = this.pickClient(e.clientX, e.clientY);
+      this.onPick(hit && { ...hit, clientX: e.clientX, clientY: e.clientY });
     }
     /**
      * What is in front under a client point (only what that pane shows): a component {ref, side, distance}, a
-     * point of the board {ref: null, side, face: 'top' | 'bottom', x, y} (mm, y up), or null. While a net is
-     * selected the faint parts don't count, and in its X-ray its own copper comes first: {own: true, layer}.
+     * point of the board {ref: null, side, face: 'top' | 'bottom', x, y, layers, slack} (mm, y up), or null. While a net
+     * is selected the faint parts don't count. `layers`: where the line of sight goes through each copper layer, the
+     * nearest first, [{id, x, y}]; `slack`: mm beside it that are still the pointer's (3 px); `camera`: names the view.
      */
     pickClient(clientX, clientY) {
-      if (this.xray) {
-        const solids = new Set(this.shown.flatMap((k) => this.xray[k]?.group.visible ? this.xray[k].solids : []));
-        const own = this.viewer.pick(clientX, clientY, { filter: (o) => solids.has(o) });
-        if (own) return { ref: null, own: true, layer: own.object.userData.layer };
-      }
       const meshes = /* @__PURE__ */ new Set();
       if (!this.net) for (const side2 of Object.values(this.sides)) for (const m of side2?.meshes || []) meshes.add(m);
       const boards = /* @__PURE__ */ new Set();
@@ -47936,7 +48125,19 @@ ${content}
       if (meshes.has(hit.object)) return { ref: hit.object.userData.ref, side, distance };
       const [x, y, z] = hit.point;
       const [lo, hi] = this._boardZ(side || "head");
-      return { ref: null, side, distance, face: z > (lo + hi) / 2 ? "top" : "bottom", x, y };
+      const slack = 6 * distance * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, this.canvas.clientHeight);
+      return { ref: null, side, distance, face: z > (lo + hi) / 2 ? "top" : "bottom", x, y, layers: this._sight(hit.point, side), slack, camera: o3(this.camera.position) + o3(this.controls.target) };
+    }
+    /** The points where the line of sight through a point of the board crosses the side's copper layers, nearest first. */
+    _sight([x, y, z], side) {
+      const o = this.camera.position;
+      const [dx, dy, dz] = [x - o.x, y - o.y, z - o.z];
+      if (Math.abs(dz) < 1e-6) return [];
+      const at = [...this.layerZ[side || "head"]?.z || []].map(([id, [a, b]]) => {
+        const t = ((a + b) / 2 - o.z) / dz;
+        return { id, x: o.x + t * dx, y: o.y + t * dy, t };
+      });
+      return at.sort((a, b) => a.t - b.t).map(({ id, x: px2, y: py2 }) => ({ id, x: px2, y: py2 }));
     }
     /** Component under a canvas point (CSS px from the canvas' top left): {ref, side} or null. */
     pick(px2, py2) {
@@ -47949,7 +48150,7 @@ ${content}
         return;
       }
       const hit = this.pickClient(e.clientX, e.clientY);
-      this._setHovered(hit?.ref || hit?.own ? hit : null, e);
+      this._setHovered(hit?.ref || hit && this.net ? hit : null, e);
     }
     _setHovered(hit, e) {
       const ref = hit?.ref || null;
@@ -48192,10 +48393,13 @@ ${content}
         STATUSES.filter((s) => s !== "unchanged" && s !== "minor").map((s) => h("span", {}, swatch(s), s))
       ),
       h("div", { class: "kp3d-legend xray", role: "status" }),
+      h("div", { class: "kp3d-legend net" }),
       progress,
       boardNote
     );
     const xrayLegend = stage.querySelector(".kp3d-legend.xray");
+    const netLegend = stage.querySelector(".kp3d-legend.net");
+    const whose = h("em", {});
     const tip = h("div", { class: "kp3d-tip", hidden: true });
     const DEFAULT_CHIPS = ["added", "removed", "changed"];
     const filters = new Set(options.chips || DEFAULT_CHIPS);
@@ -48229,9 +48433,8 @@ ${content}
       },
       onHover: (hit) => showTip(hit),
       onPick: (hit) => {
-        if (hit?.own) return;
         if (hit?.ref) pick2(sideRef(byKey.get(hit.ref), hit.side || "head"), false);
-        else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+        else if (hit && options.onBoard) options.onBoard({ ...hit, clientX: hit.clientX, clientY: hit.clientY });
         else pick2(null, false);
       },
       onPaint: (busy) => {
@@ -48296,14 +48499,23 @@ ${content}
       [...rowByKey].find(([key]) => isSelected(key))?.[1].scrollIntoView({ block: "nearest" });
       view.select(selected);
     }
+    let tipRun = 0;
     function showTip(hit) {
-      if (!hit || hit.own && !hit.layer) {
+      const mine = ++tipRun;
+      if (!hit) {
         tip.hidden = true;
         return;
       }
-      if (hit.own) {
-        tip.replaceChildren(hit.layer);
-        placeTip(hit);
+      if (!hit.ref) {
+        Promise.resolve(options.onHint?.(hit)).then((text) => {
+          if (mine !== tipRun || disposed) return;
+          tip.hidden = !text;
+          if (text) {
+            tip.replaceChildren(text);
+            placeTip(hit);
+          }
+        }, () => {
+        });
         return;
       }
       const c = byKey.get(hit.ref);
@@ -48518,21 +48730,34 @@ ${content}
     let xrayOn = !!options.xray;
     let xrayRun = 0;
     const blind = {};
+    const tracks = {};
+    function heightsOf(k) {
+      const ids = project2.pcb.layers.filter((l) => l.kind === "copper" && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+      return layerHeights(ids, board?.[k]?.copper_z_mm ?? null, boardState.fab.sides[k].thickness);
+    }
     async function updateXray() {
       const run = ++xrayRun;
       const fab = boardState.fab;
       const built = {}, seen = {};
-      if (xrayOn && net?.layers && fab) {
+      if (fab) view.layerZ = Object.fromEntries(["base", "head"].filter((k) => fab.sides[k]).map((k) => [k, heightsOf(k)]));
+      const through = xrayOn;
+      if (net?.layers && fab) {
         try {
           for (const k of ["base", "head"]) {
             if (!fab.sides[k]) continue;
             const layers2 = await net.layers(k);
             if (!layers2.length) continue;
-            const ids = project2.pcb.layers.filter((l) => l.kind === "copper" && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+            if (!through) {
+              built[k] = buildNetLines(layers2, fab.sides[k].thickness, net.colors);
+              continue;
+            }
+            const heights = view.layerZ[k];
+            const ids = [...heights.z.keys()];
             blind[k] ?? (blind[k] = blindHoles(project2, k, assets));
             const all = [...fab.sides[k].fab.holes.filter((x) => x.plated !== false), ...await blind[k]];
+            tracks[k] ?? (tracks[k] = net.tracks ? net.tracks(k).then((list2) => buildTracks(list2, heights)) : Promise.resolve(null));
+            await tracks[k];
             if (disposed || run !== xrayRun) break;
-            const heights = layerHeights(ids, board?.[k]?.copper_z_mm ?? null, fab.sides[k].thickness);
             const holes = netHoles(layers2, all, [ids[0], ids[ids.length - 1]]);
             built[k] = buildNetXray(layers2, heights, holes);
             seen[k] = { layers: netLayers(layers2), even: heights.even, holes: holes.length };
@@ -48546,19 +48771,26 @@ ${content}
         for (const b of Object.values(built)) b.dispose();
         return;
       }
-      view.setXray(built.base || built.head ? built : null);
+      const any = built.base || built.head;
+      if (through) view.setXray(any ? built : null, { base: await tracks.base, head: await tracks.head });
+      else view.setLines(any ? built : null);
       boardState.xray = view.xray ? seen : null;
+      root.dataset.net = view.lines ? "1" : "0";
       xrayText();
     }
     function xrayText() {
       const seen = boardState.xray;
+      whose.textContent = view.overlaid && view.lines ? `Copper of ${view.lines.head ? "head" : "base"}.` : "";
       root.dataset.xray = seen ? "1" : "0";
       xrayLegend.dataset.net = seen ? net.id : "";
       if (!seen) {
         xrayLegend.replaceChildren();
         return;
       }
-      const on = view.shown.map((k) => seen[k]).filter(Boolean);
+      const drawn = view.overlaid ? [seen.head ? "head" : "base"] : view.shown;
+      const on = drawn.map((k) => seen[k]).filter(Boolean);
+      const names = (s) => s.layers.map((l) => `${l.id}${l.only ? " (vias only)" : ""}`).join(", ");
+      const other = view.overlaid && seen.head && seen.base ? names(seen.base) : "";
       const layers2 = /* @__PURE__ */ new Map();
       for (const l of on.flatMap((s) => s.layers)) layers2.set(l.id, { ...l, only: layers2.has(l.id) ? layers2.get(l.id).only && l.only : l.only });
       const key = (color, ...text) => {
@@ -48573,7 +48805,8 @@ ${content}
           return e;
         }),
         on.some((s) => s.holes) ? key(BARREL_CSS, "plated holes") : "",
-        on.some((s) => s.even) ? h("em", {}, "Layers evenly spaced: the board file has no stackup.") : ""
+        view.overlaid && seen[drawn[0]] ? h("em", {}, `Copper of ${drawn[0]}.${other && other !== names(seen.head) ? ` In base: ${other}.` : ""}`) : "",
+        on.some((s) => s.even) ? h("em", {}, "Layers evenly spaced: the board file does not say how thick they are.") : ""
       );
     }
     const api = {
@@ -48586,6 +48819,7 @@ ${content}
         root.dataset.mode = mode;
         for (const b of modeButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
         view.setMode(mode);
+        xrayText();
       },
       /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
       focus(ref, { frame = true } = {}) {
@@ -48618,11 +48852,18 @@ ${content}
       /**
        * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
        * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up),
-       *  layers(side): Promise<[{id, color, items}]>, its copper on every layer (js/copper.js items), for the X-ray}
+       *  layers(side): Promise<[{id, color, items, lines}]>, its copper on every layer (js/copper.js items, trackLines),
+       *  tracks(side): Promise<[{id, color, lines}]>, all tracks, for the X-ray; colors: {near, far}: the net on the face
+       *  looked at, and under it}
        */
       setNet(n) {
         if (n) select(null);
         net = n || null;
+        if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, "Net on this side", ""], [net.colors.far, "Net inside or on the other side", " dashed"]].map(([c, text, more]) => {
+          const s = h("span", { class: `kp3d-swatch${more}` });
+          s.style.setProperty("--key", c);
+          return h("span", {}, s, text);
+        }), whose);
         xrayRun++;
         view.setNet(net);
         updateXray();
@@ -48667,6 +48908,8 @@ ${content}
         if (disposed) return;
         disposed = true;
         controller.abort();
+        for (const t of Object.values(tracks)) t.then((x) => x?.dispose(), () => {
+        });
         themeObserver.disconnect();
         media?.removeEventListener?.("change", themeBackground);
         view.dispose();
