@@ -16,6 +16,7 @@ from collections import Counter, defaultdict
 
 from . import classify, geom, say, sch
 from .diff_pcb import match
+from .fingerprint import of
 from .sch import Connectivity, SchematicSet, Sheet, Symbol, is_pin_anchor
 
 SYM_WHAT_ORDER = ("symbol", "reference", "value", "footprint", "fields", "dnp", "in_bom", "on_board",
@@ -163,7 +164,8 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
         s = h or b
         what = "added" if b is None else "removed"
         return [_chg("symbol", what, sym.box, ref=sym.ref, detail=f"{sym.lib_id} {sym.value}",
-                     say=say.part(None, sym) if b is None else say.part(sym, None))
+                     say=say.part(None, sym) if b is None else say.part(sym, None),
+                     _fp=of("symbol", None if b is None else sym, sym if b is None else None))
                 for sym in s.symbols if not sym.power]
     changes = []
     nb, nh = _Nets(b, pin_nets[0]), _Nets(h, pin_nets[1])
@@ -174,17 +176,17 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
         lambda s: (s.lib_id, s.x, s.y)])
     for s in removed:
         changes.append(_chg("symbol", "removed", s.box, ref=s.ref, detail=f"{s.lib_id} {s.value}",
-                            power=s.power or None, say=say.part(s, None)))
+                            power=s.power or None, say=say.part(s, None), _fp=of("symbol", s, None)))
     for s in added:
         changes.append(_chg("symbol", "added", s.box, ref=s.ref, detail=f"{s.lib_id} {s.value}",
-                            power=s.power or None, say=say.part(None, s)))
+                            power=s.power or None, say=say.part(None, s), _fp=of("symbol", None, s)))
     for bs, hs in pairs:
         whats, det = sym_whats(bs, hs)
         if whats:
             moved = classify.is_move_only(whats, _pins_same(nb, nh, bs, hs))
             c = _chg("symbol", whats[0], geom.union(bs.box, hs.box), ref=hs.ref, whats=whats,
                      detail="; ".join(det), power=hs.power or None, minor=classify.is_minor(whats) or None,
-                     move_only=moved or None, say=say.part(bs, hs, [_SYM_WORDS[w] for w in whats if w in _SYM_WORDS]))
+                     move_only=moved or None, say=say.part(bs, hs, [_SYM_WORDS[w] for w in whats if w in _SYM_WORDS]), _fp=of("symbol", bs, hs))
             for w, a, z in (("value", bs.value, hs.value), ("footprint", bs.footprint, hs.footprint),
                             ("reference", bs.ref, hs.ref)):
                 if whats[0] == w:
@@ -226,7 +228,8 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
                         parts = [geom.to_xywh(e.box, 0.5) for _, e in grp if e.box]
                 changes.append(_chg(kind, what, box, detail=detail, count={"added": na, "removed": nr},
                                     move_only=classify.is_move_only(["rerouted"], True) if quiet else None,
-                                    parts_mm=parts, say=say.words("Wiring" if kind == "wire" else "Drawing", _counts(grp))))
+                                    parts_mm=parts, say=say.words("Wiring" if kind == "wire" else "Drawing", _counts(grp)),
+                                    _fp=of(kind, sorted([s, str(e.key)] for s, e in grp))))
     # labels and texts: pair removed/added by position (moved text) or by text (moved label)
     for kind in ("label", "text"):
         rem, add = _multiset([e for e in b.elements if e.kind == kind], [e for e in h.elements if e.kind == kind])
@@ -237,10 +240,10 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
             lambda e: (e.sub, round(e.box[0], 1), round(e.box[1], 1)) if e.box and kind == "text" else None])  # it grew
         for e in rem:
             changes.append(_chg(kind, "removed", e.box, detail=f"{e.sub} {e.text!r}"[:300], text=e.text[:300],
-                                say=say.text_one("removed", e.text, kind.title())))
+                                say=say.text_one("removed", e.text, kind.title()), _fp=of(kind, e.key, None)))
         for e in add:
             changes.append(_chg(kind, "added", e.box, detail=f"{e.sub} {e.text!r}"[:300], text=e.text[:300],
-                                say=say.text_one("added", e.text, kind.title())))
+                                say=say.text_one("added", e.text, kind.title()), _fp=of(kind, None, e.key)))
         for eb, eh in pairs:
             # both cut so that the difference is in them: a long note may differ only at its end
             tb, th = say.clip_pair(eb.text, eh.text, 300)
@@ -259,16 +262,16 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
             conn = kind == "text" or (_el_same(nb, nh, eb) and _el_same(nh, nb, eh))
             moved = what == "moved" and classify.is_move_only([what], conn)
             c = _chg(kind, what, geom.union(eb.box, eh.box), detail=det[:640], base=tb, head=th,
-                     move_only=moved or None, say=words)
+                     move_only=moved or None, say=words, _fp=of(kind, eb.key, eh.key))
             if what == "moved":
                 c["base_bbox_mm"], c["head_bbox_mm"] = geom.to_xywh(eb.box, 0.5), geom.to_xywh(eh.box, 0.5)
             changes.append(c)
     # sub-sheet boxes
     pairs, removed, added = match(b.subsheets, h.subsheets, [lambda s: s.uuid, lambda s: s.name])
     for s in removed:
-        changes.append(_chg("sheet", "removed", s.box, detail=f"sheet {s.name} ({s.file})", say=say.make("Sheet", [["removed", s.name, None]])))
+        changes.append(_chg("sheet", "removed", s.box, detail=f"sheet {s.name} ({s.file})", say=say.make("Sheet", [["removed", s.name, None]]), _fp=of("sheet", s, None)))
     for s in added:
-        changes.append(_chg("sheet", "added", s.box, detail=f"sheet {s.name} ({s.file})", say=say.make("Sheet", [["added", None, s.name]])))
+        changes.append(_chg("sheet", "added", s.box, detail=f"sheet {s.name} ({s.file})", say=say.make("Sheet", [["added", None, s.name]]), _fp=of("sheet", None, s)))
     for bs, hs in pairs:
         if bs.key != hs.key or bs.name != hs.name:
             det = []
@@ -287,7 +290,7 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
                      detail=f"sheet {hs.name}: " + ("moved" if moved else "; ".join(det)),
                      move_only=classify.is_move_only(["moved"], moved) or None, say=say.make(f"Sheet {hs.name}", [x for x in (
                          ["name", bs.name, hs.name] if bs.name != hs.name else None, ["file", bs.file, hs.file] if bs.file != hs.file else None,
-                         ["moved" if moved else "size, pins or fields changed", None, None] if bs.name == hs.name and bs.file == hs.file else None) if x]))
+                         ["moved" if moved else "size, pins or fields changed", None, None] if bs.name == hs.name and bs.file == hs.file else None) if x]), _fp=of("sheet", bs, hs))
             if moved:
                 c["base_bbox_mm"], c["head_bbox_mm"] = geom.to_xywh(bs.box, 0.5), geom.to_xywh(hs.box, 0.5)
             changes.append(c)
@@ -295,7 +298,8 @@ def diff_sheet(b: Sheet | None, h: Sheet | None, pin_nets: tuple[dict | None, di
         # the file differs but nothing semantic does (hidden fields, field positions, upgrade artefacts)
         changes.append({"kind": "other", "what": "modified", "bbox_mm": None, "minor": True,
                         "detail": "other changes (properties, title block, positions of fields, ...)",
-                        "say": say.words("Sheet", "title block, field positions or hidden properties changed")})
+                        "say": say.words("Sheet", "title block, field positions or hidden properties changed"),
+                        "_fp": of("other", b.digest, h.digest)})
     return changes
 
 

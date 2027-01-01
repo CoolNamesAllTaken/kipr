@@ -18,7 +18,7 @@ from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, say, sch, stack
+from . import changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, refill, say, sch, stack
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -702,6 +702,7 @@ class ProjectReview:
             if kind == "panel":
                 pcb_changes, components = panel.annotate(pcb_changes, components, b.board or empty, h.board or empty)
                 pcb_changes = diff_pcb.sort_changes(pcb_changes)
+            refill.annotate(pcb_changes, b.pcb_text, h.pcb_text, self.err)
         self.timings["diff"] = time.monotonic() - t1
         self.wait_exports()
         t2 = time.monotonic()
@@ -756,6 +757,8 @@ class ProjectReview:
                     "timings_s": {k: round(v, 3) for k, v in self.timings.items()},
                     "exports": self.export_stats()})
         doc["changes_once"] = say.once(doc)
+        doc["change_list"] = changelist.build(doc)
+        changelist.strip(doc)
         return doc
 
     def info(self):
@@ -790,7 +793,7 @@ def run(repo: str, base: str, head: str, out: str, patterns=None, kicad_cli: str
         jobs: int = 4, cache_dir: str | None = None, step: bool = False, glb: bool = True,
         repo_url: str | None = None, no_export: bool = False, fast_checks: bool = False, log=print,
         significant_fields: str | None = None, grid_check: str = "changed", grid_mil: float = 50.0,
-        font_dirs=(), fetch_fonts: bool = True, font_cache: str | None = None) -> dict:
+        font_dirs=(), fetch_fonts: bool = True, font_cache: str | None = None, pr_number: int | None = None) -> dict:
     """`significant_fields`: see kipr.project.classify (None = the defaults). `grid_check`:
     changed | all | off, `grid_mil`: the schematic connection grid (see kipr.project.grid).
     `font_dirs`: font files for kicad-cli; `fetch_fonts`: download faces that are still missing
@@ -804,14 +807,14 @@ def run(repo: str, base: str, head: str, out: str, patterns=None, kicad_cli: str
     try:
         return _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb, repo_url,
                     no_export, fast_checks, log, cfg, grid_check, grid_mil, list(font_dirs or ()), fetch_fonts,
-                    font_cache)
+                    font_cache, pr_number)
     finally:
         classify.set_active(prev)
 
 
 def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb, repo_url, no_export,
          fast_checks, log, cfg, grid_check="changed", grid_mil=50.0, font_dirs=(), fetch_fonts=True,
-         font_cache=None) -> dict:
+         font_cache=None, pr_number=None) -> dict:
     git = Git(repo)
     shas = {"base": git.rev(base), "head": git.rev(head)}
     os.makedirs(out, exist_ok=True)
@@ -837,6 +840,7 @@ def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb,
         "base": {"sha": shas["base"], "ref": base, "short": shas["base"][:7]},
         "head": {"sha": shas["head"], "ref": head, "short": shas["head"][:7]},
         "repo": {"url": url, "blob": f"{url}/blob/{{sha}}/{{path}}" if url else None},
+        "pr": pr_number,
         "projects": [],
         "errors": top_errors,
     }
@@ -878,7 +882,7 @@ def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb,
                 traceback.print_exc()
                 doc["projects"].append({"slug": slug, "name": proj.name, "path": proj.path, "status": proj.status,
                                         "kind": None, "panel": None, "summary": None, "schematic": None, "pcb": None, "pcba3d": None,
-                                        "bom": None, "netlist": None, "find": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
+                                        "bom": None, "netlist": None, "find": None, "change_list": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
                                         "errors": pr.errors + [f"internal error: {e!r}"]})
     finally:
         if exporter:

@@ -11,7 +11,7 @@ import dataclasses
 import hashlib
 import json
 
-SKIP = {"uuid", "path", "node", "digest", "box", "text_box", "pad_nets", "fill"}
+SKIP = {"uuid", "path", "node", "digest", "box", "text_box", "pad_nets"}
 LENGTH = 16
 
 

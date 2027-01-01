@@ -65,6 +65,7 @@ p/<slug>/find/{base,head}.json               part and net index of the viewer's 
   "base": {"sha": "…", "ref": "main", "short": "abc1234"},
   "head": {"sha": "…", "ref": "feature", "short": "def5678"},
   "repo": {"url": "https://github.com/o/r", "blob": "https://github.com/o/r/blob/{sha}/{path}"},  // nulls if not GitHub
+  "pr": 12,                                                           // the pull request's number (--pr, $KIPR_PR), or null
   "projects": [ /* Project, one per changed .kicad_pro directory */ ],
   "fonts": Fonts | null,                                              // null without kicad-cli exports
   "errors": ["kicad-cli not found: …"]                                 // run-level problems
@@ -105,7 +106,8 @@ Like the old kiri workflow, paths under `.history/`, `*-backups/` and `panelized
   "pcba3d": Pcba3d | null,
   "bom": Bom | null,
   "netlist": Netlist | null,
-  "changes_once": ChangesOnce,           // every change one time, for one list or the PR comment (see Say)
+  "changes_once": ChangesOnce,           // every change one time, for the PR comment (see Say)
+  "change_list": ChangeList | null,      // every change one time with all its places, for the viewer (see ChangeList)
   "find": {"base": "p/<slug>/find/base.json", "head": "…"} | null,   // part and net index, null on a side without one (see Find)
   "checks": {"erc": CheckDelta | null, "drc": CheckDelta | null, "grid": Grid | null, "impedance": Impedance | null},
   "fonts": {"faces": ["Poppins"], "missing": ["Poppins"],   // faces this project uses / kicad-cli didn't have
@@ -216,6 +218,30 @@ was added or removed while the part stays says so ("unit B removed").
  "other": [["zone", "refilled", 2]]}     // [kind, what, count] of the layout's other changes; the netlist has what wiring changed
 ```
 
+### ChangeList
+
+The viewer's one list of a project's changes (`kipr/project/changelist.py`). A part is one entry however many symbols
+and footprints it has; so are a text and the same wiring on two instances of a sheet.
+
+```jsonc
+{"items": [{
+   "id": "9f2c01d4a7b35e68",            // the change as it is: made from the whole items before and after, without uuids.
+                                        //   Another as soon as either differs, so a "reviewed" tick does not outlive it
+   "kind": "part",                      // part | text | label | sheet | wire | graphic | zone | track | via | board | … | drawing
+   "ref": "R7",                         // parts only
+   "say": Say,
+   "only": "schematic",                 // schematic | layout: a part that differs in one of them only, when there are both
+   "group": "track rerouted",           // the line it is folded into; absent: listed itself
+   "sch": [["root/power", 3]],          // where it is: [sheet id, index into its changes | null (the whole sheet)]
+   "pcb": [0],                          // indexes into pcb.changes
+   "layer": "F.SilkS"}],                // kind drawing: a layer whose drawing differs without a known change
+ "groups": {"track rerouted": {"label": "5 tracks rerouted", "quiet": false}}}   // in the order they are shown
+```
+
+Groups hold routing, parts of which only fields or attributes differ, power symbols, and more than 30 changes that say
+the same ("400 parts added"). `quiet` ones need no look and count as no change: zones refilled without a visible change,
+moved items with the same connections, minor differences.
+
 ### Pcb
 
 ```jsonc
@@ -273,7 +299,8 @@ It is `null` when the board file has no stackup, or one that leaves out a thickn
  "count": {"added": 3, "removed": 1},    // clustered kinds
  "detail": "moved 0.200 mm (54.5, 53.2) -> (54.5, 53.4); 3D model a.wrl -> b.step",
  "minor": true,                          // only when every what is minor (below); omitted otherwise
- "group": "routing"}                     // routing | properties | minor: a collapsible bucket (below); omitted otherwise
+ "group": "routing",                     // routing | properties | minor: a collapsible bucket (below); omitted otherwise
+ "refill": {"quiet": true, "moved_mm": 0.008, "area_mm2": 0.003}}   // zones with what "fill" only (see Refills)
 ```
 
 **Order and groups.** `changes` is sorted by significance: parts added, removed or replaced
@@ -284,6 +311,13 @@ changes; within a rank by kind, then reference or net. `group` marks the bulky, 
 that the viewer, report and PR comment fold into collapsed buckets: `routing` (tracks, vias),
 `properties` (fields/attributes only; the BOM tab has them) and `minor`. They are still changes;
 only `minor` ones are left out of the counts.
+
+**Refills.** KiCad fills zones again whenever an edited board is saved, and the new edges run some micrometers beside the
+old ones. `refill` judges a zone of which only the copper differs (`kipr/project/refill.py`). `quiet`: there is nothing to
+see. Never when an edge moved by more than 0.02 mm or 0.1 mm² differ in all, when the copper falls into other pieces or has other
+holes (`pieces: [before, after]`), touches other pads, tracks or vias of its net (`contacts: true`), or comes closer to copper of another
+net, by more than the 0.002 mm of rounding (`closer: [net, mm before, mm after]`). Quiet refills get no box in the viewer and one
+line together.
 
 **Minor changes.** Two footprint differences don't change the assembled board and are marked
 `minor: true` when they are all there is: `model_format` (every 3D model path differs only in its

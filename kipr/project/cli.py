@@ -14,6 +14,7 @@ kicad-cli exports + semantic schematic/layout/BOM/netlist/ERC/DRC diffs), the in
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -41,6 +42,8 @@ def add_review_arguments(ap: argparse.ArgumentParser) -> None:
     ap.add_argument("--jobs", type=int, default=4, help="parallel kicad-cli processes (default: 4)")
     ap.add_argument("--cache-dir", help="export cache (default: $KIPR_CACHE_DIR or ~/.cache/kipr)")
     ap.add_argument("--repo-url", help="https URL of the repo for source links (default: origin if GitHub)")
+    ap.add_argument("--pr", type=int, metavar="NUMBER", default=int(pr) if (pr := os.environ.get("KIPR_PR", "")).isdecimal() else None,
+                    help="number of the pull request, for links copied in the viewer (default: $KIPR_PR)")
     ap.add_argument("--significant-fields", metavar="PATTERNS",
                     help="symbol/footprint fields whose changes count as real changes: comma-separated, "
                          "case-insensitive globs over the field name without spaces/_/-/. (default: part "
@@ -65,7 +68,7 @@ def run_review(args) -> int:
     from .review import run
     doc = run(args.repo, args.base, args.head, str(args.out), patterns=args.projects, kicad_cli=args.kicad_cli,
               jobs=args.jobs, cache_dir=args.cache_dir, step=args.step, glb=not args.no_glb,
-              repo_url=args.repo_url, no_export=args.no_export, fast_checks=args.fast_checks,
+              repo_url=args.repo_url, pr_number=args.pr, no_export=args.no_export, fast_checks=args.fast_checks,
               significant_fields=args.significant_fields, grid_check=args.grid_check, grid_mil=args.sch_grid_mil,
               font_dirs=args.fonts, fetch_fonts=args.fetch_fonts, font_cache=args.font_cache)
     n_err = sum(len(p.get("errors") or []) for p in doc["projects"]) + len(doc["errors"])

@@ -32,6 +32,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT))
+from kipr.project import changelist  # noqa: E402
 
 # ─── board model ───────────────────────────────────────────────────────────────────────────────
 # KiCad frame, mm, y down. The board: 60 x 40 mm at (100, 70).
@@ -931,12 +933,16 @@ def make(out: Path) -> dict:
         "base": {"sha": "1111111aaaaaaa2222222bbbbbbb3333333ccccc", "ref": "main", "short": "1111111"},
         "head": {"sha": "4444444ddddddd5555555eeeeeee6666666fffff", "ref": "feature/sensors", "short": "4444444"},
         "repo": {"url": "https://github.com/example/boards", "blob": "https://github.com/example/boards/blob/{sha}/{path}"},
+        "pr": 12,
         "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out), stacked(out), planes(out)],
         "fonts": {"faces": [{"face": "Poppins", "status": "missing", "files": ["head:boards/demo_board/demo_board.kicad_pcb"],
                              "substitute": "DejaVu Sans Bold"}],
                   "missing": ["Poppins"], "warning": "Font 'Poppins' is not available in CI; …", "errors": [], "checked": True,
                   "fetch": True},
     }
+    for p in review["projects"]:
+        p["change_list"] = changelist.build(p)
+        changelist.strip(p)
     (out / "project-review.json").write_text(json.dumps(review, indent=1))
     return review
 

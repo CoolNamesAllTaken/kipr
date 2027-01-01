@@ -7,6 +7,7 @@ import re
 from collections import Counter, defaultdict
 
 from . import classify, geom, say, stack
+from .fingerprint import of
 from boarddd.io.kicad.pcb import PcbFile as Board, PcbFootprint as Footprint, Zone
 
 MOVE_EPS = 0.001  # mm
@@ -219,12 +220,12 @@ def diff_footprints(base: Board, head: Board):
     for f in removed:
         changes.append(_change("footprint", "removed", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
-                               base_bbox_mm=geom.to_xywh(f.box), say=say.part(f, None, title=name(f))))
+                               base_bbox_mm=geom.to_xywh(f.box), say=say.part(f, None, title=name(f)), _fp=of("footprint", f, None)))
         components.append(component("removed", f, None, [], name))
     for f in added:
         changes.append(_change("footprint", "added", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
-                               head_bbox_mm=geom.to_xywh(f.box), say=say.part(None, f, title=name(f))))
+                               head_bbox_mm=geom.to_xywh(f.box), say=say.part(None, f, title=name(f)), _fp=of("footprint", None, f)))
         components.append(component("added", None, f, [], name))
     for b, h in pairs:
         whats, details = fp_whats(b, h)
@@ -244,7 +245,8 @@ def diff_footprints(base: Board, head: Board):
                                ref=name(h) if h.ref else name(b),
                                whats=whats, detail="; ".join(details), holes=holes, minor=minor or None,
                                base_bbox_mm=geom.to_xywh(b.box), head_bbox_mm=geom.to_xywh(h.box),
-                               say=say.part(b, h, _fp_words(b, h, whats), title=name(h) if h.ref else name(b))))
+                               say=say.part(b, h, _fp_words(b, h, whats), title=name(h) if h.ref else name(b)),
+                               _fp=of("footprint", b, h)))
         # a different part (value, footprint, part number, pads, ...) is the bigger news than where
         # it sits: "changed" wins over "moved"/"rotated"; minor whats never make a part changed
         real = [w for w in whats if w not in ("moved", "rotated") and w not in classify.MINOR_WHATS]
@@ -386,7 +388,8 @@ def _item_change(kind, layer, net, box, grp, copper):
     else:
         detail = f"+{n_add}/-{n_rem} shapes"
         words = say.words("Outline" if kind == "outline" else "Drawing", say.counted(count, "shape", "shapes"))
-    c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words)
+    c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words,
+                _fp=of(kind, sorted([s, str(it.key)] for s, it in grp)))
     if kind == "via":
         c["holes"] = [stack.span_id(first.layers[0], first.layers[-1], copper) if first.layers else "PTH"]
     return c
@@ -406,9 +409,9 @@ def diff_zones(base: Board, head: Board):
         return " ".join(x for x in (z.net, "rule area" if z.keepout else "zone", z.name) if x)
 
     for z in removed:
-        changes.append(_change("zone", "removed", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "removed")))
+        changes.append(_change("zone", "removed", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "removed"), _fp=of("zone", z, None)))
     for z in added:
-        changes.append(_change("zone", "added", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "added")))
+        changes.append(_change("zone", "added", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "added"), _fp=of("zone", None, z)))
     for b, h in pairs:
         whats = []
         if b.outline != h.outline:
@@ -429,7 +432,7 @@ def diff_zones(base: Board, head: Board):
         changes.append(_change("zone", whats[0], sorted(set(b.layers) | set(h.layers)), geom.union(b.box, h.box),
                                net=h.net or None, whats=whats, detail=detail, say=say.make(title(h), [
                                    ["net", b.net or "none", h.net or "none"] if w == "net" else ["refilled" if w == "fill" else f"{w} changed", None, None]
-                                   for w in whats])))
+                                   for w in whats]), _fp=of("zone", b, h), _zone=(b.uuid, h.uuid)))
     return changes
 
 

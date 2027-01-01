@@ -381,7 +381,7 @@ def once(project: dict) -> dict:
         else:
             what = c.get("what") if isinstance(c.get("what"), str) else "changed"
             if kind == "zone" and what == "fill":
-                what = "refilled"
+                what = "refilled, no visible change" if isinstance(c.get("refill"), dict) and c["refill"].get("quiet") else "refilled"
             elif kind in ("zone", "board") and what not in ("added", "removed"):
                 what += " changed"
             other[(kind, what)] = other.get((kind, what), 0) + 1

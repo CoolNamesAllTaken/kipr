@@ -8,7 +8,6 @@ net than before, and when it comes closer to the copper of another net.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import re
 
@@ -26,24 +25,51 @@ WINDOW_MM = 1.0  # how far around a changed edge other copper counts
 MAX_TEXT = 40_000_000  # characters: not worth the minutes on a larger board
 
 _ZONE = re.compile(r"^([ \t]*)\(zone\b", re.M)
+_LAYER = re.compile(r'\(layer "?([^")]+)"?\)')
+_XY = re.compile(r"\(xy (-?[\d.]+) (-?[\d.]+)\)")
 
 
-def zone_blocks(text: str) -> dict[str, str]:
-    """{uuid: the zone's text} of the board's own zones."""
-    out = {}
-    for m in _ZONE.finditer(text):
-        end = text.find(f"\n{m[1]})", m.end())
-        block = text[m.start(): end + len(m[1]) + 2] if end > 0 else ""
-        uuid = re.search(r'\((?:uuid|tstamp) "?([0-9a-fA-F-]+)"?\)', block)
-        if uuid:
-            out.setdefault(uuid[1], block)
-    return out
+class Zones:
+    """The zones of a board's text, by uuid, and the text without them. They are most of a board file, and reading all
+    of them as copper takes long, so each is read only when it is asked for."""
 
+    def __init__(self, text: str):
+        self.blocks: dict[str, str] = {}
+        rest, at = [], 0
+        for m in _ZONE.finditer(text):
+            if m.start() < at:
+                continue
+            end = text.find(f"\n{m[1]})", m.end())
+            if end < 0:
+                break
+            end += len(m[1]) + 2
+            block = text[m.start():end]
+            uuid = re.search(r'\((?:uuid|tstamp) "?([0-9a-fA-F-]+)"?\)', block)
+            self.blocks.setdefault(uuid[1] if uuid else f"at {m.start()}", block)
+            rest.append(text[at:m.start()])
+            at = end
+        self.rest = "".join([*rest, text[at:]])
+        self._net: dict[str, str] = {}
+        self._edges: dict = {}
 
-def digest(block: str | None) -> str:
-    """The fill of a zone's text as a short id."""
-    i = (block or "").find("(filled_polygon")
-    return hashlib.sha256((block or "")[i:].encode()).hexdigest()[:16] if i >= 0 else ""
+    def net(self, uuid: str) -> str:
+        if uuid not in self._net:
+            block = self.blocks[uuid]
+            head = parse(block.split("(filled_polygon", 1)[0].rstrip() + ")") if "(filled_polygon" in block else parse(block)
+            name = head.value("net_name")
+            self._net[uuid] = str((name if name is not None else head.value("net", "")) or "")
+        return self._net[uuid]
+
+    def edges(self, uuid: str, layer: str) -> np.ndarray:
+        """The edges of a zone's fill on a layer, KiCad's cuts to its holes among them: those run inside the copper."""
+        if (uuid, layer) not in self._edges:
+            rings = []
+            for poly in self.blocks[uuid].split("(filled_polygon")[1:]:
+                on = _LAYER.search(poly)
+                if on and on[1] == layer:
+                    rings.append([(float(x), -float(y)) for x, y in _XY.findall(poly)])
+            self._edges[uuid, layer] = _edges([x for x in rings if len(x) >= 3])
+        return self._edges[uuid, layer]
 
 
 def _fills(block: str) -> dict[str, list[cu.FillPolygon]]:
@@ -163,9 +189,9 @@ def _ring(v: cu.Via, layer: str, order: list[str]) -> float:
 
 
 class _Copper:
-    """The copper of a board on one layer as outlines: [(net, name, outline)], and its zones' fills by id."""
+    """The copper of a board on one layer as outlines: [(net, name, outline)], and its zones' edges: [(id, net, edges)]."""
 
-    def __init__(self, doc: cu.Copper, layer: str):
+    def __init__(self, doc: cu.Copper, zones: Zones, layer: str):
         self.items = [(p.net, f"{p.ref}.{p.number}@{p.at[0]:.3f},{p.at[1]:.3f}", poly) for p in doc.pads if layer in p.layers for poly in p.polygons]
         for v in doc.vias:
             d = _ring(v, layer, doc.layers)
@@ -177,7 +203,8 @@ class _Copper:
                 for a, b in zip(pts, pts[1:]):
                     self.items.append((t.net, f"track@{a[0]:.3f},{a[1]:.3f},{b[0]:.3f},{b[1]:.3f}", _strip(a, b, t.width)))
         self.boxes = np.array([[min(x for x, _ in o), min(y for _, y in o), max(x for x, _ in o), max(y for _, y in o)] for *_, o in self.items]).reshape(-1, 4)
-        self.zones = [(z.id, z.net, _edges(_rings(z.fill))) for z in doc.zones if z.layer == layer]
+        self.zones = [(i, zones.net(i), e) for i in zones.blocks if len(e := zones.edges(i, layer))]
+        self.zones += [(z.id, z.net, _edges(_rings(z.fill))) for z in doc.zones if z.layer == layer]  # copper drawings
 
     def around(self, box, grow: float) -> list:
         b = self.boxes
@@ -240,10 +267,10 @@ def _windows(e: np.ndarray) -> list:
     return [box for box, _ in geom.cluster(items, 0.5)] if items else []
 
 
-def judge(blocks: tuple[str, str], docs) -> dict:
+def judge(zones: tuple[Zones, Zones], ids: tuple[str, str], docs) -> dict:
     """{"moved_mm", "area_mm2", "quiet"} of a zone's refill, and why it is not quiet: "pieces": [before, after],
-    "contacts": true, or "closer": [net, mm before, mm after]. `docs()`: both boards' copper, read when needed."""
-    fb, fh = _fills(blocks[0]), _fills(blocks[1])
+    "contacts": true, or "closer": [net, mm before, mm after]. `docs(layer)`: both boards' _Copper there, read when needed."""
+    fb, fh = (_fills(z.blocks[i]) for z, i in zip(zones, ids))
     layers = sorted(set(fb) | set(fh))
     seen = {ly: _compare(fb.get(ly, []), fh.get(ly, [])) for ly in layers}
     out = {"moved_mm": round(max((s["moved"] for s in seen.values() if math.isfinite(s["moved"])), default=0.0), 4),
@@ -254,13 +281,11 @@ def judge(blocks: tuple[str, str], docs) -> dict:
             return {**out, "pieces": [a, b] if a != b else [c, d], "holes": a == b or None}
     if any(not s["moved"] <= VISIBLE_MM for s in seen.values()) or out["area_mm2"] > VISIBLE_MM2:
         return out
-    base, head = docs()
-    ids = [re.search(r'\((?:uuid|tstamp) "?([0-9a-fA-F-]+)"?\)', b)[1] for b in blocks]
+    nets = [z.net(i) for z, i in zip(zones, ids)]
     for ly, s in seen.items():
         if not len(s["edges"]):
             continue
-        sides = [_Copper(base, ly), _Copper(head, ly)]
-        nets = [next((n for i, n, _ in c.zones if i == uid), "") for c, uid in zip(sides, ids)]
+        sides = docs(ly)
         for box in _windows(s["edges"]):
             near = [c.around(box, WINDOW_MM) for c in sides]
             contact = [_touched([x for x in c.around(box, 0.2)], net, f.get(ly, [])) for c, net, f in zip(sides, nets, (fb, fh))]
@@ -279,27 +304,45 @@ def judge(blocks: tuple[str, str], docs) -> dict:
     return {**out, "quiet": True}
 
 
-def annotate(changes: list[dict], base_text: str | None, head_text: str | None, err=print) -> None:
-    """Judge every zone change whose copper was only refilled: sets its `refill` (judge()), and gives every zone change
-    with another fill the ids of the fills (`_fills`, for its fingerprint). `_zone`: the uuids, before and after."""
-    zones = [c for c in changes if c.get("kind") == "zone" and "fill" in (c.get("whats") or []) and c.get("_zone")]
-    if not zones or not base_text or not head_text:
-        return
-    bb, hb = zone_blocks(base_text), zone_blocks(head_text)
-    docs = None
+def words(r: dict) -> str:
+    """What a judged refill changed, for its `say`: "refilled, no visible change", "refilled in 2 pieces, before 1", …"""
+    if r.get("quiet"):
+        return "refilled, no visible change"
+    if "pieces" in r:
+        was, now = r["pieces"]
+        return f"refilled with {now} hole{'' if now == 1 else 's'}, before {was}" if r.get("holes") else f"refilled in {now} piece{'' if now == 1 else 's'}, before {was}"
+    if r.get("contacts"):
+        return "refilled, touches other pads, tracks or vias than before"
+    if "closer" in r:
+        net, was, now = r["closer"]
+        return f"refilled, {now:.3f} mm from {net or 'copper without a net'}" + (f", before {was:.3f} mm" if was is not None else "")
+    return f"refilled, edge moved {r['moved_mm']:.2f} mm" if r.get("moved_mm", 0) >= 0.005 else "refilled"
 
-    def both():
-        nonlocal docs
-        if docs is None:
-            docs = read_kicad_copper(base_text), read_kicad_copper(head_text)
-        return docs
+
+def annotate(changes: list[dict], base_text: str | None, head_text: str | None, err=print) -> None:
+    """Judge every zone change whose copper was only refilled: sets its `refill` (see judge) and says what it found.
+    The change's `_zone`: its uuids, before and after."""
+    zones = [c for c in changes if c.get("kind") == "zone" and c.get("whats") == ["fill"] and c.get("_zone")]
+    if not zones or not base_text or not head_text or len(base_text) + len(head_text) > 2 * MAX_TEXT:
+        return
+    both = Zones(base_text), Zones(head_text)
+    read: dict = {}
+
+    def docs(layer):
+        if not read:
+            read[None] = [read_kicad_copper(z.rest) for z in both]
+        if layer not in read:
+            read[layer] = [_Copper(d, z, layer) for d, z in zip(read[None], both)]
+        return read[layer]
 
     for c in zones:
-        b, h = bb.get(c["_zone"][0]), hb.get(c["_zone"][1])
-        c["_fills"] = [digest(b), digest(h)]
-        if c["whats"] != ["fill"] or not b or not h or len(base_text) + len(head_text) > 2 * MAX_TEXT:
+        if any(i not in z.blocks for i, z in zip(c["_zone"], both)):
             continue
         try:
-            c["refill"] = {k: v for k, v in judge((b, h), both).items() if v is not None}
+            r = judge(both, c["_zone"], docs)
         except Exception as e:  # noqa: BLE001  a review aid: an unjudged refill is listed like any change
             err(f"zone refill of {c.get('net') or 'a zone'} could not be compared: {e}")
+            continue
+        c["refill"] = {k: v for k, v in r.items() if v is not None}
+        if isinstance(c.get("say"), dict):
+            c["say"]["is"] = [[words(r), None, None]]
