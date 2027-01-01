@@ -122,7 +122,7 @@ export function createFinder(project) {
   document.addEventListener('pointerdown', away);
   box.addEventListener('focusout', (e) => { if (e.relatedTarget && !box.contains(e.relatedTarget)) close(); });
   loadFound(project).then((f) => { found = f; if (!popup.hidden) render(); });
-  return { el: box, focus() { input.focus(); input.select(); }, stop() { document.removeEventListener('pointerdown', away); } };
+  return { el: box, focus() { input.focus(); input.select(); }, close() { input.value = ''; close(); input.blur(); }, stop() { document.removeEventListener('pointerdown', away); } };
 }
 
 /**

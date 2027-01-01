@@ -542,10 +542,15 @@ await part('places', async () => {
   const lines = (copied || '').split('\n');
   check(lines.length === 3 && lines[0] === 'https://github.com/example/boards/pull/12' && lines[1] === 'demo_board, Layout, U1' && /paste this line into the review: #\/p\/demo_board\/layout\?change=[0-9a-f]{16}$/.test(lines[2]), `Copy link: ${copied}`);
   await open('#/p/stacked/layout?view=real&side=bottom');
-  await page.evaluate((text) => { const d = new DataTransfer(); d.setData('text/plain', text); document.body.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, copied);
+  // by the keys, as a reader does it: copied somewhere else, pasted anywhere on the page
+  await page.evaluate((text) => { const e = document.createElement('textarea'); e.id = 'else'; e.value = text; document.body.append(e); e.select(); }, copied);
+  await page.keyboard.press('Control+C');
+  await page.evaluate(() => { document.querySelector('#else').remove(); });
+  await page.keyboard.press('Control+V');
   await settle(page);
   const z = await zoomAt();
   check(/demo_board\/layout/.test(page.url()) && (await changeList()).on === 'U1' && Math.hypot(z[0] - 119.5, z[1] - 85) < 3, `pasted into the review it goes there: ${page.url()}`);
+  same([await page.locator('.find-popup').isVisible(), await page.locator('.find-input').inputValue()], [false, ''], 'and leaves nothing in the search');
   await open(`${P}/layout?change=0000000000000000`);
   check(/not in this review/.test(await page.locator('.view-head > .notice:visible').innerText()), 'a change that is gone: said');
 

@@ -73,7 +73,8 @@ async function boot() {
     const h = routeIn(e.clipboardData?.getData('text'), (slug) => state.projects.some((p) => p.slug === slug));
     if (!h) return;
     e.preventDefault();
-    e.target.closest?.('input')?.blur();
+    state.shell?.finder.close();
+    document.activeElement?.blur?.();
     if (h === location.hash) route(); else location.hash = h;
   });
   route();
@@ -542,7 +543,7 @@ const SHORTCUTS = [
   ['[ / ]', 'previous / next layer (layout: that one layer, base vs head, in any compare mode) or sheet (schematic); the mode, slider and zoom stay'],
   ['n / p', 'next / previous change, through all projects'],
   ['e', 'mark the change as reviewed and go to the next one'],
-  ['Ctrl V', 'go to the place of a copied link'],
+  ['Ctrl V', 'go to the place of a copied link, or find the copied text'],
   ['click', 'board: select the trace, pad, via or part on top; on the same spot again: the next one below. In an X-ray traces come before planes'],
   ['c', 'compare base and head / show only base / show only head (every tab)'],
   ['m', 'cycle compare mode (side by side, diff, onion, swipe)'],
@@ -582,6 +583,8 @@ function toggleHelp(force) {
 function onKey(e) {
   // a ticked checkbox (a layer, Soldermask) keeps focus: the keys still work from there
   const field = e.target.closest?.('input, textarea, select');
+  // pasted anywhere on the page: Safari tells a text field only. A code goes to its place, other text is looked for
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'v' && (!field || field.type === 'checkbox')) { if (state.shell) state.shell.finder.focus(); else $('#sidebar .filter input')?.focus(); return; }
   if ((field && field.type !== 'checkbox') || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'Escape' && $('#help') && !$('#help').hidden) { toggleHelp(false); return; }
   if (e.key === '?') { toggleHelp(); return; }
