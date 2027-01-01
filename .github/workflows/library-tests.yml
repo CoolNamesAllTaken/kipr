@@ -18,6 +18,7 @@ on:
       - "kipr/project/diff_sch.py"
       - "kipr/project/geom.py"
       - "kipr/project/sch.py"
+      - "kipr/project/stack.py"
       - "web/library/**"
       - "web/vendor/**"
       - "tests/library/**"

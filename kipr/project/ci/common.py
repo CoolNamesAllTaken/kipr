@@ -90,13 +90,26 @@ def fnum(v):
 
 
 
-IMPEDANCE_FLAG_TEXT = {"new_violation": "newly out of tolerance", "worse_violation": "worse", "no_result": "no result", "violation": "out of tolerance", "unsorted_violation": "out of tolerance",
+IMPEDANCE_FLAG_TEXT = {"new_violation": "newly out of tolerance", "worse_violation": "worse", "no_result": "no result for a part of it", "violation": "out of tolerance", "unsorted_violation": "out of tolerance",
                        "fixed": "back in tolerance", "stackup_shift": "stackup change", "width_change": "width/gap change",
                        "target_change": "target changed"}
 
 
+# what a new finding says before the one that base has: its `why` (kipr/project/existing.py), none in an older review
+WHY = {"worse": "worse, in base", "changed": "changed, in base", "unsure": "may not be new, in base", "net": "another net, in base"}
+
+
+def why_text(x: dict) -> str:
+    return WHY.get(text(x.get("why")), WHY["worse"])
+
+
+def got_worse(x: dict) -> bool:
+    """Whether a new finding, or an impedance row, is the same one as in base and worse."""
+    return why_text(x) == WHY["worse"]
+
+
 def impedance_worse(r: dict) -> bool:
-    """Whether a row that was out of tolerance in base is further out: said by the backend, in an older review by the figures."""
+    """Whether a row out of tolerance in both versions is not certainly as bad as before: said by the backend, in an older review by the figures."""
     if "worse_violation" in lst(r.get("flags")):
         return True
     b, h = d(r.get("base")), d(r.get("head"))
@@ -114,12 +127,12 @@ def impedance_state(r: dict) -> str | None:
     changed, None for the others. The viewer's impedanceState (findings.js) says the same."""
     flags = [f for f in lst(r.get("flags")) if isinstance(f, str)]
     b, h = d(r.get("base")), d(r.get("head"))
-    if "no_result" in flags or isinstance(b.get("within"), bool) and h and not isinstance(h.get("within"), bool):
+    if impedance_worse(r):
+        return "new"
+    if "no_result" in flags and "new_violation" not in flags or isinstance(b.get("within"), bool) and h and not isinstance(h.get("within"), bool):
         return "noresult"
     if text(h.get("error")) and not isinstance(h.get("within"), bool):
         return "existing"  # no result in base either
-    if impedance_worse(r):
-        return "new"
     if h.get("within") is False or "new_violation" in flags or "violation" in flags:
         if "violation" in flags:
             return "existing"
@@ -140,9 +153,11 @@ def impedance_lines(rows: list[dict], icon: str) -> list[str]:
     for r in rows:
         if impedance_state(r) == "noresult":
             b, h = d(r.get("base")), d(r.get("head"))
-            why = text(h.get("error")) or ("no controlled length" if h else "the class has no target or tracks in head")
+            part = isinstance(h.get("within"), bool)  # only some of its tracks have none
+            errors = [text(x.get("error")) for x in lst(h.get("segments")) if isinstance(x, dict) and text(x.get("error"))] if part else []
+            why = text(h.get("error")) or (errors[0] if errors else "no controlled length" if h else "the class has no target or tracks in head")
             was = f", in base {fnum(b.get('Z')):.1f} Ω" if fnum(b.get("Z")) is not None else ""
-            out.append(f"- {icon} Impedance of {code(text(r.get('class')), 40)} on {plain(text(r.get('layer')), 20)}: no result in head ({plain(why, 120)}){was}")
+            out.append(f"- {icon} Impedance of {code(text(r.get('class')), 40)} on {plain(text(r.get('layer')), 20)}: no result in head{' for a part of it' if part else ''} ({plain(why, 120)}){was}")
             continue
         t, b, h = d(r.get("target")), d(r.get("base")), d(r.get("head"))
         key = "Zdiff" if t.get("kind") == "differential" else "Z0"
@@ -169,7 +184,7 @@ def impedance_lines(rows: list[dict], icon: str) -> list[str]:
                    + (f"; {out_mm:g} of {ctl:g} mm out of tolerance" + (f" (worst {worst:+.1f} %)" if worst is not None and dev is not None and abs(worst - dev) >= 0.05 else "")
                       if out_mm and ctl is not None else "")
                    + (f": {plain(', '.join(flags), 120)}" if flags else "")
-                   + (f" (worse, in base {zb:.1f} Ω" + (f", {fnum(b.get('length_out_mm')):g} mm out" if fnum(b.get("length_out_mm")) else "") + ")"
+                   + (f" ({why_text(r)} {zb:.1f} Ω" + (f", {fnum(b.get('length_out_mm')):g} mm out" if fnum(b.get("length_out_mm")) else "") + ")"
                       if zb is not None and impedance_worse(r) else ""))
     return out
 
@@ -228,4 +243,4 @@ def violation_line(v: dict, kind: str) -> str:
     fd = f" ⚠️ *font-dependent* ({', '.join(plain(f, 40) for f in faces)} missing)" if faces else ""
     return (f"- {icon} {kind.upper()} {code(text(v.get('type')), 40)}: "
             f"{plain(text(v.get('description')), 160)}{at}" + (f" — {items}" if items else "") + fd
-            + (f" (worse, in base: {plain(v.get('was'), 160)})" if text(v.get("was")) else ""))
+            + (f" ({why_text(v)}: {plain(v.get('was'), 160)})" if text(v.get("was")) else ""))

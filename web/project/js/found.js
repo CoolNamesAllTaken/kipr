@@ -100,7 +100,8 @@ export function foundEntry(found, sel) {
   if (sel.kind === 'part') return found.parts.get(sel.id) || null;
   const exact = found.nets.get(sel.id);
   if (exact) return exact;
-  for (const n of found.nets.values()) if (plainName(n.id) === sel.id) return n;
+  const name = plainName(sel.id);
+  for (const n of found.nets.values()) if (plainName(n.id) === name) return n;
   return null;
 }
 

@@ -6,10 +6,11 @@
 //   h.setPaste(true); await h.setFill(0.3);   // fab board only: paste solids, filled + capped holes
 //   h.setVersion('both' | 'base' | 'head');   // compare as the mode says, or one version alone
 //   h.setMask(false);                         // fab board only: without its solder mask
-//   h.setNet({id, base: {top, bottom}, head: {…}, box, face});  // a net's copper: draw(ctx) in mm, y up
+//   h.setNet({id, base: {top, bottom}, head: {…}, box, face, layers});  // a net's copper: draw(ctx) in mm, y up
+//   h.setXray(true);                          // see through the board to the net's copper on every layer
 //
-// options: baseLabel, headLabel, mode, chips, version, mask; onSelect(ref | null): a part was picked here;
-// onBoard({side, face, x, y}): the board was clicked (mm, y up).
+// options: baseLabel, headLabel, mode, chips, version, mask, xray; onSelect(ref | null): a part was picked here;
+// onBoard({side, face, x, y, layers, slack, clientX, clientY}): the board was clicked (viewer.js pickClient).
 //
 // `project` is one Project of OUT/project-review.json (docs/CONTRACT-project.md); this reads
 // project.pcba3d, project.pcb.board (for units and a fallback origin) and project.errors.
@@ -23,7 +24,8 @@
 import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange, missingModels, keysOf, sideRef, STATUSES } from './diff.js';
 import { parseGlb, prepareSide } from './scene.js';
 import { assetLoader } from './assets.js';
-import { buildGerberBoards } from './gerberboard.js';
+import { buildGerberBoards, blindHoles } from './gerberboard.js';
+import { layerHeights, netHoles, netLayers, buildNetXray, buildNetLines, buildTracks, depth, BARREL_CSS } from './xray.js';
 import { Pcba3dView, MODES } from './viewer.js';
 
 const MODE_LABELS = { side: 'Side by side', overlay: 'Overlay', highlight: 'Changes' };
@@ -185,7 +187,10 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       h('span', {}, swatch('unchanged'), 'unchanged')),
     h('div', { class: 'kp3d-legend highlight' },
       STATUSES.filter((s) => s !== 'unchanged' && s !== 'minor').map((s) => h('span', {}, swatch(s), s))),
-    progress, boardNote);
+    h('div', { class: 'kp3d-legend xray', role: 'status' }), h('div', { class: 'kp3d-legend net' }), progress, boardNote);
+  const xrayLegend = stage.querySelector('.kp3d-legend.xray');
+  const netLegend = stage.querySelector('.kp3d-legend.net');
+  const whose = h('em', {});   // one over the other: whose copper that is
   const tip = h('div', { class: 'kp3d-tip', hidden: true });
 
   // The active chips filter the list AND decide which parts get a marker / tint, so the default is
@@ -219,7 +224,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     onHover: (hit) => showTip(hit),
     onPick: (hit) => {
       if (hit?.ref) pick(sideRef(byKey.get(hit.ref), hit.side || 'head'), false);
-      else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+      else if (hit && options.onBoard) options.onBoard({ ...hit, clientX: hit.clientX, clientY: hit.clientY });
       else pick(null, false);
     },
     onPaint: (busy) => {
@@ -286,8 +291,18 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   }
 
   /* ── Hover card ── */
+  let tipRun = 0;
   function showTip(hit) {
+    const mine = ++tipRun;
     if (!hit) { tip.hidden = true; return; }
+    if (!hit.ref) { // the board, while a net is selected: what a click there takes, as the host knows it
+      Promise.resolve(options.onHint?.(hit)).then((text) => {
+        if (mine !== tipRun || disposed) return;
+        tip.hidden = !text;
+        if (text) { tip.replaceChildren(text); placeTip(hit); }
+      }, () => {});
+      return;
+    }
     const c = byKey.get(hit.ref);
     const trs = c ? describe(c).map((r) => {
       let cell;
@@ -299,6 +314,9 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     tip.replaceChildren(h('div', {}, h('strong', {}, c ? sideRef(c, hit.side || 'head') : hit.ref), ' ',
       h('span', { class: `kp3d-badge ${c?.status || ''}` }, c?.status || 'unknown'),
       h('span', { class: 'kp3d-muted' }, `  ${hit.side}`)), h('table', {}, trs));
+    placeTip(hit);
+  }
+  function placeTip(hit) {
     tip.hidden = false;
     const pad = 14;
     const w = tip.offsetWidth, ht = tip.offsetHeight;
@@ -461,6 +479,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       for (const b of sourceButtons) b.disabled = false;
       boardState.fab = gb;
       fillOptions(gb.drillSizes);
+      updateXray();
       if (pasteOn) await showPaste(gb);
       statusLine();
     } catch (e) {
@@ -487,6 +506,76 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     if (boardState.fab === gb) view.applyMode();
   }
 
+  /* ── X-ray of the selected net ── */
+  let net = null;
+  let xrayOn = !!options.xray;
+  let xrayRun = 0;
+  const blind = {};
+  const tracks = {};   // side -> buildTracks(), made at the first X-ray and kept
+  /** A side's copper layers by height in the board that is drawn. */
+  function heightsOf(k) {
+    const ids = project.pcb.layers.filter((l) => l.kind === 'copper' && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+    return layerHeights(ids, board?.[k]?.copper_z_mm ?? null, boardState.fab.sides[k].thickness);
+  }
+  /** The net's copper on every layer in the see-through board; without X-ray, over the board's faces, dashed where it goes on under them. */
+  async function updateXray() {
+    const run = ++xrayRun;
+    const fab = boardState.fab;
+    const built = {}, seen = {};
+    if (fab) view.layerZ = Object.fromEntries(['base', 'head'].filter((k) => fab.sides[k]).map((k) => [k, heightsOf(k)]));
+    const through = xrayOn;
+    if (net?.layers && fab) {
+      try {
+        for (const k of ['base', 'head']) {
+          if (!fab.sides[k]) continue;
+          const layers = await net.layers(k);
+          if (!layers.length) continue;
+          if (!through) { built[k] = buildNetLines(layers, fab.sides[k].thickness, net.colors); continue; }
+          const heights = view.layerZ[k];
+          const ids = [...heights.z.keys()];
+          blind[k] ??= blindHoles(project, k, assets);
+          const all = [...fab.sides[k].fab.holes.filter((x) => x.plated !== false), ...await blind[k]];
+          tracks[k] ??= net.tracks ? net.tracks(k).then((list) => buildTracks(list, heights)) : Promise.resolve(null);
+          await tracks[k];
+          if (disposed || run !== xrayRun) break;
+          const holes = netHoles(layers, all, [ids[0], ids[ids.length - 1]]);
+          built[k] = buildNetXray(layers, heights, holes);
+          seen[k] = { layers: netLayers(layers), even: heights.even, holes: holes.length };
+        }
+      } catch (e) { errors.push(`X-ray: ${e.message || e}`); statusLine(); }
+    }
+    if (disposed || run !== xrayRun) { for (const b of Object.values(built)) b.dispose(); return; }
+    const any = built.base || built.head;
+    if (through) view.setXray(any ? built : null, { base: await tracks.base, head: await tracks.head });
+    else view.setLines(any ? built : null);
+    boardState.xray = view.xray ? seen : null;
+    root.dataset.net = view.lines ? '1' : '0';
+    xrayText();
+  }
+  /** The layers the net is on, in the versions on show. */
+  function xrayText() {
+    const seen = boardState.xray;
+    whose.textContent = view.overlaid && view.lines ? `Copper of ${view.lines.head ? 'head' : 'base'}.` : '';
+    root.dataset.xray = seen ? '1' : '0';
+    xrayLegend.dataset.net = seen ? net.id : '';
+    if (!seen) { xrayLegend.replaceChildren(); return; }
+    // one over the other, head's copper is drawn: base's only where head has none of the net
+    const drawn = view.overlaid ? [seen.head ? 'head' : 'base'] : view.shown;
+    const on = drawn.map((k) => seen[k]).filter(Boolean);
+    const names = (s) => s.layers.map((l) => `${l.id}${l.only ? ' (vias only)' : ''}`).join(', ');
+    const other = view.overlaid && seen.head && seen.base ? names(seen.base) : '';
+    const layers = new Map();
+    for (const l of on.flatMap((s) => s.layers)) layers.set(l.id, { ...l, only: layers.has(l.id) ? layers.get(l.id).only && l.only : l.only });
+    const key = (color, ...text) => { const s = h('span', { class: 'kp3d-swatch' }); s.style.background = color; return h('span', {}, s, ...text); };
+    xrayLegend.replaceChildren(...[...layers.values()].sort((a, b) => depth(a.id) - depth(b.id)).map((l) => {
+      const e = key(l.color, l.id, l.only ? h('i', {}, ' vias only') : null);
+      e.dataset.layer = l.id;
+      return e;
+    }), on.some((s) => s.holes) ? key(BARREL_CSS, 'plated holes') : '',
+    view.overlaid && seen[drawn[0]] ? h('em', {}, `Copper of ${drawn[0]}.${other && other !== names(seen.head) ? ` In base: ${other}.` : ''}`) : '',
+    on.some((s) => s.even) ? h('em', {}, 'Layers evenly spaced: the board file does not say how thick they are.') : '');
+  }
+
   /* ── API ── */
   const api = {
     ready,
@@ -498,6 +587,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       root.dataset.mode = mode;
       for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
       view.setMode(mode);
+      xrayText();
     },
     /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
     focus(ref, { frame = true } = {}) {
@@ -514,6 +604,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       root.dataset.version = versionFrom(v);
       view.setVersion(root.dataset.version);
       renderList();
+      xrayText();
     },
     /** Show / hide the fab board's solder mask. */
     setMask(on) {
@@ -522,12 +613,28 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     },
     /**
      * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
-     * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up)}
+     * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up),
+     *  layers(side): Promise<[{id, color, items, lines}]>, its copper on every layer (js/copper.js items, trackLines),
+     *  tracks(side): Promise<[{id, color, lines}]>, all tracks, for the X-ray; colors: {near, far}: the net on the face
+     *  looked at, and under it}
      */
-    setNet(net) { if (net) select(null); view.setNet(net); },
+    setNet(n) {
+      if (n) select(null);
+      net = n || null;
+      if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, 'Net on this side', ''], [net.colors.far, 'Net inside or on the other side', ' dashed']].map(([c, text, more]) => {
+        const s = h('span', { class: `kp3d-swatch${more}` });
+        s.style.setProperty('--key', c);
+        return h('span', {}, s, text);
+      }), whose);
+      xrayRun++;   // of another net
+      view.setNet(net);
+      updateXray();
+    },
+    /** See through the board to the selected net's copper on every layer; stays on for the next net. */
+    setXray(on) { xrayOn = !!on; return updateXray(); },
     /** Frame a net: {minX, minY, maxX, maxY} (mm, y up); `face`: 'top' / 'bottom' when all of it is there. */
     focusNet(box, face = null) { view.focusNet(box, face); },
-    clearSelection() { select(null); view.setNet(null); },
+    clearSelection() { select(null); api.setNet(null); },
     /** Show / hide the fab board's paste solids (remembered). Resolves once they are built. */
     async setPaste(on) {
       pasteOn = !!on;
@@ -555,6 +662,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       if (disposed) return;
       disposed = true;
       controller.abort();
+      for (const t of Object.values(tracks)) t.then((x) => x?.dispose(), () => {});
       themeObserver.disconnect();
       media?.removeEventListener?.('change', themeBackground);
       view.dispose();

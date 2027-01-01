@@ -126,6 +126,18 @@ def test_comment_names_what_got_worse(tmp_path):
     assert "title=Worse DRC error" in line
 
 
+@pytest.mark.parametrize("why, said, headline, title", [
+    ("worse", "worse, in base", "new or worse DRC finding", "Worse"), ("changed", "changed, in base", "new DRC finding", "New"),
+    ("unsure", "may not be new, in base", "new DRC finding", "New"), (["x"], "worse, in base", "new or worse DRC finding", "Worse")])
+def test_comment_says_why_a_finding_is_not_an_old_one(tmp_path, why, said, headline, title):
+    d = review_doc()
+    d["projects"][0]["checks"]["drc"]["new"][0].update(was="before", why=why)
+    body = comment(tmp_path, d)
+    assert f"**1 {headline}**" in body and f"({said}: before)" in body
+    (line,) = job_summary.annotations(load_review(write(tmp_path, d)), None)
+    assert f"title={title} DRC error" in line
+
+
 def test_comment_part_number_that_changed_with_dnp_only(tmp_path):
     def row(*is_):
         return next(x for x in comment(tmp_path, changed_doc([], [change("footprint", "R1", is_=is_)])).splitlines() if x.startswith("| <code>R1"))

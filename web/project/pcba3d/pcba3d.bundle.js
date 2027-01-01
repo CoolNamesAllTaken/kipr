@@ -4853,15 +4853,15 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {number} height - The height.
      * @param {number} [depth=1] - The depth.
      */
-    setSize(width, height, depth = 1) {
-      if (this.width !== width || this.height !== height || this.depth !== depth) {
+    setSize(width, height, depth2 = 1) {
+      if (this.width !== width || this.height !== height || this.depth !== depth2) {
         this.width = width;
         this.height = height;
-        this.depth = depth;
+        this.depth = depth2;
         for (let i = 0, il = this.textures.length; i < il; i++) {
           this.textures[i].image.width = width;
           this.textures[i].image.height = height;
-          this.textures[i].image.depth = depth;
+          this.textures[i].image.depth = depth2;
           if (this.textures[i].isData3DTexture !== true) {
             this.textures[i].isArrayTexture = this.textures[i].image.depth > 1;
           }
@@ -4944,10 +4944,10 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {number} [height=1] - The height of the texture.
      * @param {number} [depth=1] - The depth of the texture.
      */
-    constructor(data = null, width = 1, height = 1, depth = 1) {
+    constructor(data = null, width = 1, height = 1, depth2 = 1) {
       super(null);
       this.isDataArrayTexture = true;
-      this.image = { data, width, height, depth };
+      this.image = { data, width, height, depth: depth2 };
       this.magFilter = NearestFilter;
       this.minFilter = NearestFilter;
       this.wrapR = ClampToEdgeWrapping;
@@ -4984,10 +4984,10 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {number} [height=1] - The height of the texture.
      * @param {number} [depth=1] - The depth of the texture.
      */
-    constructor(data = null, width = 1, height = 1, depth = 1) {
+    constructor(data = null, width = 1, height = 1, depth2 = 1) {
       super(null);
       this.isData3DTexture = true;
-      this.image = { data, width, height, depth };
+      this.image = { data, width, height, depth: depth2 };
       this.magFilter = NearestFilter;
       this.minFilter = NearestFilter;
       this.wrapR = ClampToEdgeWrapping;
@@ -14169,11 +14169,11 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {number} [format=DepthFormat] - The texture format.
      * @param {number} [depth=1] - The depth of the texture.
      */
-    constructor(width, height, type = UnsignedIntType, mapping, wrapS, wrapT, magFilter = NearestFilter, minFilter = NearestFilter, anisotropy, format = DepthFormat, depth = 1) {
+    constructor(width, height, type = UnsignedIntType, mapping, wrapS, wrapT, magFilter = NearestFilter, minFilter = NearestFilter, anisotropy, format = DepthFormat, depth2 = 1) {
       if (format !== DepthFormat && format !== DepthStencilFormat) {
         throw new Error("THREE.DepthTexture: format must be either THREE.DepthFormat or THREE.DepthStencilFormat");
       }
-      const image2 = { width, height, depth };
+      const image2 = { width, height, depth: depth2 };
       super(image2, mapping, wrapS, wrapT, magFilter, minFilter, format, type, anisotropy);
       this.isDepthTexture = true;
       this.flipY = false;
@@ -14254,13 +14254,13 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {number} [heightSegments=1] - Number of segmented rectangular faces along the height of the sides.
      * @param {number} [depthSegments=1] - Number of segmented rectangular faces along the depth of the sides.
      */
-    constructor(width = 1, height = 1, depth = 1, widthSegments = 1, heightSegments = 1, depthSegments = 1) {
+    constructor(width = 1, height = 1, depth2 = 1, widthSegments = 1, heightSegments = 1, depthSegments = 1) {
       super();
       this.type = "BoxGeometry";
       this.parameters = {
         width,
         height,
-        depth,
+        depth: depth2,
         widthSegments,
         heightSegments,
         depthSegments
@@ -14275,22 +14275,22 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
       const uvs = [];
       let numberOfVertices = 0;
       let groupStart = 0;
-      buildPlane("z", "y", "x", -1, -1, depth, height, width, depthSegments, heightSegments, 0);
-      buildPlane("z", "y", "x", 1, -1, depth, height, -width, depthSegments, heightSegments, 1);
-      buildPlane("x", "z", "y", 1, 1, width, depth, height, widthSegments, depthSegments, 2);
-      buildPlane("x", "z", "y", 1, -1, width, depth, -height, widthSegments, depthSegments, 3);
-      buildPlane("x", "y", "z", 1, -1, width, height, depth, widthSegments, heightSegments, 4);
-      buildPlane("x", "y", "z", -1, -1, width, height, -depth, widthSegments, heightSegments, 5);
+      buildPlane("z", "y", "x", -1, -1, depth2, height, width, depthSegments, heightSegments, 0);
+      buildPlane("z", "y", "x", 1, -1, depth2, height, -width, depthSegments, heightSegments, 1);
+      buildPlane("x", "z", "y", 1, 1, width, depth2, height, widthSegments, depthSegments, 2);
+      buildPlane("x", "z", "y", 1, -1, width, depth2, -height, widthSegments, depthSegments, 3);
+      buildPlane("x", "y", "z", 1, -1, width, height, depth2, widthSegments, heightSegments, 4);
+      buildPlane("x", "y", "z", -1, -1, width, height, -depth2, widthSegments, heightSegments, 5);
       this.setIndex(indices);
       this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
       this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
       this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
-      function buildPlane(u, v, w, udir, vdir, width2, height2, depth2, gridX, gridY, materialIndex) {
+      function buildPlane(u, v, w, udir, vdir, width2, height2, depth3, gridX, gridY, materialIndex) {
         const segmentWidth = width2 / gridX;
         const segmentHeight = height2 / gridY;
         const widthHalf = width2 / 2;
         const heightHalf = height2 / 2;
-        const depthHalf = depth2 / 2;
+        const depthHalf = depth3 / 2;
         const gridX1 = gridX + 1;
         const gridY1 = gridY + 1;
         let vertexCounter = 0;
@@ -14306,7 +14306,7 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
             vertices.push(vector.x, vector.y, vector.z);
             vector[u] = 0;
             vector[v] = 0;
-            vector[w] = depth2 > 0 ? 1 : -1;
+            vector[w] = depth3 > 0 ? 1 : -1;
             normals.push(vector.x, vector.y, vector.z);
             uvs.push(ix / gridX);
             uvs.push(1 - iy / gridY);
@@ -14343,6 +14343,156 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      */
     static fromJSON(data) {
       return new _BoxGeometry(data.width, data.height, data.depth, data.widthSegments, data.heightSegments, data.depthSegments);
+    }
+  };
+  var CylinderGeometry = class _CylinderGeometry extends BufferGeometry {
+    /**
+     * Constructs a new cylinder geometry.
+     *
+     * @param {number} [radiusTop=1] - Radius of the cylinder at the top.
+     * @param {number} [radiusBottom=1] - Radius of the cylinder at the bottom.
+     * @param {number} [height=1] - Height of the cylinder.
+     * @param {number} [radialSegments=32] - Number of segmented faces around the circumference of the cylinder.
+     * @param {number} [heightSegments=1] - Number of rows of faces along the height of the cylinder.
+     * @param {boolean} [openEnded=false] - Whether the base of the cylinder is open or capped.
+     * @param {number} [thetaStart=0] - Start angle for first segment, in radians.
+     * @param {number} [thetaLength=Math.PI*2] - The central angle, often called theta, of the circular sector, in radians.
+     * The default value results in a complete cylinder.
+     */
+    constructor(radiusTop = 1, radiusBottom = 1, height = 1, radialSegments = 32, heightSegments = 1, openEnded = false, thetaStart = 0, thetaLength = Math.PI * 2) {
+      super();
+      this.type = "CylinderGeometry";
+      this.parameters = {
+        radiusTop,
+        radiusBottom,
+        height,
+        radialSegments,
+        heightSegments,
+        openEnded,
+        thetaStart,
+        thetaLength
+      };
+      const scope = this;
+      radialSegments = Math.floor(radialSegments);
+      heightSegments = Math.floor(heightSegments);
+      const indices = [];
+      const vertices = [];
+      const normals = [];
+      const uvs = [];
+      let index = 0;
+      const indexArray = [];
+      const halfHeight = height / 2;
+      let groupStart = 0;
+      generateTorso();
+      if (openEnded === false) {
+        if (radiusTop > 0) generateCap(true);
+        if (radiusBottom > 0) generateCap(false);
+      }
+      this.setIndex(indices);
+      this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+      this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+      this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+      function generateTorso() {
+        const normal = new Vector3();
+        const vertex2 = new Vector3();
+        let groupCount = 0;
+        const slope = (radiusBottom - radiusTop) / height;
+        for (let y = 0; y <= heightSegments; y++) {
+          const indexRow = [];
+          const v = y / heightSegments;
+          const radius = v * (radiusBottom - radiusTop) + radiusTop;
+          for (let x = 0; x <= radialSegments; x++) {
+            const u = x / radialSegments;
+            const theta = u * thetaLength + thetaStart;
+            const sinTheta = Math.sin(theta);
+            const cosTheta = Math.cos(theta);
+            vertex2.x = radius * sinTheta;
+            vertex2.y = -v * height + halfHeight;
+            vertex2.z = radius * cosTheta;
+            vertices.push(vertex2.x, vertex2.y, vertex2.z);
+            normal.set(sinTheta, slope, cosTheta).normalize();
+            normals.push(normal.x, normal.y, normal.z);
+            uvs.push(u, 1 - v);
+            indexRow.push(index++);
+          }
+          indexArray.push(indexRow);
+        }
+        for (let x = 0; x < radialSegments; x++) {
+          for (let y = 0; y < heightSegments; y++) {
+            const a = indexArray[y][x];
+            const b = indexArray[y + 1][x];
+            const c = indexArray[y + 1][x + 1];
+            const d = indexArray[y][x + 1];
+            if (radiusTop > 0 || y !== 0) {
+              indices.push(a, b, d);
+              groupCount += 3;
+            }
+            if (radiusBottom > 0 || y !== heightSegments - 1) {
+              indices.push(b, c, d);
+              groupCount += 3;
+            }
+          }
+        }
+        scope.addGroup(groupStart, groupCount, 0);
+        groupStart += groupCount;
+      }
+      function generateCap(top) {
+        const centerIndexStart = index;
+        const uv = new Vector2();
+        const vertex2 = new Vector3();
+        let groupCount = 0;
+        const radius = top === true ? radiusTop : radiusBottom;
+        const sign2 = top === true ? 1 : -1;
+        for (let x = 1; x <= radialSegments; x++) {
+          vertices.push(0, halfHeight * sign2, 0);
+          normals.push(0, sign2, 0);
+          uvs.push(0.5, 0.5);
+          index++;
+        }
+        const centerIndexEnd = index;
+        for (let x = 0; x <= radialSegments; x++) {
+          const u = x / radialSegments;
+          const theta = u * thetaLength + thetaStart;
+          const cosTheta = Math.cos(theta);
+          const sinTheta = Math.sin(theta);
+          vertex2.x = radius * sinTheta;
+          vertex2.y = halfHeight * sign2;
+          vertex2.z = radius * cosTheta;
+          vertices.push(vertex2.x, vertex2.y, vertex2.z);
+          normals.push(0, sign2, 0);
+          uv.x = cosTheta * 0.5 + 0.5;
+          uv.y = sinTheta * 0.5 * sign2 + 0.5;
+          uvs.push(uv.x, uv.y);
+          index++;
+        }
+        for (let x = 0; x < radialSegments; x++) {
+          const c = centerIndexStart + x;
+          const i = centerIndexEnd + x;
+          if (top === true) {
+            indices.push(i, i + 1, c);
+          } else {
+            indices.push(i + 1, i, c);
+          }
+          groupCount += 3;
+        }
+        scope.addGroup(groupStart, groupCount, top === true ? 1 : 2);
+        groupStart += groupCount;
+      }
+    }
+    copy(source) {
+      super.copy(source);
+      this.parameters = Object.assign({}, source.parameters);
+      return this;
+    }
+    /**
+     * Factory method for creating an instance of this class from the given
+     * JSON object.
+     *
+     * @param {Object} data - A JSON object representing the serialized geometry.
+     * @return {CylinderGeometry} A new instance.
+     */
+    static fromJSON(data) {
+      return new _CylinderGeometry(data.radiusTop, data.radiusBottom, data.height, data.radialSegments, data.heightSegments, data.openEnded, data.thetaStart, data.thetaLength);
     }
   };
   var Curve = class {
@@ -16118,12 +16268,12 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
   function intersects(p1, q1, p2, q2) {
     const o1 = sign(area(p1, q1, p2));
     const o2 = sign(area(p1, q1, q2));
-    const o3 = sign(area(p2, q2, p1));
+    const o32 = sign(area(p2, q2, p1));
     const o4 = sign(area(p2, q2, q1));
-    if (o1 !== o2 && o3 !== o4) return true;
+    if (o1 !== o2 && o32 !== o4) return true;
     if (o1 === 0 && onSegment(p1, p2, q1)) return true;
     if (o2 === 0 && onSegment(p1, q2, q1)) return true;
-    if (o3 === 0 && onSegment(p2, p1, q2)) return true;
+    if (o32 === 0 && onSegment(p2, p1, q2)) return true;
     if (o4 === 0 && onSegment(p2, q1, q2)) return true;
     return false;
   }
@@ -16320,7 +16470,7 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
         const placeholder = [];
         const curveSegments = options.curveSegments !== void 0 ? options.curveSegments : 12;
         const steps = options.steps !== void 0 ? options.steps : 1;
-        const depth = options.depth !== void 0 ? options.depth : 1;
+        const depth2 = options.depth !== void 0 ? options.depth : 1;
         let bevelEnabled = options.bevelEnabled !== void 0 ? options.bevelEnabled : true;
         let bevelThickness = options.bevelThickness !== void 0 ? options.bevelThickness : 0.2;
         let bevelSize = options.bevelSize !== void 0 ? options.bevelSize : bevelThickness - 0.1;
@@ -16513,7 +16663,7 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
           for (let i = 0; i < vlen; i++) {
             const vert = bevelEnabled ? scalePt2(vertices[i], verticesMovements[i], bs) : vertices[i];
             if (!extrudeByPath) {
-              v(vert.x, vert.y, depth / steps * s);
+              v(vert.x, vert.y, depth2 / steps * s);
             } else {
               normal.copy(splineTube.normals[s]).multiplyScalar(vert.x);
               binormal.copy(splineTube.binormals[s]).multiplyScalar(vert.y);
@@ -16528,7 +16678,7 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
           const bs2 = bevelSize * Math.sin(t * Math.PI / 2) + bevelOffset;
           for (let i = 0, il = contour.length; i < il; i++) {
             const vert = scalePt2(contour[i], contourMovements[i], bs2);
-            v(vert.x, vert.y, depth + z);
+            v(vert.x, vert.y, depth2 + z);
           }
           for (let h2 = 0, hl = holes.length; h2 < hl; h2++) {
             const ahole = holes[h2];
@@ -16536,7 +16686,7 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
             for (let i = 0, il = ahole.length; i < il; i++) {
               const vert = scalePt2(ahole[i], oneHoleMovements[i], bs2);
               if (!extrudeByPath) {
-                v(vert.x, vert.y, depth + z);
+                v(vert.x, vert.y, depth2 + z);
               } else {
                 v(vert.x, vert.y + extrudePts[steps - 1].y, extrudePts[steps - 1].x + z);
               }
@@ -20046,6 +20196,28 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
       if (/^data:.*,.*$/i.test(url)) return url;
       if (/^blob:.*$/i.test(url)) return url;
       return path + url;
+    }
+  };
+  var InstancedBufferGeometry = class extends BufferGeometry {
+    /**
+     * Constructs a new instanced buffer geometry.
+     */
+    constructor() {
+      super();
+      this.isInstancedBufferGeometry = true;
+      this.type = "InstancedBufferGeometry";
+      this.instanceCount = Infinity;
+    }
+    copy(source) {
+      super.copy(source);
+      this.instanceCount = source.instanceCount;
+      return this;
+    }
+    toJSON() {
+      const data = super.toJSON();
+      data.instanceCount = this.instanceCount;
+      data.isInstancedBufferGeometry = true;
+      return data;
     }
   };
   var _errorMap = /* @__PURE__ */ new WeakMap();
@@ -23785,11 +23957,11 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
      * @param {boolean} [depth=true] - Whether the depth buffer should be cleared or not.
      * @param {boolean} [stencil=true] - Whether the stencil buffer should be cleared or not.
      */
-    clear(renderer, color = true, depth = true, stencil = true) {
+    clear(renderer, color = true, depth2 = true, stencil = true) {
       const currentRenderTarget = renderer.getRenderTarget();
       for (let i = 0; i < 6; i++) {
         renderer.setRenderTarget(this, i);
-        renderer.clear(color, depth, stencil);
+        renderer.clear(color, depth2, stencil);
       }
       renderer.setRenderTarget(currentRenderTarget);
     }
@@ -24263,13 +24435,13 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
     [NeutralToneMapping]: "NEUTRAL_TONE_MAPPING",
     [CustomToneMapping]: "CUSTOM_TONE_MAPPING"
   };
-  function WebGLOutput(type, width, height, antialias, depth, stencil) {
+  function WebGLOutput(type, width, height, antialias, depth2, stencil) {
     const targetA = new WebGLRenderTarget(width, height, {
       type,
-      depthBuffer: depth,
+      depthBuffer: depth2,
       stencilBuffer: stencil,
       samples: antialias ? 4 : 0,
-      depthTexture: depth ? new DepthTexture(width, height) : void 0
+      depthTexture: depth2 ? new DepthTexture(width, height) : void 0
     });
     const targetB = new WebGLRenderTarget(width, height, {
       type: HalfFloatType,
@@ -27313,13 +27485,13 @@ var KIPR_PCBA3D_SCRIPT_URL = (document.currentScript && document.currentScript.s
         setLocked: function(lock) {
           locked = lock;
         },
-        setClear: function(depth) {
-          if (currentDepthClear !== depth) {
-            currentDepthClear = depth;
+        setClear: function(depth2) {
+          if (currentDepthClear !== depth2) {
+            currentDepthClear = depth2;
             if (currentReversed) {
-              depth = 1 - depth;
+              depth2 = 1 - depth2;
             }
-            gl.clearDepth(depth);
+            gl.clearDepth(depth2);
           }
         },
         reset: function() {
@@ -31069,7 +31241,7 @@ void main() {
       const {
         canvas = createCanvasElement(),
         context = null,
-        depth = true,
+        depth: depth2 = true,
         stencil = false,
         alpha = false,
         antialias = false,
@@ -31178,7 +31350,7 @@ void main() {
       try {
         const contextAttributes = {
           alpha: true,
-          depth,
+          depth: depth2,
           stencil,
           antialias,
           premultipliedAlpha,
@@ -31252,7 +31424,7 @@ void main() {
       }
       initGLContext();
       if (_outputBufferType !== UnsignedByteType) {
-        output = new WebGLOutput(_outputBufferType, canvas.width, canvas.height, antialias, depth, stencil);
+        output = new WebGLOutput(_outputBufferType, canvas.width, canvas.height, antialias, depth2, stencil);
       }
       const xr = new WebXRManager(_this, _gl);
       this.xr = xr;
@@ -31374,7 +31546,7 @@ void main() {
       this.setClearAlpha = function() {
         background.setClearAlpha(...arguments);
       };
-      this.clear = function(color = true, depth2 = true, stencil2 = true) {
+      this.clear = function(color = true, depth3 = true, stencil2 = true) {
         let bits = 0;
         if (color) {
           let isIntegerFormat = false;
@@ -31407,7 +31579,7 @@ void main() {
             bits |= _gl.COLOR_BUFFER_BIT;
           }
         }
-        if (depth2) {
+        if (depth3) {
           bits |= _gl.DEPTH_BUFFER_BIT;
           this.state.buffers.depth.setMask(true);
         }
@@ -32488,13 +32660,13 @@ void main() {
         state.unbindTexture();
       };
       this.copyTextureToTexture = function(srcTexture, dstTexture, srcRegion = null, dstPosition = null, srcLevel = 0, dstLevel = 0) {
-        let width, height, depth2, minX, minY, minZ;
+        let width, height, depth3, minX, minY, minZ;
         let dstX, dstY, dstZ;
         const image2 = srcTexture.isCompressedTexture ? srcTexture.mipmaps[dstLevel] : srcTexture.image;
         if (srcRegion !== null) {
           width = srcRegion.max.x - srcRegion.min.x;
           height = srcRegion.max.y - srcRegion.min.y;
-          depth2 = srcRegion.isBox3 ? srcRegion.max.z - srcRegion.min.z : 1;
+          depth3 = srcRegion.isBox3 ? srcRegion.max.z - srcRegion.min.z : 1;
           minX = srcRegion.min.x;
           minY = srcRegion.min.y;
           minZ = srcRegion.isBox3 ? srcRegion.min.z : 0;
@@ -32503,11 +32675,11 @@ void main() {
           width = Math.floor(image2.width * levelScale);
           height = Math.floor(image2.height * levelScale);
           if (srcTexture.isDataArrayTexture) {
-            depth2 = image2.depth;
+            depth3 = image2.depth;
           } else if (srcTexture.isData3DTexture) {
-            depth2 = Math.floor(image2.depth * levelScale);
+            depth3 = Math.floor(image2.depth * levelScale);
           } else {
-            depth2 = 1;
+            depth3 = 1;
           }
           minX = 0;
           minY = 0;
@@ -32558,7 +32730,7 @@ void main() {
           const dstRenderTargetProperties = properties.get(dstTextureProperties.__renderTarget);
           state.bindFramebuffer(_gl.READ_FRAMEBUFFER, srcRenderTargetProperties.__webglFramebuffer);
           state.bindFramebuffer(_gl.DRAW_FRAMEBUFFER, dstRenderTargetProperties.__webglFramebuffer);
-          for (let i = 0; i < depth2; i++) {
+          for (let i = 0; i < depth3; i++) {
             if (isSrc3D) {
               _gl.framebufferTextureLayer(_gl.READ_FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, properties.get(srcTexture).__webglTexture, srcLevel, minZ + i);
               _gl.framebufferTextureLayer(_gl.DRAW_FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, properties.get(dstTexture).__webglTexture, dstLevel, dstZ + i);
@@ -32572,7 +32744,7 @@ void main() {
           const dstTextureProperties = properties.get(dstTexture);
           state.bindFramebuffer(_gl.READ_FRAMEBUFFER, _srcFramebuffer);
           state.bindFramebuffer(_gl.DRAW_FRAMEBUFFER, _dstFramebuffer);
-          for (let i = 0; i < depth2; i++) {
+          for (let i = 0; i < depth3; i++) {
             if (isSrc3D) {
               _gl.framebufferTextureLayer(_gl.READ_FRAMEBUFFER, _gl.COLOR_ATTACHMENT0, srcTextureProperties.__webglTexture, srcLevel, minZ + i);
             } else {
@@ -32596,11 +32768,11 @@ void main() {
         } else {
           if (isDst3D) {
             if (srcTexture.isDataTexture || srcTexture.isData3DTexture) {
-              _gl.texSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth2, glFormat, glType, image2.data);
+              _gl.texSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth3, glFormat, glType, image2.data);
             } else if (dstTexture.isCompressedArrayTexture) {
-              _gl.compressedTexSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth2, glFormat, image2.data);
+              _gl.compressedTexSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth3, glFormat, image2.data);
             } else {
-              _gl.texSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth2, glFormat, glType, image2);
+              _gl.texSubImage3D(glTarget, dstLevel, dstX, dstY, dstZ, width, height, depth3, glFormat, glType, image2);
             }
           } else {
             if (srcTexture.isDataTexture) {
@@ -35816,8 +35988,8 @@ void main() {
     const named = bodies.filter((b) => b.kind === "substrate");
     let core = null;
     for (const b of named.length ? named : bodies) {
-      const depth = b.box.max[2] - b.box.min[2];
-      if (!core || depth > core.thickness) core = { bottom: b.box.min[2], top: b.box.max[2], thickness: depth };
+      const depth2 = b.box.max[2] - b.box.min[2];
+      if (!core || depth2 > core.thickness) core = { bottom: b.box.min[2], top: b.box.max[2], thickness: depth2 };
     }
     return core && core.thickness > 0 ? core : null;
   }
@@ -44586,13 +44758,18 @@ ${content}
     });
   }
   async function loadSideFiles(project2, side, assets) {
-    const layers2 = (project2.pcb?.layers || []).filter((l) => l[side]?.gerber && FAB_KINDS.has(l.kind) && !(l.kind === "copper" && l.side === "inner"));
+    const layers2 = (project2.pcb?.layers || []).filter((l) => l[side]?.gerber && FAB_KINDS.has(l.kind) && !(l.kind === "copper" && l.side === "inner") && !l.span);
     return Promise.all(layers2.map(async (l) => {
       const name = basename(l[side].gerber);
       const file = { name, text: await assets.text(l[side].gerber) };
       if (l.kind === "drill") file.plated = !/NPTH/i.test(l.id) && !/NPTH/i.test(name);
       return file;
     }));
+  }
+  async function blindHoles(project2, side, assets) {
+    const files = (project2.pcb?.layers || []).filter((l) => l.kind === "drill" && Array.isArray(l.span) && l.span.length === 2 && l[side]?.gerber);
+    const holes = await Promise.all(files.map(async (l) => parseExcellon(await assets.text(l[side].gerber)).map((x) => ({ ...x, span: l.span }))));
+    return holes.flat();
   }
   function boardInfo(project2, side) {
     const b = project2.pcb?.board || {};
@@ -44755,6 +44932,368 @@ ${content}
         renderer.dispose?.();
       }
     };
+  }
+
+  // pcba3d/ribbon.js
+  var VERTEX = `
+attribute vec3 a, b;
+attribute vec2 w;                       // the track's width, how far along its line it starts (mm)
+uniform vec2 res;                       // the pane, px
+uniform float px, grow, wide;           // least width, rim (px); 1: at least as wide as the track is
+varying vec4 q;                         // (along, across, length, half width) px, times clip w
+varying float cw, mm;
+void main() {
+  vec4 A = projectionMatrix * modelViewMatrix * vec4(a, 1.0), B = projectionMatrix * modelViewMatrix * vec4(b, 1.0);
+  const float near = 1e-3;
+  if (A.w < near && B.w < near) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float ta = 0.0, tb = 1.0;
+  if (A.w < near) { ta = (near - A.w) / (B.w - A.w); A = mix(A, B, ta); }
+  else if (B.w < near) { tb = 1.0 - (near - B.w) / (A.w - B.w); B = mix(A, B, tb); }
+  vec2 sa = A.xy / A.w * res * 0.5, sb = B.xy / B.w * res * 0.5;
+  float l = length(sb - sa);
+  vec2 d = l > 1e-4 ? (sb - sa) / l : vec2(1.0, 0.0);
+  bool end = position.x > 0.5;
+  vec4 P = end ? B : A;
+  float perMm = projectionMatrix[1][1] * res.y * 0.5 / P.w;
+  float r = 0.5 * max(px, wide * w.x * perMm) + grow;
+  float along = end ? l + r : -r;
+  vec2 s = sa + d * along + vec2(-d.y, d.x) * position.y * r;
+  gl_Position = vec4(s / (res * 0.5) * P.w, P.z, P.w);
+  q = vec4(along, position.y * r, l, r) * P.w;
+  cw = P.w;
+  mm = w.y + distance(a, b) * (end ? tb : ta);
+}`;
+  var FRAGMENT = `
+uniform vec3 color;
+uniform float opacity, dash;            // dash: mm of a dash and its gap, 0: a full line
+varying vec4 q;
+varying float cw, mm;
+void main() {
+  vec4 p = q / cw;
+  float past = p.x < 0.0 ? -p.x : max(0.0, p.x - p.z);
+  if (past * past + p.y * p.y > p.w * p.w) discard;   // round ends
+  if (dash > 0.0 && mod(mm, dash) > 0.6 * dash) discard;
+  gl_FragColor = vec4(color, opacity);
+  #include <colorspace_fragment>
+}`;
+  var QUAD = new Float32Array([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0]);
+  function ribbon(lines, { color, px: px2 = 2.4, wide = true, grow: grow2 = 0, dashPx = 0, opacity = 1 }) {
+    const a = [], b = [], w = [];
+    for (const { width, pts, z } of lines) {
+      let along = 0;
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        a.push(pts[i], pts[i + 1], z);
+        b.push(pts[i + 2], pts[i + 3], z);
+        w.push(width, along);
+        along += Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+      }
+    }
+    const g = new InstancedBufferGeometry();
+    g.setAttribute("position", new BufferAttribute(QUAD, 3));
+    g.setIndex([0, 1, 2, 0, 2, 3]);
+    for (const [name, list, n] of [["a", a, 3], ["b", b, 3], ["w", w, 2]]) g.setAttribute(name, new InstancedBufferAttribute(new Float32Array(list), n));
+    g.instanceCount = w.length / 2;
+    const material = new ShaderMaterial({
+      vertexShader: VERTEX,
+      fragmentShader: FRAGMENT,
+      transparent: true,
+      side: DoubleSide,
+      depthWrite: false,
+      toneMapped: false,
+      uniforms: {
+        res: { value: new Vector2(1, 1) },
+        px: { value: px2 },
+        grow: { value: grow2 },
+        wide: { value: wide ? 1 : 0 },
+        color: { value: new Color(color) },
+        opacity: { value: opacity },
+        dash: { value: 0 }
+      }
+    });
+    const mesh = new Mesh(g, material);
+    mesh.frustumCulled = false;
+    mesh.raycast = () => {
+    };
+    const box = new Box3().setFromArray(a.length ? [...a.slice(0, 3e3), ...b.slice(-3e3)] : [0, 0, 0]);
+    const middle = box.getCenter(new Vector3());
+    const pane = new Vector4(), at = new Vector3();
+    mesh.onBeforeRender = (renderer, scene, camera) => {
+      renderer.getCurrentViewport(pane);
+      const u = material.uniforms, ratio = renderer.getPixelRatio();
+      u.res.value.set(pane.z, pane.w);
+      u.px.value = px2 * ratio;
+      u.grow.value = grow2 * ratio;
+      if (dashPx) {
+        const perMm = camera.projectionMatrix.elements[5] * pane.w / 2 / Math.max(1e-3, at.copy(middle).applyMatrix4(mesh.matrixWorld).distanceTo(camera.position));
+        u.dash.value = 2 ** Math.round(Math.log2(dashPx * ratio / perMm));
+      }
+      material.uniformsNeedUpdate = true;
+    };
+    return mesh;
+  }
+
+  // pcba3d/xray.js
+  var ROUND = 16;
+  var ZONE_OPACITY = 0.14;
+  var RIM = "#0b0f14";
+  var LINE_PX = 2.4;
+  var DASH_PX = 13;
+  var BARREL_CSS = "#aeb6c2";
+  var MIN_COPPER_MM = 0.03;
+  function layerHeights(copperIds, stated, thickness) {
+    const ids = [...copperIds].sort((a, b) => depth(a) - depth(b));
+    const z = /* @__PURE__ */ new Map();
+    const has = stated && ids.length > 1 && ids.every((id) => Array.isArray(stated[id]) && stated[id].every(Number.isFinite));
+    if (has) {
+      const lo = stated[ids[ids.length - 1]][0], hi = stated[ids[0]][1];
+      const k = hi > lo ? thickness / (hi - lo) : 1;
+      for (const id of ids) z.set(id, stated[id].map((v) => (v - lo) * k));
+    } else {
+      ids.forEach((id, i) => {
+        const top = thickness - (ids.length > 1 ? i * (thickness - MIN_COPPER_MM) / (ids.length - 1) : 0);
+        z.set(id, [top - MIN_COPPER_MM, top]);
+      });
+    }
+    return { z, even: !has && ids.length > 2 };
+  }
+  function depth(id) {
+    const n = /^In(\d+)\.Cu$/.exec(id);
+    return n ? +n[1] : id === "F.Cu" ? 0 : 1e4;
+  }
+  function covers(it, x, y) {
+    if (x < it.box[0] || x > it.box[2] || y < it.box[1] || y > it.box[3]) return false;
+    const px2 = x - it.x, py2 = y - it.y;
+    return it.ap.circles.some(([cx, cy, r]) => Math.hypot(px2 - cx, py2 - cy) <= r) || it.ap.lines.some(([x1, y1, x2, y2, w]) => {
+      const dx = x2 - x1, dy = y2 - y1, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, ((px2 - x1) * dx + (py2 - y1) * dy) / l)) : 0;
+      return Math.hypot(px2 - x1 - t * dx, py2 - y1 - t * dy) <= w / 2;
+    }) || it.ap.polys.some((p) => {
+      let inside = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+        if (p[i + 1] > py2 !== p[j + 1] > py2 && px2 < (p[j] - p[i]) * (py2 - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) inside = !inside;
+      }
+      return inside;
+    });
+  }
+  function netHoles(layers2, holes, ends) {
+    const at = /* @__PURE__ */ new Map();
+    const vias = /* @__PURE__ */ new Map();
+    const place = (x, y) => `${x.toFixed(2)},${y.toFixed(2)}`;
+    for (const { id, items } of layers2) {
+      for (const it of items) {
+        if (it.kind !== "pad" && it.kind !== "via") continue;
+        if (it.kind === "via") {
+          const v = vias.get(place(it.x, it.y));
+          const r = Math.max(...it.ap.circles.map((c) => c[2]), 0) / 2;
+          if (!v) vias.set(place(it.x, it.y), { x: it.x, y: it.y, x2: null, y2: null, r, from: id, to: id });
+          else {
+            if (depth(id) < depth(v.from)) v.from = id;
+            if (depth(id) > depth(v.to)) v.to = id;
+          }
+        }
+        for (let i = Math.floor(it.box[0]); i <= it.box[2]; i++) {
+          for (let j = Math.floor(it.box[1]); j <= it.box[3]; j++) {
+            const k = `${i},${j}`;
+            if (!at.has(k)) at.set(k, []);
+            at.get(k).push([it, depth(id)]);
+          }
+        }
+      }
+    }
+    const out = [];
+    for (const h2 of holes) {
+      const [from, to] = h2.span || ends;
+      const cx = h2.x2 != null ? (h2.x + h2.x2) / 2 : h2.x, cy = h2.y2 != null ? (h2.y + h2.y2) / 2 : h2.y;
+      const own = (at.get(`${Math.floor(cx)},${Math.floor(cy)}`) || []).filter(([it, d]) => d >= depth(from) && d <= depth(to) && covers(it, cx, cy));
+      const r = Number(h2.diameter ?? h2.d) / 2;
+      if (!own.length || !(r > 0)) continue;
+      for (const [it] of own) vias.delete(place(it.x, it.y));
+      out.push({ x: h2.x, y: h2.y, x2: h2.x2 ?? null, y2: h2.y2 ?? null, r, from, to });
+    }
+    return [...out, ...[...vias.values()].filter((v) => v.from !== v.to)];
+  }
+  function netLayers(layers2) {
+    return layers2.filter((l) => l.items.length).sort((a, b) => depth(a.id) - depth(b.id)).map((l) => ({ id: l.id, color: l.color, only: l.items.every((it) => it.kind === "via") ? "vias" : null }));
+  }
+  function prisms(outlines, z0, z1) {
+    const pos = [];
+    const v = (x, y, z) => pos.push(x, y, z);
+    for (const p of outlines) {
+      const n = p.length / 2;
+      if (n < 3) continue;
+      const at = (i) => [p[2 * i], p[2 * i + 1]];
+      const tris = n <= 4 || p.convex ? Array.from({ length: n - 2 }, (_, i) => [0, i + 1, i + 2]) : ShapeUtils.triangulateShape(Array.from({ length: n }, (_, i) => new Vector2(...at(i))), []);
+      for (const [a, b, c] of tris) {
+        for (const i of [a, b, c]) v(...at(i), z1);
+        for (const i of [a, c, b]) v(...at(i), z0);
+      }
+      for (let i = 0; i < n; i++) {
+        const [x1, y1] = at(i), [x2, y2] = at((i + 1) % n);
+        v(x1, y1, z0);
+        v(x2, y2, z0);
+        v(x2, y2, z1);
+        v(x1, y1, z0);
+        v(x2, y2, z1);
+        v(x1, y1, z1);
+      }
+    }
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+    return g;
+  }
+  function capsule(x1, y1, x2, y2, width) {
+    const a = Math.atan2(y2 - y1, x2 - x1), r = width / 2, half = ROUND / 2;
+    const out = [];
+    for (const [x, y, from] of [[x2, y2, a - Math.PI / 2], [x1, y1, a + Math.PI / 2]]) {
+      for (let i = 0; i <= half; i++) {
+        const t = from + Math.PI * i / half;
+        out.push(x + r * Math.cos(t), y + r * Math.sin(t));
+      }
+    }
+    out.convex = true;
+    return out;
+  }
+  function roundsOf(items) {
+    return items.flatMap((it) => it.ap ? it.ap.circles.map(([x, y, r]) => [it.x + x, it.y + y, r]) : []);
+  }
+  function cylinders(list, material, open = false) {
+    const g = new CylinderGeometry(1, 1, 1, list.length > 5e3 ? 8 : ROUND, 1, open).rotateX(Math.PI / 2);
+    const mesh = new InstancedMesh(g, material, list.length);
+    const m = new Matrix4();
+    list.forEach(([x, y, r, z0, z1], i) => mesh.setMatrixAt(i, m.makeScale(r, r, z1 - z0).setPosition(x, y, (z0 + z1) / 2)));
+    return mesh;
+  }
+  function outlinesOf(items) {
+    const out = [];
+    for (const it of items) {
+      if (it.kind === "track") {
+        for (let i = 0; i + 3 < it.pts.length; i += 2) out.push(capsule(it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3], it.width));
+      } else if (it.kind !== "zone") {
+        for (const p of it.ap.polys) out.push(p.map((v, i) => v + (i % 2 ? it.y : it.x)));
+        for (const [x1, y1, x2, y2, w] of it.ap.lines) out.push(capsule(it.x + x1, it.y + y1, it.x + x2, it.y + y2, w));
+      }
+    }
+    return out;
+  }
+  function zoneSheet(zones, color, z, px2) {
+    const b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const { box } of zones) {
+      b[0] = Math.min(b[0], box[0]);
+      b[1] = Math.min(b[1], box[1]);
+      b[2] = Math.max(b[2], box[2]);
+      b[3] = Math.max(b[3], box[3]);
+    }
+    const w = Math.max(b[2] - b[0], 0.01), h2 = Math.max(b[3] - b[1], 0.01);
+    const s = Math.min(60, 4096 / w, 4096 / h2, Math.sqrt(px2 / (w * h2)));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.ceil(w * s));
+    c.height = Math.max(1, Math.ceil(h2 * s));
+    const g = c.getContext("2d");
+    g.setTransform(c.width / w, 0, 0, -c.height / h2, -b[0] * c.width / w, b[3] * c.height / h2);
+    g.fillStyle = "#fff";
+    const path = new Path2D();
+    for (const { pts } of zones) {
+      path.moveTo(pts[0], pts[1]);
+      for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]);
+      path.closePath();
+    }
+    g.fill(path);
+    const map = new CanvasTexture(c);
+    map.anisotropy = 4;
+    const m = new Mesh(new PlaneGeometry(w, h2), new MeshBasicMaterial({ color, map, transparent: true, opacity: ZONE_OPACITY, side: DoubleSide, depthWrite: false, toneMapped: false }));
+    m.position.set((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, z);
+    return m;
+  }
+  function buildNetXray(layers2, heights, holes) {
+    const group = new Group();
+    group.name = "net-xray";
+    const add = (mesh, layer, order) => {
+      mesh.renderOrder = order;
+      mesh.userData.layer = layer;
+      group.add(mesh);
+      return mesh;
+    };
+    const fresh = new Mesh(new PlaneGeometry(1e-3, 1e-3), new MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false }));
+    fresh.frustumCulled = false;
+    fresh.onBeforeRender = (renderer) => renderer.clearDepth();
+    fresh.raycast = () => {
+    };
+    add(fresh, null, 4);
+    const sheets = layers2.filter((l) => l.items.some((it) => it.kind === "zone")).length;
+    for (const l of layers2) {
+      const z = heights.z.get(l.id);
+      if (!z || !l.items.length) continue;
+      const zones = l.items.filter((it) => it.kind === "zone");
+      if (zones.length) add(zoneSheet(zones, l.color, (z[0] + z[1]) / 2, 24e6 / sheets), l.id, 5);
+      const material = () => new MeshBasicMaterial({ color: l.color, transparent: true, side: DoubleSide, toneMapped: false });
+      const [z0, z1] = [z[0], Math.max(z[1], z[0] + MIN_COPPER_MM)];
+      const lines = outlinesOf(l.items);
+      if (lines.length) add(new Mesh(prisms(lines, z0, z1), material()), l.id, 8);
+      const tracks = (l.lines || []).map((t) => ({ ...t, z: (z0 + z1) / 2 }));
+      if (tracks.length) {
+        add(ribbon(tracks, { color: RIM, px: LINE_PX, grow: 1.2, opacity: 0.7 }), l.id, 7);
+        add(ribbon(tracks, { color: l.color, px: LINE_PX, wide: false }), l.id, 9);
+      }
+      const rounds = roundsOf(l.items);
+      if (rounds.length) add(cylinders(rounds.map((c) => [...c, z0, z1]), material()), l.id, 8);
+    }
+    const barrels = holes.map((h2) => ({ h: h2, z0: heights.z.get(h2.to)?.[0], z1: heights.z.get(h2.from)?.[1] })).filter((b) => b.z0 < b.z1 && b.h.r > 0);
+    const metal = () => new MeshStandardMaterial({ color: BARREL_CSS, metalness: 0.2, roughness: 0.5, transparent: true, side: DoubleSide });
+    const round = barrels.filter(({ h: h2 }) => h2.x2 === null);
+    if (round.length) add(cylinders(round.map(({ h: h2, z0, z1 }) => [h2.x, h2.y, h2.r, z0, z1]), metal(), true), null, 8);
+    const slots = barrels.filter(({ h: h2 }) => h2.x2 !== null);
+    for (const { h: h2, z0, z1 } of slots) add(new Mesh(prisms([capsule(h2.x, h2.y, h2.x2, h2.y2, 2 * h2.r)], z0, z1), metal()), null, 8);
+    return {
+      group,
+      dispose() {
+        group.traverse((o) => {
+          o.geometry?.dispose();
+          o.material?.map?.dispose();
+          o.material?.dispose();
+          o.dispose?.();
+        });
+      }
+    };
+  }
+  function buildTracks(tracks, heights) {
+    const group = new Group();
+    group.name = "tracks-xray";
+    for (const l of tracks) {
+      const z = heights.z.get(l.id);
+      if (!z || !l.lines.length) continue;
+      const mesh = ribbon(l.lines.map((t) => ({ ...t, z: (z[0] + z[1]) / 2 })), { color: l.color, px: 1, opacity: 0.3 });
+      mesh.renderOrder = 6;
+      group.add(mesh);
+    }
+    return { group, dispose() {
+      group.traverse((o) => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+    } };
+  }
+  function buildNetLines(layers2, thickness, { near, far }) {
+    const group = new Group();
+    group.name = "net-lines";
+    const order = [...layers2].sort((a, b) => depth(a.id) - depth(b.id));
+    for (const [face2, id, z] of [["top", "F.Cu", thickness + 0.02], ["bottom", "B.Cu", -0.02]]) {
+      const of = (list) => list.flatMap((l) => (l.lines || []).map((t) => ({ ...t, z })));
+      for (const [lines, color, dashPx] of [[of(order.filter((l) => l.id !== id)), far, DASH_PX], [of(order.filter((l) => l.id === id)), near, 0]]) {
+        if (!lines.length) continue;
+        for (const [k, o] of [[0, { color: RIM, px: LINE_PX, grow: 1, opacity: 0.6 }], [1, { color, px: LINE_PX, dashPx }]]) {
+          const mesh = ribbon(lines, o);
+          mesh.renderOrder = 4 + k + (dashPx ? 0 : 2);
+          mesh.userData.face = face2;
+          group.add(mesh);
+        }
+      }
+    }
+    return { group, dispose() {
+      group.traverse((o) => {
+        o.geometry?.dispose();
+        o.material?.dispose();
+      });
+    } };
   }
 
   // ../vendor/three/addons/controls/TrackballControls.js
@@ -46961,6 +47500,7 @@ ${content}
   var SELECTED_COLOR = 16756736;
   var MIN_FRAME_MM = 6;
   var VIEWS2 = VIEWS;
+  var o3 = (v) => `${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)};`;
   function ghost(color, opacity) {
     return new MeshStandardMaterial({
       color,
@@ -46997,6 +47537,7 @@ ${content}
       this.version = "both";
       this.show = { components: true, board: true, silk: true, markers: true, paste: true, mask: true };
       this.net = null;
+      this.xray = null;
       this.emphasis = null;
       this.explode = 0;
       this.selected = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
@@ -47030,6 +47571,9 @@ ${content}
         faint: ghost(10134445, 0.14)
         // every part while a net is selected: its copper is under them
       };
+      this.glass = { base: null, head: null };
+      this.lines = null;
+      this.layerZ = {};
       this.pressed = null;
       this.canvas.addEventListener("pointerdown", (e) => {
         this.pressed = this.viewer.cubeAt(e.clientX, e.clientY) ? null : { x: e.clientX, y: e.clientY, id: e.pointerId };
@@ -47120,7 +47664,7 @@ ${content}
     _faces(k) {
       const s = this.gerber.sides[k];
       const plain = [s.materials.top, s.materials.bottom];
-      const state = { mask: this.show.mask, changes: this.overlaid, net: this.net?.[k] || null };
+      const state = { mask: this.show.mask, changes: this.overlaid && !this.xray, net: this.xray ? null : this.net?.[k] || null };
       const key = state.mask && !state.changes && !state.net ? null : `${state.mask}|${state.changes}|${state.net ? this.net.id : ""}`;
       if (key === null) {
         this.painting.delete(k);
@@ -47177,7 +47721,59 @@ ${content}
     /** The selected net ({id, base, head}: draw functions per face), or null; parts are faint meanwhile. */
     setNet(net) {
       this.net = net || null;
+      this._dropXray();
       this.applyMode();
+    }
+    /** The net's tracks over the board's faces while it is not looked through ({base, head}: buildNetLines()); null: none. */
+    setLines(lines) {
+      this._dropXray();
+      this.lines = this.net && lines && (lines.base || lines.head) ? lines : null;
+      for (const k of ["base", "head"]) if (this.lines?.[k]) this.holders[k].add(this.lines[k].group);
+      this.applyMode();
+    }
+    /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as
+     * before. `tracks`: {base, head}, buildTracks() of each side, kept by the caller. */
+    setXray(xray, tracks = {}) {
+      this._dropXray();
+      this.xray = this.net && xray && (xray.base || xray.head) ? xray : null;
+      this.tracks = this.xray ? tracks : {};
+      for (const k of ["base", "head"]) {
+        if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+        if (this.tracks[k]) this.holders[k].add(this.tracks[k].group);
+      }
+      this.applyMode();
+    }
+    _dropXray() {
+      for (const k of ["base", "head"]) {
+        const x = this.xray?.[k];
+        if (x) {
+          this.holders[k].remove(x.group);
+          x.dispose();
+        }
+        if (this.tracks?.[k]) this.holders[k].remove(this.tracks[k].group);
+        if (this.lines?.[k]) {
+          this.holders[k].remove(this.lines[k].group);
+          this.lines[k].dispose();
+        }
+        for (const m of this.glass[k] || []) m.dispose();
+        this.glass[k] = null;
+      }
+      this.xray = null;
+      this.lines = null;
+      this.tracks = {};
+    }
+    /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. It covers itself, so that
+     * one looks through one face only and not at every hole's wall; the copper then starts afresh (xray.js). */
+    _glass(k, faces) {
+      var _a;
+      (_a = this.glass)[k] || (_a[k] = [0, 1, 2].map(() => new MeshBasicMaterial({ color: 5923694, transparent: true, opacity: 0.55, depthFunc: LessDepth })));
+      faces.forEach((m, i) => {
+        if (this.glass[k][i].map !== m.map) {
+          this.glass[k][i].map = m.map;
+          this.glass[k][i].needsUpdate = true;
+        }
+      });
+      return this.glass[k];
     }
     setMode(mode) {
       if (!MODES.includes(mode)) throw new Error(`unknown mode ${mode}`);
@@ -47274,13 +47870,20 @@ ${content}
         const s = g?.sides[k];
         this.fab[k].visible = !!s && this.usingFabBoard && this.show.board && !(overlaid && k === "base");
         if (!s) continue;
-        if (s.paste) s.paste.group.visible = this.show.paste;
+        if (s.paste) s.paste.group.visible = this.show.paste && !this.xray;
+        if (s.barrels) s.barrels.visible = !this.xray;
         if (!this.fab[k].visible || !this.holders[k].visible) {
           this.painting.delete(k);
           continue;
         }
         const [top, bottom] = this._faces(k);
-        s.body.material = [top, bottom, s.materials.walls];
+        s.body.renderOrder = this.xray ? 1 : 0;
+        s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
+      }
+      for (const k of ["base", "head"]) {
+        const covered = overlaid && k === "base" && (this.xray?.head || this.lines?.head);
+        for (const x of [this.xray?.[k], this.lines?.[k], this.tracks?.[k]]) if (x) x.group.visible = !covered;
+        if (this.lines?.[k] && !(this.usingFabBoard && this.show.board)) this.lines[k].group.visible = false;
       }
       if (g?.ghost) g.ghost.visible = overlaid;
       this._reportPaint();
@@ -47495,12 +48098,14 @@ ${content}
       this.pressed = null;
       if (!press || press.id !== e.pointerId) return;
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_SLOP_PX2) return;
-      this.onPick(this.pickClient(e.clientX, e.clientY));
+      const hit = this.pickClient(e.clientX, e.clientY);
+      this.onPick(hit && { ...hit, clientX: e.clientX, clientY: e.clientY });
     }
     /**
      * What is in front under a client point (only what that pane shows): a component {ref, side, distance}, a
-     * point of the board {ref: null, side, face: 'top' | 'bottom', x, y} (mm, y up), or null. While a net is
-     * selected the faint parts don't count.
+     * point of the board {ref: null, side, face: 'top' | 'bottom', x, y, layers, slack} (mm, y up), or null. While a net
+     * is selected the faint parts don't count. `layers`: where the line of sight goes through each copper layer, the
+     * nearest first, [{id, x, y}]; `slack`: mm beside it that are still the pointer's (3 px); `camera`: names the view.
      */
     pickClient(clientX, clientY) {
       const meshes = /* @__PURE__ */ new Set();
@@ -47520,7 +48125,19 @@ ${content}
       if (meshes.has(hit.object)) return { ref: hit.object.userData.ref, side, distance };
       const [x, y, z] = hit.point;
       const [lo, hi] = this._boardZ(side || "head");
-      return { ref: null, side, distance, face: z > (lo + hi) / 2 ? "top" : "bottom", x, y };
+      const slack = 6 * distance * Math.tan(this.camera.fov * Math.PI / 360) / Math.max(1, this.canvas.clientHeight);
+      return { ref: null, side, distance, face: z > (lo + hi) / 2 ? "top" : "bottom", x, y, layers: this._sight(hit.point, side), slack, camera: o3(this.camera.position) + o3(this.controls.target) };
+    }
+    /** The points where the line of sight through a point of the board crosses the side's copper layers, nearest first. */
+    _sight([x, y, z], side) {
+      const o = this.camera.position;
+      const [dx, dy, dz] = [x - o.x, y - o.y, z - o.z];
+      if (Math.abs(dz) < 1e-6) return [];
+      const at = [...this.layerZ[side || "head"]?.z || []].map(([id, [a, b]]) => {
+        const t = ((a + b) / 2 - o.z) / dz;
+        return { id, x: o.x + t * dx, y: o.y + t * dy, t };
+      });
+      return at.sort((a, b) => a.t - b.t).map(({ id, x: px2, y: py2 }) => ({ id, x: px2, y: py2 }));
     }
     /** Component under a canvas point (CSS px from the canvas' top left): {ref, side} or null. */
     pick(px2, py2) {
@@ -47533,10 +48150,10 @@ ${content}
         return;
       }
       const hit = this.pickClient(e.clientX, e.clientY);
-      this._setHovered(hit?.ref ? hit : null, e);
+      this._setHovered(hit?.ref || hit && this.net ? hit : null, e);
     }
     _setHovered(hit, e) {
-      const ref = hit ? hit.ref : null;
+      const ref = hit?.ref || null;
       if (ref !== this.hovered) {
         this.hovered = ref;
         this._updateHelpers();
@@ -47550,6 +48167,7 @@ ${content}
     }
     dispose() {
       this.disposed = true;
+      this._dropXray();
       this._dropFaces();
       this.gerber?.dispose();
       for (const m of Object.values(this.materials)) m.dispose();
@@ -47774,9 +48392,14 @@ ${content}
         { class: "kp3d-legend highlight" },
         STATUSES.filter((s) => s !== "unchanged" && s !== "minor").map((s) => h("span", {}, swatch(s), s))
       ),
+      h("div", { class: "kp3d-legend xray", role: "status" }),
+      h("div", { class: "kp3d-legend net" }),
       progress,
       boardNote
     );
+    const xrayLegend = stage.querySelector(".kp3d-legend.xray");
+    const netLegend = stage.querySelector(".kp3d-legend.net");
+    const whose = h("em", {});
     const tip = h("div", { class: "kp3d-tip", hidden: true });
     const DEFAULT_CHIPS = ["added", "removed", "changed"];
     const filters = new Set(options.chips || DEFAULT_CHIPS);
@@ -47811,7 +48434,7 @@ ${content}
       onHover: (hit) => showTip(hit),
       onPick: (hit) => {
         if (hit?.ref) pick2(sideRef(byKey.get(hit.ref), hit.side || "head"), false);
-        else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+        else if (hit && options.onBoard) options.onBoard({ ...hit, clientX: hit.clientX, clientY: hit.clientY });
         else pick2(null, false);
       },
       onPaint: (busy) => {
@@ -47876,9 +48499,23 @@ ${content}
       [...rowByKey].find(([key]) => isSelected(key))?.[1].scrollIntoView({ block: "nearest" });
       view.select(selected);
     }
+    let tipRun = 0;
     function showTip(hit) {
+      const mine = ++tipRun;
       if (!hit) {
         tip.hidden = true;
+        return;
+      }
+      if (!hit.ref) {
+        Promise.resolve(options.onHint?.(hit)).then((text) => {
+          if (mine !== tipRun || disposed) return;
+          tip.hidden = !text;
+          if (text) {
+            tip.replaceChildren(text);
+            placeTip(hit);
+          }
+        }, () => {
+        });
         return;
       }
       const c = byKey.get(hit.ref);
@@ -47897,6 +48534,9 @@ ${content}
         h("span", { class: `kp3d-badge ${c?.status || ""}` }, c?.status || "unknown"),
         h("span", { class: "kp3d-muted" }, `  ${hit.side}`)
       ), h("table", {}, trs));
+      placeTip(hit);
+    }
+    function placeTip(hit) {
       tip.hidden = false;
       const pad = 14;
       const w = tip.offsetWidth, ht = tip.offsetHeight;
@@ -48062,6 +48702,7 @@ ${content}
         for (const b of sourceButtons) b.disabled = false;
         boardState.fab = gb;
         fillOptions(gb.drillSizes);
+        updateXray();
         if (pasteOn) await showPaste(gb);
         statusLine();
       } catch (e) {
@@ -48085,6 +48726,89 @@ ${content}
       }
       if (boardState.fab === gb) view.applyMode();
     }
+    let net = null;
+    let xrayOn = !!options.xray;
+    let xrayRun = 0;
+    const blind = {};
+    const tracks = {};
+    function heightsOf(k) {
+      const ids = project2.pcb.layers.filter((l) => l.kind === "copper" && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+      return layerHeights(ids, board?.[k]?.copper_z_mm ?? null, boardState.fab.sides[k].thickness);
+    }
+    async function updateXray() {
+      const run = ++xrayRun;
+      const fab = boardState.fab;
+      const built = {}, seen = {};
+      if (fab) view.layerZ = Object.fromEntries(["base", "head"].filter((k) => fab.sides[k]).map((k) => [k, heightsOf(k)]));
+      const through = xrayOn;
+      if (net?.layers && fab) {
+        try {
+          for (const k of ["base", "head"]) {
+            if (!fab.sides[k]) continue;
+            const layers2 = await net.layers(k);
+            if (!layers2.length) continue;
+            if (!through) {
+              built[k] = buildNetLines(layers2, fab.sides[k].thickness, net.colors);
+              continue;
+            }
+            const heights = view.layerZ[k];
+            const ids = [...heights.z.keys()];
+            blind[k] ?? (blind[k] = blindHoles(project2, k, assets));
+            const all = [...fab.sides[k].fab.holes.filter((x) => x.plated !== false), ...await blind[k]];
+            tracks[k] ?? (tracks[k] = net.tracks ? net.tracks(k).then((list2) => buildTracks(list2, heights)) : Promise.resolve(null));
+            await tracks[k];
+            if (disposed || run !== xrayRun) break;
+            const holes = netHoles(layers2, all, [ids[0], ids[ids.length - 1]]);
+            built[k] = buildNetXray(layers2, heights, holes);
+            seen[k] = { layers: netLayers(layers2), even: heights.even, holes: holes.length };
+          }
+        } catch (e) {
+          errors.push(`X-ray: ${e.message || e}`);
+          statusLine();
+        }
+      }
+      if (disposed || run !== xrayRun) {
+        for (const b of Object.values(built)) b.dispose();
+        return;
+      }
+      const any = built.base || built.head;
+      if (through) view.setXray(any ? built : null, { base: await tracks.base, head: await tracks.head });
+      else view.setLines(any ? built : null);
+      boardState.xray = view.xray ? seen : null;
+      root.dataset.net = view.lines ? "1" : "0";
+      xrayText();
+    }
+    function xrayText() {
+      const seen = boardState.xray;
+      whose.textContent = view.overlaid && view.lines ? `Copper of ${view.lines.head ? "head" : "base"}.` : "";
+      root.dataset.xray = seen ? "1" : "0";
+      xrayLegend.dataset.net = seen ? net.id : "";
+      if (!seen) {
+        xrayLegend.replaceChildren();
+        return;
+      }
+      const drawn = view.overlaid ? [seen.head ? "head" : "base"] : view.shown;
+      const on = drawn.map((k) => seen[k]).filter(Boolean);
+      const names = (s) => s.layers.map((l) => `${l.id}${l.only ? " (vias only)" : ""}`).join(", ");
+      const other = view.overlaid && seen.head && seen.base ? names(seen.base) : "";
+      const layers2 = /* @__PURE__ */ new Map();
+      for (const l of on.flatMap((s) => s.layers)) layers2.set(l.id, { ...l, only: layers2.has(l.id) ? layers2.get(l.id).only && l.only : l.only });
+      const key = (color, ...text) => {
+        const s = h("span", { class: "kp3d-swatch" });
+        s.style.background = color;
+        return h("span", {}, s, ...text);
+      };
+      xrayLegend.replaceChildren(
+        ...[...layers2.values()].sort((a, b) => depth(a.id) - depth(b.id)).map((l) => {
+          const e = key(l.color, l.id, l.only ? h("i", {}, " vias only") : null);
+          e.dataset.layer = l.id;
+          return e;
+        }),
+        on.some((s) => s.holes) ? key(BARREL_CSS, "plated holes") : "",
+        view.overlaid && seen[drawn[0]] ? h("em", {}, `Copper of ${drawn[0]}.${other && other !== names(seen.head) ? ` In base: ${other}.` : ""}`) : "",
+        on.some((s) => s.even) ? h("em", {}, "Layers evenly spaced: the board file does not say how thick they are.") : ""
+      );
+    }
     const api = {
       ready,
       errors,
@@ -48095,6 +48819,7 @@ ${content}
         root.dataset.mode = mode;
         for (const b of modeButtons) b.setAttribute("aria-pressed", String(b.dataset.mode === mode));
         view.setMode(mode);
+        xrayText();
       },
       /** Select what each version calls `ref` in the list and both views, and frame it. Returns false if unknown. */
       focus(ref, { frame = true } = {}) {
@@ -48117,6 +48842,7 @@ ${content}
         root.dataset.version = versionFrom(v);
         view.setVersion(root.dataset.version);
         renderList();
+        xrayText();
       },
       /** Show / hide the fab board's solder mask. */
       setMask(on) {
@@ -48125,11 +48851,27 @@ ${content}
       },
       /**
        * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
-       * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up)}
+       * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up),
+       *  layers(side): Promise<[{id, color, items, lines}]>, its copper on every layer (js/copper.js items, trackLines),
+       *  tracks(side): Promise<[{id, color, lines}]>, all tracks, for the X-ray; colors: {near, far}: the net on the face
+       *  looked at, and under it}
        */
-      setNet(net) {
-        if (net) select(null);
+      setNet(n) {
+        if (n) select(null);
+        net = n || null;
+        if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, "Net on this side", ""], [net.colors.far, "Net inside or on the other side", " dashed"]].map(([c, text, more]) => {
+          const s = h("span", { class: `kp3d-swatch${more}` });
+          s.style.setProperty("--key", c);
+          return h("span", {}, s, text);
+        }), whose);
+        xrayRun++;
         view.setNet(net);
+        updateXray();
+      },
+      /** See through the board to the selected net's copper on every layer; stays on for the next net. */
+      setXray(on) {
+        xrayOn = !!on;
+        return updateXray();
       },
       /** Frame a net: {minX, minY, maxX, maxY} (mm, y up); `face`: 'top' / 'bottom' when all of it is there. */
       focusNet(box, face2 = null) {
@@ -48137,7 +48879,7 @@ ${content}
       },
       clearSelection() {
         select(null);
-        view.setNet(null);
+        api.setNet(null);
       },
       /** Show / hide the fab board's paste solids (remembered). Resolves once they are built. */
       async setPaste(on) {
@@ -48166,6 +48908,8 @@ ${content}
         if (disposed) return;
         disposed = true;
         controller.abort();
+        for (const t of Object.values(tracks)) t.then((x) => x?.dispose(), () => {
+        });
         themeObserver.disconnect();
         media?.removeEventListener?.("change", themeBackground);
         view.dispose();
@@ -48178,6 +48922,103 @@ ${content}
     api.setMode(root.dataset.mode);
     view.setVisible("paste", pasteOn);
     return api;
+  }
+
+  // pcba3d/parts.js
+  var FAR = 1e3;
+  async function createPartsPicture(project2, baseUrl) {
+    const assets = assetLoader(new URL(baseUrl, document.baseURI), project2.slug);
+    const components = normalizeComponents(project2.pcba3d?.components);
+    const byKey = new Map(components.map((c) => [c.key, c]));
+    const board = project2.pcb?.board || null;
+    const sides = { base: null, head: null };
+    const errors = [];
+    await Promise.all(["base", "head"].map(async (k) => {
+      const glb = project2.pcba3d?.[k]?.glb;
+      if (!glb) return;
+      try {
+        const model = await parseGlb(await assets.bytes(glb));
+        sides[k] = prepareSide(model, components, k, board?.[k] ? { ...board, ...board[k] } : board, project2.pcba3d.frame || null);
+      } catch (e) {
+        errors.push(`${k}: ${e.message || e}`);
+      }
+    }));
+    if (!sides.base && !sides.head) throw new Error(errors.join("; ") || "no 3D model");
+    const renderer = new WebGLRenderer({ alpha: true, antialias: true });
+    renderer.setPixelRatio(1);
+    renderer.setClearColor(0, 0);
+    renderer.outputColorSpace = SRGBColorSpace;
+    renderer.toneMapping = NeutralToneMapping;
+    const scene = new Scene();
+    const room = roomEnvironment(renderer);
+    scene.environment = room.texture;
+    scene.environmentIntensity = 0.15;
+    scene.environmentRotation.x = Math.PI / 2;
+    const lights = kicadLights();
+    scene.add(lights.group);
+    const sheet = new Mesh(new PlaneGeometry(1e4, 1e4), new MeshBasicMaterial({ colorWrite: false, side: DoubleSide }));
+    sheet.renderOrder = -1;
+    scene.add(sheet);
+    for (const s of Object.values(sides)) {
+      if (!s) continue;
+      s.root.visible = false;
+      for (const p of Object.values(s.parts).flat()) p.visible = false;
+      scene.add(s.root);
+    }
+    scene.updateMatrixWorld(true);
+    const camera = new OrthographicCamera(-1, 1, 1, -1, 1, 2 * FAR);
+    const target = new Vector3();
+    const raycaster = new Raycaster();
+    const without = (k, face2) => components.filter((c) => c[k]?.side === face2 && c[k].model !== null && !sides[k].comps.has(c.key) && c[k].bbox_mm?.length === 4);
+    return {
+      draw(ctx, job, k, face2) {
+        const s = sides[k];
+        if (!s) return;
+        const { rect, width, height } = job;
+        const up = face2 === "bottom" ? -1 : 1;
+        for (const o of ["base", "head"]) if (sides[o]) sides[o].root.visible = o === k;
+        sheet.position.z = s.boardMidZ;
+        camera.position.set(0, 0, up * FAR);
+        camera.up.set(0, 1, 0);
+        camera.lookAt(target);
+        [camera.left, camera.right] = up > 0 ? [rect.minX, rect.maxX] : [-rect.maxX, -rect.minX];
+        [camera.bottom, camera.top] = [rect.minY, rect.maxY];
+        camera.updateProjectionMatrix();
+        lights.update(camera, target);
+        renderer.setSize(width, height, false);
+        renderer.render(scene, camera);
+        ctx.save();
+        ctx.setLineDash([0.4, 0.25]);
+        ctx.lineWidth = 0.1;
+        ctx.strokeStyle = "#d0d5dd";
+        for (const c of without(k, face2)) {
+          const [x, y, w, h2] = c[k].bbox_mm;
+          ctx.strokeRect(x, -(y + h2), w, h2);
+        }
+        ctx.setTransform(up, 0, 0, 1, up > 0 ? 0 : width, 0);
+        ctx.drawImage(renderer.domElement, 0, 0);
+        ctx.restore();
+      },
+      at(k, face2, x, y) {
+        const s = sides[k];
+        if (!s) return null;
+        const up = face2 === "bottom" ? -1 : 1;
+        raycaster.set(new Vector3(x, y, up * FAR), new Vector3(0, 0, -up));
+        raycaster.far = FAR - up * s.boardMidZ;
+        const key = raycaster.intersectObjects(s.meshes, false)[0]?.object.userData.ref;
+        return key ? sideRef(byKey.get(key), k) : null;
+      },
+      outlines: (k, face2) => sides[k] ? without(k, face2).length : 0,
+      dispose() {
+        for (const s of Object.values(sides)) if (s) disposeObject(s.root);
+        sheet.geometry.dispose();
+        sheet.material.dispose();
+        lights.dispose();
+        room.dispose();
+        renderer.dispose();
+        renderer.forceContextLoss();
+      }
+    };
   }
 
   // ../vendor/boarddd/src/view2d/index.js
@@ -49894,7 +50735,7 @@ ${content}
   }
 
   // pcba3d/offline_entry.js
-  window.KIPR_PCBA3D = { mountPcba3d };
+  window.KIPR_PCBA3D = { mountPcba3d, createPartsPicture };
   window.KIPR_GERBER = { gerber: gerber_exports, view2d: view2d_exports, wasmGlue: wasm_gerber_processor_exports };
 })();
 /**

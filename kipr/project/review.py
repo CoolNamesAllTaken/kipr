@@ -12,11 +12,13 @@ import time
 import traceback
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from boarddd.io.kicad import pcb
+from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, export, find, grid, impedance, models, panel, say, sch
+from . import classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, say, sch, stack
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -303,7 +305,8 @@ class ProjectReview:
                 sb = s.board.edge_box
                 board[s.name] = {"size_mm": [round(sb[2] - sb[0], 4), round(sb[3] - sb[1], 4)] if sb else None,
                                  "origin_mm": [round(sb[0], 4), round(sb[1], 4)] if sb else None,
-                                 "thickness_mm": s.board.thickness, "copper_layers": len(s.board.copper)}
+                                 "thickness_mm": s.board.thickness, "copper_layers": len(s.board.copper),
+                                 "copper_z_mm": stack.copper_heights(s.board)}
         # files per side
         files = {}
         for s in (b, h):
@@ -327,11 +330,11 @@ class ProjectReview:
                     fs["svg"][lay] = self.copy(os.path.join(r.dir, f), self.rel("pcb", s.name, layer_file(lay) + ".svg"))
             r = s.results.get("drill")
             if r is not None and r.ok:
-                for f in r.files:
-                    mm = re.search(r"-(PTH|NPTH)\.drl$", f) or re.search(r"()\.drl$", f)
-                    if mm:
-                        kind = mm.group(1) or "PTH"
-                        fs["drill"][kind] = self.copy(os.path.join(r.dir, f), self.rel("pcb", s.name, f"{kind}.drl"))
+                for f in (x for x in r.files if x.endswith(".drl")):
+                    with open(os.path.join(r.dir, f), encoding="utf-8", errors="replace") as fh:
+                        kind = stack.drill_layer(f, fh.read(4000), s.board.copper)
+                    if kind and kind not in fs["drill"]:
+                        fs["drill"][kind] = self.copy(os.path.join(r.dir, f), self.rel("pcb", s.name, layer_file(kind) + ".drl"))
             pos = self.result_file(s, "pos", "pos.csv")
             if pos:
                 fs["pos"] = self.copy(pos, self.rel("pcb", s.name, "pos.csv"))
@@ -345,12 +348,13 @@ class ProjectReview:
                         order.append(ly["name"])
         order = pcb.stack_order(order)  # a layer only one side has would land after the other's B.Cu
         present = {s.name: {ly["name"] for ly in s.board.layers} if s.board else set() for s in (b, h)}
+        spans = {s.name: self._blind_spans(s, files.get(s.name)) for s in (b, h)}
         layers = []
 
         def entry(lid, kind, side, sources):
             st_sem = lid in touched
             e = {"id": lid, "kind": kind, "side": side}
-            inb, inh = lid in present["base"] or kind == "drill", lid in present["head"] or kind == "drill"
+            inb, inh = (lid in present[sn] or lid in ("PTH", "NPTH") or lid in spans[sn] for sn in SIDES)
             if b.board is None or not inb:
                 status = "added"
             elif h.board is None or not inh:
@@ -398,10 +402,23 @@ class ProjectReview:
             if has:
                 layers.append(entry(lid, "drill", "none",
                                     lambda sn, _l=lid: (files.get(sn) or {}).get("drill", {}).get(_l)))
+        pairs = stack.spans([x for x in order if x.endswith(".Cu")])
+        for lid in [k for k in pairs if k in spans["base"] | spans["head"]]:
+            # blind and buried vias: a file for each pair of layers
+            e = entry(lid, "drill", "none", lambda sn, _l=lid: (files.get(sn) or {}).get("drill", {}).get(_l))
+            layers.append({**e, "span": pairs[lid]})
         gbrjob = {sn: (files.get(sn) or {}).get("gbrjob") for sn in SIDES}
         pos = {sn: (files.get(sn) or {}).get("pos") for sn in SIDES}
         return {"board": board, "layers": layers, "gbrjob": gbrjob, "pos": pos, "changes": changes,
                 "minor_groups": diff_pcb.minor_groups(changes)}
+
+    @staticmethod
+    def _blind_spans(s, files) -> set[str]:
+        """The drill layers of a side that don't go through the whole board: of its drill files and its vias."""
+        ids = set((files or {}).get("drill", {}))
+        if s.board is not None:
+            ids |= {stack.span_id(i.layers[0], i.layers[-1], s.board.copper) for i in s.board.items if i.kind == "via" and i.layers}
+        return ids - {"PTH", "NPTH"}
 
     def _write_gbrjob(self, src: str, renames: dict, side: str) -> str:
         rel = self.rel("pcb", side, "board.gbrjob")
@@ -531,13 +548,33 @@ class ProjectReview:
         return set(re.findall(r'\(uuid "?([0-9a-fA-F-]{36})', s.pcb_text)) if s.pcb_text else None
 
     @staticmethod
-    def single_parts(s: Side, kind: str) -> set[str]:
-        """The references that a side's schematic (ERC) or board (DRC) has exactly once."""
+    def single_parts(s: Side, kind: str) -> set[tuple[str, str]]:
+        """The references that a side's schematic (ERC) or board (DRC) has exactly once, each with what it is."""
         if kind == "erc":
-            refs = Counter(sym.ref for sh in s.schem.sheets for sym in sh.symbols) if s.schem else {}
+            parts = [(sym.ref, f"{sym.lib_id} {sym.value}") for sh in s.schem.sheets for sym in sh.symbols] if s.schem else []
         else:
-            refs = Counter(f.ref for f in s.board.footprints) if s.board else {}
-        return {r for r, n in refs.items() if n == 1 and r and not r.endswith("?")}
+            parts = [(f.ref, f"{getattr(f, 'lib_id', '')} {getattr(f, 'value', '')}") for f in s.board.footprints] if s.board else []
+        refs = Counter(r for r, _what in parts)
+        return {(r, what) for r, what in parts if refs[r] == 1 and r and not r.endswith("?") and what.split(" ")[0]}  # not known what it is: no
+
+    def boards(self) -> tuple | None:
+        """Base's and head's board as the comparison of findings wants them, None when one is missing."""
+        if getattr(self, "_boards", None) is None:
+            try:
+                self._boards = [existing.Board(parse(self.sides[n].pcb_text)) for n in SIDES] if all(self.sides[n].pcb_text for n in SIDES) else []
+            except Exception as e:  # noqa: BLE001  then it is not known, and nothing is called existing for it
+                self.err(f"cannot compare the copper of the boards: {e}")
+                self._boards = []
+        return tuple(self._boards) or None
+
+    def circuits(self) -> tuple:
+        """Base's and head's circuit (existing.circuit), None for one that is not known."""
+        out = []
+        for n in SIDES:
+            s, f = self.sides[n], self.result_file(self.sides[n], "netlist", "netlist.net")
+            text = Path(f).read_text(encoding="utf-8", errors="replace") if f and s.schem is not None else ""
+            out.append(existing.circuit(s.schem.sheets, text) if text else None)
+        return tuple(out)
 
     def checks(self, font_missing=()):
         """ERC/DRC deltas. DRC violations with text in a face from `font_missing` (not available to
@@ -583,7 +620,8 @@ class ProjectReview:
                 continue
             d = diff_net.not_compared(parsed["head"]) if "base" in unknown else diff_net.check_delta(
                 parsed["base"], parsed["head"], base_ids=self.uuids(self.sides["base"], kind), head_ids=self.uuids(self.sides["head"], kind),
-                parts=self.single_parts(self.sides["base"], kind) & self.single_parts(self.sides["head"], kind))
+                parts={r for r, _what in self.single_parts(self.sides["base"], kind) & self.single_parts(self.sides["head"], kind)},
+                boards=self.boards if kind == "drc" else None, circuits=self.circuits if kind == "erc" else None)
             d["report"] = report
             if kind == "drc" and font_missing:
                 n = 0

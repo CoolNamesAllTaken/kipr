@@ -156,7 +156,8 @@ PR comment take these words from one place ([contract](CONTRACT-project.md#say))
 ("DNP → populated"), and a reference in it leads to the part on the board.
 
 **New findings first.** The ERC/DRC tab starts with the findings the PR adds (ERC, DRC, grid, impedance), or says that there
-are none. A finding that base has too and that got worse is among the new ones, with what base said. What is as bad as before is folded into
+are none. A finding that base has too and that got worse is among the new ones, with what base said; so is one that may or may not be the same as in base
+([the rule](CONTRACT-project.md#existing)). What is as bad as before is folded into
 one line, what the PR fixed into another; a check that has a result in base and none in head is a line of its own. A finding opens its sheet, or its side of the
 board, at its place. When base has no result for a check, its findings are listed as "may be new or old" instead.
 
@@ -456,7 +457,9 @@ Preview the comment for a local review: `kipr project ci make-comment --data rev
 | `kipr/project/discover.py` | changed projects, dependencies, checkout |
 | `kipr/project/export.py` | kicad-cli jobs, export cache, file-name mapping |
 | `boarddd.io.kicad.pcb` (`load`), `kipr/project/sch.py` | s-expression models of boards (boarddd's KiCad reader) and schematic hierarchies |
-| `kipr/project/diff_pcb.py`, `diff_sch.py`, `diff_net.py` | semantic diffs, BOM, netlist, ERC/DRC deltas |
+| `kipr/project/diff_pcb.py`, `diff_sch.py`, `diff_net.py` | semantic diffs, BOM, netlist, reading the ERC/DRC reports |
+| `kipr/project/names.py` | names in files and in KiCad's reports: one form for both |
+| `kipr/project/existing.py` | the one rule by which a finding is called existing: ERC/DRC deltas, impedance |
 | `kipr/project/grid.py` | schematic connection grid check (`checks.grid`) |
 | `kipr/project/impedance.py` | controlled-impedance check (`checks.impedance`, boarddd's KiCad reader, field solver and closed-form models) |
 | `kipr/project/ci/` | GitHub glue (above) |
@@ -473,7 +476,7 @@ pytest tests/project                                              # unit tests, 
 KIPR_KICAD_CLI=/path/to/kicad-cli pytest tests/project/test_fonts_kicad.py   # fonts with a real kicad-cli
 bash tests/project/fixtures/build.sh /tmp/fx                      # fixture repo from KiCad's demos (needs KiCad)
 KIPR_FIXTURES=/tmp/fx KIPR_KICAD_CLI=/path/to/kicad-cli pytest tests/project   # + end-to-end
-bash tests/web-project/run_all.sh [--real OUT]                    # viewer, site, report (node + Chromium)
+bash tests/web-project/run_all.sh [--real OUT] [--part served|file]   # viewer, site, report (node + Chromium); CI runs both parts side by side
 bash tests/web-3d/run.sh --browser                                # 3D module (node + Chromium)
 node web/project/pcba3d/build_offline.mjs --check                 # committed 3D file:// bundle is fresh
 ```
