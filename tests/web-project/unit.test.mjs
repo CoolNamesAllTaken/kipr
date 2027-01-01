@@ -1187,6 +1187,12 @@ test('layout: a part as large as the board does not stand before what one means'
   on['F.Cu'].push(track('OPEN', 0));
   assert.deepEqual(await ids(body('R5', small)), ['R5', 'OPEN', 'GND', 'RUN', 'BT1', 'LCD1']);
   assert.deepEqual(await ids(body('LCD1', all)), ['OPEN', 'LCD1', 'GND', 'RUN', 'R5', 'BT1']); // what it hides, parts too, comes later
+  // a keypad over four switches, a tenth of the board; a module of the same size with nothing under it
+  const pad = { x: 0, y: -10, w: 10, h: 40 };
+  const board = (...own) => ({ nets: new Map(), parts: new Map([part('J1', { x: -60, y: -60, w: 5, h: 5 }), part('J2', { x: 60, y: 40, w: 5, h: 5 }), ...Array.from({ length: 6 }, (_, k) => part(`C${k}`, { x: -50 + 10 * k, y: 45, w: 1, h: 1 })), part('BIG', pad), ...own]) });
+  const switches = Array.from({ length: 4 }, (_, k) => part(`SW${k}`, { x: 1, y: -9 + 10 * k, w: 8, h: 9.5 }));
+  assert.deepEqual(await ids({ found: board(...switches), ...body('BIG', pad), kicad: [5, 2] }), ['OPEN', 'BIG', 'GND', 'RUN', 'SW1']);
+  assert.deepEqual(await ids({ found: board(), ...body('BIG', pad), kicad: [5, 2] }), ['BIG', 'OPEN', 'GND', 'RUN']);
   // a board with a handful of parts has none that is large beside the others
   const few = { nets: new Map(), parts: new Map([part('U1', all), part('R5', small)]) };
   assert.deepEqual(await ids({ found: few, kicad: [5, 3] }), ['OPEN', 'U1', 'GND', 'RUN']);
