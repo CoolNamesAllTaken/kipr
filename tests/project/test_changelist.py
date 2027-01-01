@@ -104,7 +104,7 @@ def test_quiet_changes_are_folded_and_loud_ones_are_not():
             [zone | {"refill": {"quiet": True}}, zone | {"refill": {"quiet": False}}, *tracks, *vias, fp("C1", [], minor=True, detail="3D model format .wrl -> .step")])
     got = changelist.build(d)
     assert [g["label"] for g in got["groups"].values()] == ["5 tracks rerouted", "1 power symbol", "1 zone refilled, no visible change", "1 item moved, same connections",
-                                                            "1 part: 3D model format .wrl -> .step", "1 item: hidden fields or library names"]
+                                                            "1 part: 3D model format .wrl -> .step", "1 item: title block, hidden fields or library names"]
     assert [g["quiet"] for g in got["groups"].values()] == [False, False, True, True, True, True]
     assert sorted(x["kind"] for x in got["items"] if "group" not in x) == ["via", "via", "zone"]  # the loud refill, and two vias: too few to fold
 
@@ -130,8 +130,9 @@ def test_labels_that_moved_are_as_many_entries():
     assert got["groups"]["moved"]["label"] == "2 items moved, same connections"
 
 
-def test_a_drawing_that_differs_without_a_known_change_is_listed():
-    d = doc([("root", [])], [], [{"id": "F.SilkS", "status": "modified"}, {"id": "F.Cu", "status": "unchanged"}])
+def test_a_drawing_that_differs_in_more_than_the_changes_say_is_listed():
+    """_left: what unsaid.py found no change for."""
+    d = doc([("root", [])], [], [{"id": "F.SilkS", "status": "modified", "_left": {"fp": "1"}}, {"id": "F.Cu", "status": "modified"}])
     assert [(x["say"]["title"], x.get("sch"), x.get("layer")) for x in items(d)] == [("Layer F.SilkS", None, "F.SilkS"), ("Sheet root", [["root", None]], None)]
 
 

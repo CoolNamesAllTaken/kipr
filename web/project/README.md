@@ -31,6 +31,7 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   one that can show it; picked again, its next place. It stays picked from tab to tab. `n` / `p` go through all of it and
   on to the next project. Routing and the like is folded into one line ("260 tracks rerouted"), which `n` opens; quiet
   lines (refills without a visible change, moved items, minor differences) it passes by. Long lists have a filter.
+  Under the list: what differs and is not in it (`elsewhere`), with a button to its tab.
   - A tick marks a change as reviewed (`e`, or *Mark as reviewed*, ticks it and goes to the next one that isn't). Ticks are kept in the
     browser per pull request (`reviewed.js`), by the change's id: a change that a later push alters starts unticked.
   - A tab opens on the first change that is not reviewed, on its sheet or its side of the board, unless the address says

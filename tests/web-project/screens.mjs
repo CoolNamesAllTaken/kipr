@@ -303,7 +303,7 @@ async function checkSmart(page, tag, suffix) {
   await page.goto(base + `${P}/schematic/root?mode=diff`);
   await settle(page);
   if (await page.locator('.smart-toggle[aria-pressed="true"]').count() !== 1) problems.push(`${tag} smart: toggle not on by default`);
-  if (await listed() !== 12) problems.push(`${tag} smart: ${await listed()} changes listed, expected 12 (moved ones in one line)`);
+  if (await listed() !== 14) problems.push(`${tag} smart: ${await listed()} changes listed, expected 14 (moved ones in one line)`);
   if (!(await page.locator('.change-group summary', { hasText: '5 items moved' }).count())) problems.push(`${tag} smart: no "5 items moved" line`);
   if (await page.locator('svg.bd2-overlay .mark.moved').count() !== 3) problems.push(`${tag} smart: expected 3 faint outlines`);
   if (await page.locator('svg.bd2-overlay .quiet-wash').count() !== 1) problems.push(`${tag} smart: no wash over the moved items in the diff`);
@@ -327,12 +327,12 @@ async function checkSmart(page, tag, suffix) {
   await page.goto('about:blank');
   await page.goto(base + `${P}/schematic/root?mode=side&smart=1`);
   await settle(page);
-  if (await listed() !== 12) problems.push(`${tag} smart=1 link: ${await listed()} changes listed`);
+  if (await listed() !== 14) problems.push(`${tag} smart=1 link: ${await listed()} changes listed`);
   await page.locator('.smart-toggle').click(); // the button: raw
   await page.waitForTimeout(100);
   await page.locator('.smart-toggle').click(); // and back to smart (remembered for the next checks)
   await page.waitForTimeout(100);
-  if (await listed() !== 12 || page.url().includes('smart=')) problems.push(`${tag} smart: button did not switch back (${page.url()})`);
+  if (await listed() !== 14 || page.url().includes('smart=')) problems.push(`${tag} smart: button did not switch back (${page.url()})`);
 }
 
 await browser.close();

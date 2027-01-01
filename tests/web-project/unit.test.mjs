@@ -337,6 +337,17 @@ test('change list: entries with their places, folded lines, and what one goes th
   resetSmart();
 });
 
+test('change list: a layer that differs by itself has its places, and what is elsewhere is named', () => {
+  const p = listed();
+  const list = (more) => changesOf({ ...p, change_list: { items: [{ id: 'aa', kind: 'layer', say: { title: 'Layer F.Cu', is: [['also differs in 2 places', null, null]] }, layer: 'F.Cu', ...more }], groups: {}, elsewhere: more.elsewhere } });
+  const at = (more) => list(more).items[0].places.layout.map((x) => [x.layer, x.box]);
+  assert.deepEqual(at({ boxes: [[1, 2, 3, 4], [5, 6, 1, 1]] }), [['F.Cu', { x: 1, y: 2, w: 3, h: 4 }], ['F.Cu', { x: 5, y: 6, w: 1, h: 1 }]]);
+  for (const boxes of [undefined, 'x', [], [null, 'x', [1, 2], ['a', 1, 1, 1]]]) assert.deepEqual(at({ boxes }), [['F.Cu', null]]);
+  const label = '<img src=x onerror=alert(1)>';
+  assert.deepEqual(list({ elsewhere: [{ tab: 'netlist', label: '3 nets changed' }, { tab: 'javascript:alert(1)', label }, { tab: 'checks' }, 5, null] }).elsewhere, [{ tab: 'netlist', label: '3 nets changed' }, { tab: null, label }]);
+  for (const elsewhere of [undefined, 'x', 5, {}]) assert.deepEqual(list({ elsewhere }).elsewhere, []);
+});
+
 test('change list: a review without one, and hostile ones', () => {
   const old = { ...listed(), change_list: undefined };
   const { items, groups } = changesOf(old);

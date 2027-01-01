@@ -107,7 +107,7 @@ function renderHeader(p = null, { middle = [], tools = [] } = {}) {
     p ? el('h1', { title: [String(p.path || name), kindIcon(p) ? kindTitle(p) : ''].filter(Boolean).join('\n') }, kindIcon(p), src ? el('a', { href: src }, name) : name) : null,
     p && p.status !== 'modified' ? badge('status', p.status) : null,
     !p && repo ? el('span', { class: 'hdr-item' }, el('a', { href: repo }, repo.replace(/^https?:\/\/(www\.)?/, ''))) : null,
-    pr ? el('a', { class: 'hdr-item', href: pr, title: 'Pull request' }, `#${r.pr}`) : null,
+    pr ? el('a', { class: 'hdr-item pr', href: pr, title: ['Pull request', ...[r.base, r.head].map((s) => obj(s)?.short).filter((s) => typeof s === 'string')].join(' · ') }, `#${r.pr}`) : null,
     state.review ? revisions(r) : null,
     ...middle,
     el('span', { class: 'spacer' }),
@@ -311,11 +311,14 @@ function route() {
   if (!selectionFromParams(r.params) && p && state.selectedIn && state.selectedIn !== p.slug) select(null); // another project's parts
   if (p) state.selectedIn = p.slug;
   const known = changes?.fromParams(r.params, !(first && (r.params.z || r.params.cam)));
-  if (r.params.at && !known) changes?.clear(); // a link to a spot is not about the change one had picked
+  // a link to a spot is not about the change one had picked, nor is one to a change that is gone
+  if ((r.params.at || r.params.change) && !known) changes?.clear();
   const smartWas = smartOn();
   smartFromParams(r.params);
   if (smartOn() !== smartWas) refreshCounts();
+  const gone = r.params.change && !known ? 'This change is not in this review. A later push has altered it, or it is from another review.' : null;
   if (same) {
+    state.shell.notice(gone);
     state.view.onParams?.(r.params, r.item);
     return;
   }
@@ -332,7 +335,7 @@ function route() {
   }
   renderList();
   document.querySelector('.item-link.active')?.scrollIntoView({ block: 'nearest' });
-  if (p) { showTab(p, r); state.shell.notice(r.params.change && !known ? 'This change is not in this review. A later push has altered it, or it is from another review.' : null); } else renderOverview(r.slug);
+  if (p) { showTab(p, r); state.shell.notice(gone); } else renderOverview(r.slug);
   // hidden boxes (remembered from an earlier visit), the version and the selection go into the URL too, so a copied link keeps them
   if (p && Object.entries(sharedParams()).some(([k, v]) => (r.params[k] || null) !== v)) setRoute({ params: {} });
 }
@@ -420,7 +423,7 @@ function openProject(p) {
   const version = createVersionBar(p);
   const finder = createFinder(p);
   const bar = createSelectionBar(p, { tabs: tabs.map(([t]) => t), tab, go });
-  const changes = createChanges(p, { tab, go, further: (d, undone) => further(p, d, undone), reviewed: state.reviewed, changed: () => { writeShared(); noteMoved(); } });
+  const changes = createChanges(p, { tab, go, further: (d, undone) => further(p, d, undone), reviewed: state.reviewed, changed: () => { if (changes.entry) state.shell.notice(null); writeShared(); noteMoved(); } });
   const note = el('div', { class: 'notice small', role: 'status' });
   note.hidden = true;
   const errors = arr(p.errors).filter((x) => typeof x === 'string');

@@ -370,7 +370,7 @@ await part('list', async () => {
   // it opens on the first change, on the sheet and side where that is
   await open(P);
   let l = await changeList();
-  await sees(async () => [l.head, l.on, /\/schematic\/root%2Fsensors\?/.test(page.url()), (await outlined()) > 0], ['12 changes, 0 reviewed', 'C2', true, true], `a project opens on its first change: ${page.url()}`);
+  await sees(async () => [l.head, l.on, /\/schematic\/root%2Fsensors\?/.test(page.url()), (await outlined()) > 0], ['14 changes, 0 reviewed', 'C2', true, true], `a project opens on its first change: ${page.url()}`);
   check((await zoomAt())[2] < 80, `and zoomed to it: ${q().get('z')}`);
   await shot('list-first');
   await open('#/p/planes');
@@ -422,11 +422,11 @@ await part('ticks', async () => {
   await page.keyboard.press('e');
   await settle(page);
   l = await changeList();
-  same([l.head, l.on, l.ticked], ['12 changes, 1 reviewed', 'U1', ['R2']], 'e marks a change as reviewed and goes to the next one');
+  same([l.head, l.on, l.ticked], ['14 changes, 1 reviewed', 'U1', ['R2']], 'e marks a change as reviewed and goes to the next one');
   await row('U5').locator('input').focus();
   await page.keyboard.press('Space');
   same(await page.evaluate(() => [document.activeElement.type, document.activeElement.closest('.change-row')?.querySelector('.change-title').textContent]), ['checkbox', 'U5'], 'the keyboard stays on the row');
-  check(/2 of 12 reviewed/.test(await page.locator('.item-link.active').innerText()), 'the project list counts along');
+  check(/2 of 14 reviewed/.test(await page.locator('.item-link.active').innerText()), 'the project list counts along');
   await page.reload();
   await settle(page);
   same((await changeList()).ticked, ['R2', 'U5'], 'a reload keeps the ticks');
@@ -469,6 +469,15 @@ await part('ticks', async () => {
     await open(`${P}/layout?view=real&side=top`); // several projects, six tabs, each with a count
     const [, full] = await size('#header');
     check(full < 46, `the header of a large review is one line on a laptop, too: ${full} px`);
+    // the same with a pull request's number of five digits and a long name, down to a small laptop's width
+    await page.route('**/project-review.json', async (route) => { const d = JSON.parse(fs.readFileSync(path.join(a.site, 'project-review.json'), 'utf8')); await route.fulfill({ json: { ...d, pr: 12345, projects: d.projects.map((p) => (p.slug === 'demo_board' ? { ...p, name: 'demo_board_with_quite_a_long_name' } : p)) } }); });
+    for (const width of [1200, 1280, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 650 });
+      await open(`${P}/bom`);
+      const [[, high], over] = [await size('#header'), await page.evaluate(() => Math.max(...[...document.querySelectorAll('#header > *')].map((e) => e.getBoundingClientRect().right)) - innerWidth)];
+      check(high < 46 && over <= 0 && await page.locator('#header .pr').isVisible(), `header at ${width} px with a pull request: ${high} px high, ${over} px too wide`);
+    }
+    await page.unroute('**/project-review.json');
     await page.setViewportSize({ width: 1440, height: 900 });
   }
   await page.evaluate(() => localStorage.removeItem('kipr.reviewed'));
@@ -556,6 +565,22 @@ await part('places', async () => {
   same([await page.locator('.find-popup').isVisible(), await page.locator('.find-input').inputValue()], [false, ''], 'and leaves nothing in the search');
   await open(`${P}/layout?change=0000000000000000`);
   check(/not in this review/.test(await page.locator('.view-head > .notice:visible').innerText()), 'a change that is gone: said');
+  // what other tabs have is named under the list, and leads there
+  await open(`${P}/layout?view=real&side=top`);
+  await page.locator('.changes .elsewhere button', { hasText: /nets? changed/ }).click();
+  await page.waitForFunction(() => /\/netlist/.test(location.hash));
+  // the same in the tab that is open, with a change picked: the reader is told, and the pick does not stay as if it were the one
+  await open(`${P}/layout?view=real&side=top`);
+  await row('U1').locator('.change').click();
+  await settle(page);
+  const said = page.locator('.view-head > .notice:visible', { hasText: 'not in this review' });
+  same([(await changeList()).on, await said.count()], ['U1', 0], 'before: U1 is picked, nothing is said');
+  await page.evaluate(() => { location.hash = '#/p/demo_board/layout?change=1111111111111111'; });
+  await page.waitForFunction(() => !document.querySelector('.change.active'));
+  same([(await changeList()).on || null, await said.count()], [null, 1], 'a change that is gone, in the open tab: said, and nothing is picked');
+  await row('R2').locator('.change').click();
+  await settle(page);
+  same([(await changeList()).on, await said.count()], ['R2', 0], 'after another pick the line is gone');
 
   // a phone: the drawing on top, the list one row under it, and a tap shows the change
   await page.setViewportSize({ width: 390, height: 700 });

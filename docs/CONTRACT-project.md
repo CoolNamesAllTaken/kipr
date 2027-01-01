@@ -164,8 +164,8 @@ right), the reference itself in `designator`; copies pair up across revisions ne
 Sheet ids: `"root"` for the root sheet, then `/`-joined slugs (`[a-z0-9_-]`) of the sheet names;
 two instances of the same file get different ids (`root/amp-left`, `root/amp-right`), a duplicate
 name gets `-2`, `-3`. A sheet is `modified` when a semantic change was found, or when its
-file differs in anything else (title block, field positions, …; then one `{"kind": "other"}` change
-is listed), or when the rendered SVGs differ.
+file differs in anything else (title block, field positions, …; then there is one more `{"kind": "other"}` change, beside
+others too), or when the rendered SVGs differ (`other` again: the number of pages, a text variable, the drawing sheet).
 
 `SchChange`:
 
@@ -225,8 +225,10 @@ and footprints it has; so are a text and the same wiring on two instances of a s
 
 ```jsonc
 {"items": [{
-   "id": "9f2c01d4a7b35e68",            // the change as it is: made from the whole items before and after, without uuids.
-                                        //   Another as soon as either differs, so a "reviewed" tick does not outlive it
+   "id": "9f2c01d4a7b35e68",            // the change as it is: made from all one can see of it (where it is, the whole items
+                                        //   before and after, its words), without uuids. The same in every run on the same
+                                        //   commits, no other entry has it, and another as soon as anything of it
+                                        //   differs: so a "reviewed" tick does not outlive its change
    "kind": "part",                      // part | text | label | sheet | wire | graphic | zone | track | via | board | … | drawing (a sheet) | layer
    "ref": "R7",                         // parts only
    "say": Say,
@@ -234,9 +236,15 @@ and footprints it has; so are a text and the same wiring on two instances of a s
    "group": "track rerouted",           // the line it is folded into; absent: listed itself
    "sch": [["root/power", 3]],          // where it is: [sheet id, index into its changes | null (the whole sheet)]
    "pcb": [0],                          // indexes into pcb.changes
-   "layer": "F.SilkS"}],                // kind layer: its drawing differs without a known change
- "groups": {"track rerouted": {"label": "5 tracks rerouted", "quiet": false}}}   // in the order they are shown
+   "layer": "F.SilkS",                  // kind layer: its drawing differs in more than the other entries say
+   "boxes": [[x, y, w, h]]}],           //   and where (at most 30)
+ "groups": {"track rerouted": {"label": "5 tracks rerouted", "quiet": false}},   // in the order they are shown
+ "elsewhere": [{"tab": "netlist", "label": "3 nets changed"}]}   // what differs and is not in the list; tab: netlist | checks | null
 ```
+
+The list accounts for every difference in the review. What the plots of a layer show and no change says (a text with
+`${REVISION}`, a table, a field that is shown now: `kipr/project/unsaid.py`) is an entry of kind `layer`, "also differs in 2
+places", beside the others. Nets, findings and other files that differ are named in `elsewhere`.
 
 Groups hold routing, parts of which only fields or attributes differ, power symbols, and more than 30 changes that say
 the same ("400 parts added"). `quiet` ones need no look and count as no change: zones refilled without a visible change,
@@ -323,9 +331,10 @@ only `minor` ones are left out of the counts.
 **Refills.** KiCad fills zones again whenever an edited board is saved, and the new edges run some micrometers beside the
 old ones. `refill` judges a zone of which only the copper differs (`kipr/project/refill.py`). `quiet`: there is nothing to
 see. Never when an edge moved by more than 0.02 mm or 0.1 mm² differ in all, when the copper falls into other pieces or has other
-holes (`pieces: [before, after]`), touches other pads, tracks or vias of its net (`contacts: true`), or comes closer to copper of another
+holes (`pieces: [before, after]`; then nothing else is measured), touches other pads, tracks or vias of its net (`contacts: true`), or comes closer to copper of another
 net, by more than the 0.002 mm of rounding (`closer: [net, mm before, mm after]`). Quiet refills get no box in the viewer and one
-line together.
+line together. Measuring takes seconds on a large board; of refills with more than 60,000 changed edges in all, the rest is
+listed without (`unmeasured: true`, "too many edges moved to compare them").
 
 **Minor changes.** Two footprint differences don't change the assembled board and are marked
 `minor: true` when they are all there is: `model_format` (every 3D model path differs only in its

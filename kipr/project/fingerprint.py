@@ -1,8 +1,9 @@
 """An id for a change as it is: the same for the same before and after, another as soon as either differs.
 
-The viewer keeps a reader's "reviewed" ticks by it (docs/CONTRACT-project.md, "Change list"), so it is made from the
-whole parsed items, not from the shortened words of a change, and leaves out what says nothing about them: uuids, and
-what is derived from the rest.
+The viewer keeps a reader's "reviewed" ticks by it (docs/CONTRACT-project.md, "ChangeList"), so it is made from
+everything one can see of a change: the whole parsed items, not only the shortened words. It leaves out what says
+nothing about them: uuids, what is derived from the rest, and the nets of a part's pads (the netlist's; the name of one
+changes with parts elsewhere). It is the same in every run: nothing in it may come from Python's hash().
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import dataclasses
 import hashlib
 import json
 
-SKIP = {"uuid", "path", "node", "digest", "box", "text_box", "pad_nets"}
+SKIP = {"uuid", "path", "node", "box", "text_box", "pad_nets", "raw", "sheet_id"}
 LENGTH = 16
 
 

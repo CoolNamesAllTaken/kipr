@@ -5,8 +5,12 @@ A part is one entry however many symbols and footprints it has, and so are a tex
 same wiring there. Bulky or quiet changes carry a `group`: the viewer folds them into one line. A group is `quiet` when
 nobody has to look at it (refills without a visible change, moved items with the same connections, minor differences).
 
-An entry's `id` is made from the items themselves, before and after (fingerprint.py): it stays as long as the change
-stays as it is, and a "reviewed" tick with it.
+An entry's `id` is made of everything one can see of it: the items before and after (their `_fp`, fingerprint.py), the
+sheets it is on and its words. So it stays as long as the change stays as it is, and a "reviewed" tick with it; no two
+entries have the same.
+
+The list accounts for every difference of the review: a layer that differs more than the changes say (unsaid.py) and a
+sheet that came or went have entries of their own, and `elsewhere` names what other tabs have: nets, findings, files.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ from . import fingerprint, say
 MANY = 30  # more changes than that which say the same ("added") are one line
 FEW = 3  # so many of a bucket are listed one by one
 PLACED = re.compile(r"^(moved|rotated|mirrored|turned|flipped)\b")
+BULK = re.compile(r"^(moved|rotated|mirrored|turned|flipped|added|removed|drawing changed|also differs)\b")
 _SCH, _PCB = "sch", "pcb"
 
 
@@ -72,6 +77,9 @@ def _part_say(ref: str, members: list) -> dict:
     rows, fields, note = [], [], ""
     for where, c in members:
         s = say.of_change(c)
+        for f in s["fields"]:
+            if f not in fields:
+                fields.append([f"{f[0]} in the layout", *f[1:]] if where == _PCB and f[0] in {x[0] for x in fields} else f)
         for r in s["is"]:
             of = r[0] or ""
             if r in rows:
@@ -80,7 +88,6 @@ def _part_say(ref: str, members: list) -> dict:
                 r = [f"{of} in the layout".strip(), *r[1:]]
             rows.append(r)
         note = note or s["note"]
-        fields += [f for f in s["fields"] if f[0] not in {x[0] for x in fields}]
     rows.sort(key=lambda r: bool(PLACED.match(r[0] or "")))  # what it is before where it sits
     return say.make(ref, rows, note, fields)
 
@@ -104,27 +111,39 @@ def build(doc: dict) -> dict:
         e = found.setdefault(_key(c, where, n), {"members": [], "sch": [], "pcb": [], "ids": []})
         e["members"].append((where, c))
         e[where].append(at)
-        e["ids"].append(c.get("_fp") or fingerprint.of({k: v for k, v in c.items() if not k.startswith("_")}))
+        e["ids"].append([at[0] if where == _SCH else "", c.get("_fp") or fingerprint.of({k: v for k, v in c.items() if not k.startswith("_")})])
+        return e
 
     sch, pcb = doc.get("schematic"), doc.get("pcb")
     sheets = _dicts(sch.get("sheets")) if isinstance(sch, dict) else []
+    boxes: dict = {}  # {sheet id: the entry of the box that stands for it}
     for sh in sheets:
         for i, c in enumerate(_dicts(sh.get("changes"))):
-            add(_SCH, [str(sh.get("id")), i], c)
-    touched = set()
+            e = add(_SCH, [str(sh.get("id")), i], c)
+            if c.get("kind") == "sheet" and c.get("what") in ("added", "removed") and c.get("_sheet"):
+                boxes[c["_sheet"]] = e
     for i, c in enumerate(_dicts(pcb.get("changes")) if isinstance(pcb, dict) else []):
-        touched.update(c.get("layers") or [], c.get("holes") or [])
         add(_PCB, i, c)
+    whole = []  # sheets that differ as a whole: new, gone, or nobody knows how
+    for sh in sheets:
+        if sh.get("status") in ("added", "removed") or (sh.get("status") not in (None, "unchanged") and not _dicts(sh.get("changes"))):
+            at, fp = [str(sh.get("id")), None], sh.get("_fp") or [sh.get("base"), sh.get("head")]
+            if sh.get("id") in boxes:  # one line with its box on the sheet above
+                boxes[sh["id"]]["sch"].append(at)
+                boxes[sh["id"]]["ids"].append([at[0], fp])
+            else:
+                whole.append(_drawing("sheet", sh.get("title") or sh.get("id"), sh.get("status"), fp) | {"sch": [at]})
 
     items = []
     for key, e in found.items():
         groups = [_group(c, where) for where, c in e["members"]]
         loud = [m for m, g in zip(e["members"], groups) if g is None]
+        bulk = [m for m, g in zip(e["members"], groups) if g is not None]
         group = None if loud else min(groups, key=lambda g: (_QUIET_LAST.index(g) if g in _QUIET_LAST else -1))
-        shown = loud or [m for m, g in zip(e["members"], groups) if g == group]
+        shown = loud + bulk if loud else sorted(e["members"], key=lambda m: _group(m[1], m[0]) != group)
         kind = "part" if key[0] == "part" else str(shown[0][1].get("kind") or "change")
         words = _part_say(key[1], shown) if kind == "part" else {k: v for k, v in say.of_change(shown[0][1]).items() if v}
-        out = {"id": fingerprint.of(kind, sorted(set(e["ids"]))), "kind": kind, "say": words}
+        out = {"id": fingerprint.of(kind, sorted(e["ids"], key=str), words), "kind": kind, "say": words}
         if kind == "part":
             out["ref"] = key[1]
             if sheets and isinstance(pcb, dict) and not (e["sch"] and e["pcb"]) and not all(PLACED.match(r[0] or "") for r in words.get("is", [])):
@@ -135,26 +154,56 @@ def build(doc: dict) -> dict:
             out["group"] = group
         items.append(out | {k: e[k] for k in (_SCH, _PCB) if e[k]})
 
-    # what differs without a known change: the drawing of a sheet or a layer
-    for sh in sheets:
-        if sh.get("status") not in (None, "unchanged") and not _dicts(sh.get("changes")):
-            items.append(_drawing("sheet", sh.get("title") or sh.get("id"), {"sch": [[str(sh.get("id")), None]]}, sh))
-    if isinstance(pcb, dict) and not _dicts(pcb.get("changes")):
-        for ly in _dicts(pcb.get("layers")):
-            if ly.get("status") not in (None, "unchanged") and ly.get("id") not in touched:
-                items.append(_drawing("layer", ly.get("id"), {"layer": str(ly.get("id"))}, ly))
+    items += whole
+    for ly in _dicts(pcb.get("layers")) if isinstance(pcb, dict) else []:
+        left = ly.get("_left")
+        if isinstance(left, dict):  # it differs in more than the changes say
+            also = any(ly.get("id") in [*(c.get("layers") or []), *(c.get("holes") or [])] for c in _dicts(pcb.get("changes")))
+            items.append(_drawing("layer", ly.get("id"), ly.get("status"), left["fp"], left.get("count"), also)
+                         | {"layer": str(ly.get("id"))} | ({"boxes": left["boxes"][:MANY]} if left.get("boxes") else {}))
 
+    _make_unique(items)
     _unfold_few(items)
     _fold_many(items)
     from .diff_pcb import natural_key
     items.sort(key=lambda x: (_rank(x["kind"], {"is": [], **x["say"]}), natural_key(x["say"]["title"])))
-    return {"items": items, "groups": _labels(items)}
+    return {"items": items, "groups": _labels(items), "elsewhere": elsewhere(doc)}
 
 
-def _drawing(what: str, name, at: dict, entry: dict) -> dict:
-    words = {"added": "added", "removed": "removed"}.get(entry.get("status"), "drawing changed")
-    return {"id": fingerprint.of("drawing", what, str(name), str(entry.get("_files") or [entry.get("base"), entry.get("head")])), "kind": "drawing" if what == "sheet" else "layer",
-            "say": say.words(f"{what.title()} {name}", words)} | at
+def _drawing(what: str, name, status, fp, count=None, also=False) -> dict:
+    """An entry for a sheet or a layer as a whole. `also`: other entries are about it, too."""
+    words = status if status in ("added", "removed") else "also differs" if also else "drawing changed"
+    if count and words != status:
+        words += f" in {_n(count, 'place')}"
+    words = say.words(f"{what.title()} {name}", words)
+    return {"id": fingerprint.of("drawing", what, str(name), fp, words), "kind": "drawing" if what == "sheet" else "layer", "say": words}
+
+
+def _make_unique(items: list[dict]) -> None:
+    """Two things that are the same in everything (two equal parts without a number on one spot) still are two."""
+    seen: Counter = Counter()
+    for x in items:
+        seen[x["id"]] += 1
+        if seen[x["id"]] > 1:
+            x["id"] = fingerprint.of(x["id"], seen[x["id"]])
+
+
+def elsewhere(doc: dict) -> list[dict]:
+    """[{"tab", "label"}]: what differs and is not in the list, and the tab that has it (None: no tab)."""
+    out = []
+    net, checks = doc.get("netlist"), doc.get("checks")
+    n = len(_dicts(net.get("changes"))) if isinstance(net, dict) else 0
+    if n:
+        out.append({"tab": "netlist", "label": _n(n, "net") + " changed"})
+    found = [len(_dicts(c.get(k))) for c in (checks.values() if isinstance(checks, dict) else ()) if isinstance(c, dict) and c.get("compared") for k in ("new", "fixed")]
+    if sum(found):
+        new, fixed = sum(found[::2]), sum(found[1::2])
+        out.append({"tab": "checks", "label": " and ".join(([_n(new, "new finding")] if new else []) + ([f"{fixed} fixed"] if fixed else []))})
+    files = [str(f).rsplit("/", 1)[-1] for f in doc.get("reasons") or [] if isinstance(f, str) and not f.endswith((".kicad_sch", ".kicad_pcb", ".kicad_prl"))]
+    if files:
+        more = len(files) - FEW
+        out.append({"tab": None, "label": say.clip("files changed: " + ", ".join(files[:FEW]) + (f" and {more} more" if more > 0 else ""), 200)})
+    return out
 
 
 def _unfold_few(items: list[dict]) -> None:
@@ -170,8 +219,8 @@ def _fold_many(items: list[dict]) -> None:
     same: dict = {}
     for x in items:
         rows = x["say"].get("is") or []
-        if "group" not in x and len(rows) == 1 and (rows[0][0] in ("added", "removed", "drawing changed") or PLACED.match(rows[0][0])):
-            same.setdefault((x["kind"], PLACED.match(rows[0][0])[1] if PLACED.match(rows[0][0]) else rows[0][0]), []).append(x)
+        if "group" not in x and len(rows) == 1 and ((m := BULK.match(rows[0][0]))):
+            same.setdefault((x["kind"], m[1]), []).append(x)
     for (kind, what), xs in same.items():
         if len(xs) > (FEW if kind == "layer" else MANY):  # a new board has dozens of layers
             for x in xs:
@@ -192,7 +241,7 @@ def _labels(items: list[dict]) -> dict:
             out[g] = {"label": label(k), "quiet": quiet}
         elif g.startswith("minor "):
             why = g[6:]
-            out[g] = {"label": say.clip(f"{_n(k, 'item')}: hidden fields or library names" if why in ("fields", "") else f"{_n(k, 'part')}: {why}", 120), "quiet": True}
+            out[g] = {"label": say.clip(f"{_n(k, 'item')}: title block, hidden fields or library names" if why in ("fields", "") else f"{_n(k, 'part')}: {why}", 120), "quiet": True}
         else:
             kind, what = g.rsplit(" ", 1)
             out[g] = {"label": f"{_n(k, kind)} {what}", "quiet": False}
@@ -200,9 +249,9 @@ def _labels(items: list[dict]) -> dict:
 
 
 def strip(doc: dict) -> None:
-    """Drop the working keys (`_fp`, …) of the changes: they are in the entries' ids."""
+    """Drop the working keys (`_fp`, …) of the changes, sheets and layers: they are in the entries' ids."""
     sch, pcb = doc.get("schematic"), doc.get("pcb")
     for holder in [*(_dicts(sch.get("sheets")) if isinstance(sch, dict) else []), *([pcb] if isinstance(pcb, dict) else [])]:
-        for c in _dicts(holder.get("changes")):
+        for c in [holder, *_dicts(holder.get("changes")), *_dicts(holder.get("layers"))]:
             for k in [k for k in c if k.startswith("_")]:
                 del c[k]

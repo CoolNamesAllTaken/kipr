@@ -33,7 +33,7 @@ function singly(project) {
 
 const read = new WeakMap();
 /**
- * The project's changes: {items: [entry], groups: [{key, label, quiet}]}. An entry: {id, kind, ref, say, where, group,
+ * The project's changes: {items: [entry], groups: [{key, label, quiet}], elsewhere: [{tab, label}]}. An entry: {id, kind, ref, say, where, group,
  * places: {schematic: [{sheet, box, sides, what, change}], layout: [{layer, layers, box, sides, what, change}]}}.
  */
 export function changesOf(project) {
@@ -51,7 +51,11 @@ export function changesOf(project) {
       return !s || (at[1] !== null && !c) ? null : { sheet: s.id, ...place(c) };
     }).filter(Boolean);
     const layout = arr(x.pcb).map((i) => obj(pcb[i])).filter(Boolean).map((c) => ({ ...place(c), layer: str(c.layer) || null, layers: [...arr(c.layers), ...arr(c.holes)].filter((l) => typeof l === 'string') }));
-    if (typeof x.layer === 'string') layout.push({ ...place(null), layer: x.layer, layers: [x.layer] });
+    if (typeof x.layer === 'string') {
+      const at = { ...place(null), layer: x.layer, layers: [x.layer] };
+      const boxes = arr(x.boxes).map(bbox).filter(Boolean);
+      layout.push(...(boxes.length ? boxes.map((box) => ({ ...at, box })) : [at]));
+    }
     const change = [...schematic, ...layout].map((p) => p.change).find(Boolean) || {};
     const say = sayOf(x) || describeChange(change).say || ((d) => ({ title: d.title, is: d.detail ? [[d.detail, null, null]] : [], note: '', fields: [], lines: [], moreLines: 0 }))(describeChange(change));
     return {
@@ -59,7 +63,8 @@ export function changesOf(project) {
       where: whereText(x, schematic, layout, sheets), places: { schematic, layout },
     };
   });
-  const out = { items, groups: groups.filter((g) => items.some((x) => x.group === g.key)) };
+  const elsewhere = arr(list.elsewhere).filter((x) => obj(x) && str(x.label)).map((x) => ({ tab: ['netlist', 'checks'].includes(x.tab) ? x.tab : null, label: x.label.slice(0, 300) }));
+  const out = { items, groups: groups.filter((g) => items.some((x) => x.group === g.key)), elsewhere };
   read.set(project, out);
   return out;
 }
@@ -135,7 +140,8 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
   const tools = el('div', { class: 'changes-tools' }, filter, el('label', { class: 'check' }, hideBox, 'Hide reviewed'));
   const list = el('ol', { class: 'change-list' });
   const folds = el('div', { class: 'change-groups' });
-  const body = el('div', { class: 'changes-body' }, list, folds);
+  const aside = el('p', { class: 'hint elsewhere' }, 'Not in this list: ', data.elsewhere.flatMap((x, i) => [i ? ', ' : '', x.tab ? el('button', { class: 'linklike', onclick: () => go(x.tab) }, x.label) : x.label]));
+  const body = el('div', { class: 'changes-body' }, list, folds, aside);
   const markBtn = el('button', { class: 'btn primary mark-reviewed', title: 'Tick this change and go to the next one that is not reviewed (e)', onclick: () => mark() });
   const notKept = el('p', { class: 'hint' }, 'This page can’t save the ticks. They are gone when you close it.');
   const box = el('section', { class: 'changes', 'aria-label': 'Changes' },
@@ -194,6 +200,7 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     list.append(...shown.map(row));
     folds.append(...data.groups.filter((g) => !(g.key === 'moved' && !smartOn())).map(renderFold).filter(Boolean));
     if (!shown.length && !folds.children.length) list.append(el('li', { class: 'muted empty-li' }, all.length ? 'No change matches.' : 'No changes listed.'));
+    aside.hidden = !data.elsewhere.length || !!query;
     body.scrollTop = top;
     markBtn.hidden = !active || !current || !all.includes(current);
     markBtn.textContent = current && done(current) ? 'Mark as not reviewed' : 'Mark as reviewed';

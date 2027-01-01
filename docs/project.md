@@ -136,6 +136,10 @@ in the tab that is open, and it stays picked in the others; `n` and `p` go throu
 project. A tick marks a change as reviewed (`e` ticks it and goes on), kept in your browser for this pull request; when a later push alters a change, its tick
 is gone. The viewer opens on the first change that isn't reviewed.
 
+Nothing that differs is left out. A layer whose drawing shows more than the changes say, such as a text with
+`${REVISION}`, has a line of its own, "also differs in 2 places". Under the list it says what other tabs have: nets, new findings,
+changed files. A link to a change that a later push has altered says so.
+
 What needs no look is folded into one line at the end: "2 zones refilled, no visible change", items that only moved. KiCad fills zones
 again on every save; a refill is listed by itself when its edge moved visibly, or when it touches something else or comes closer to another
 net ([the rule](CONTRACT-project.md#pcb)). Hundreds of rerouted tracks are one line, too, which opens.

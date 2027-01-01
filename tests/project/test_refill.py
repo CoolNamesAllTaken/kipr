@@ -1,4 +1,5 @@
 """Zone refills: which ones may be folded as "no visible change", and which never."""
+import numpy as np
 import pytest
 
 from boarddd.io.kicad import pcb
@@ -114,3 +115,45 @@ def test_a_zone_that_cannot_be_read_is_listed_as_it_was():
     broken = '(kicad_pcb\n\t(zone\n\t\t(uuid "' + U + '01")\n\t\t(filled_polygon\n\t\t\t(layer "B.Cu" (pts (xy 1 1) (xy "a" 2)\n\t)\n)\n'
     refill.annotate(changes, broken, broken, errors.append)
     assert "refill" not in changes[0] and changes[0]["say"]["is"] == [["refilled", None, None]] and errors
+
+
+def wavy(n, amp, x=10.0):
+    """An outline whose right edge has n points, each `amp` to one side or the other."""
+    return [(0, 0), *((x + (amp if i % 2 else -amp), 20 * i / n) for i in range(n + 1)), (0, 20)]
+
+
+def test_the_area_is_what_differs_not_the_whole_ring():
+    """Every point moved by 1 um, half out and half in: gains and losses don't cancel, and the ring does not count."""
+    c = judged(board(zone(1, "GND", [wavy(200, 0)])), board(zone(1, "GND", [wavy(200, 0.001)])))
+    assert c["refill"]["area_mm2"] == pytest.approx(0.01, rel=0.05) and c["refill"]["quiet"]
+    moved = [(x + 0.001, y + 0.001) for x, y in edge(10)]
+    c = judged(board(zone(1, "GND", [edge(10)])), board(zone(1, "GND", [moved])))
+    assert c["refill"]["area_mm2"] == pytest.approx(0.06, rel=0.05)
+    c = judged(board(zone(1, "GND", [edge(10)])), board(zone(1, "GND", [[(0, 0), (10.015, 0), (10.015, 10), (9.985, 10), (9.985, 20), (0, 20)]])))
+    assert c["refill"]["area_mm2"] == pytest.approx(0.3, rel=0.01) and not c["refill"]["quiet"]  # 0.15 more, 0.15 less
+
+
+def test_a_refill_with_too_many_moved_edges_is_listed_and_says_why(monkeypatch):
+    pair = board(zone(1, "GND", [wavy(200, 0)])), board(zone(1, "GND", [wavy(200, 0.001)]))
+    monkeypatch.setattr(refill, "MAX_EDGES", 100)
+    c = judged(*pair)
+    assert c["refill"] == {"quiet": False, "unmeasured": True} and "too many edges moved to compare" in str(c["say"])
+
+
+def test_other_pieces_are_seen_before_anything_is_measured(monkeypatch):
+    def never(*_):
+        raise AssertionError("measured")
+    monkeypatch.setattr(refill, "_compare", never)
+    two = [[(0, 0), (4, 0), (4, 20), (0, 20)], [(5, 0), (10, 0), (10, 20), (5, 20)]]
+    c = judged(board(zone(1, "GND", [edge(10)])), board(zone(1, "GND", two)))
+    assert c["refill"]["pieces"] == [1, 2] and not c["refill"]["quiet"]
+
+
+def test_distances_from_the_grid_are_those_of_every_pair():
+    r = np.random.default_rng(1)
+    for span, n, m, enough in ((60, 1500, 1500, 1e9), (5, 2000, 400, 1e9), (200, 300, 2000, 2.0), (-30, 1000, 1000, 5.0)):
+        p, a = (r.uniform(min(0, span), max(0, span), (k, 2)) for k in (n, m))
+        e = np.hstack([a, a + r.uniform(-1, 1, (m, 2)) * r.choice([0.01, 1, 20], (m, 1))])
+        got, true = refill._to_edges(p, e, enough), refill._to_all(p, e)
+        near = np.isfinite(got)
+        assert np.allclose(got[near], true[near], atol=1e-9) and (true[~near] > enough).all()

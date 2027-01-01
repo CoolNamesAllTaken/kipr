@@ -289,6 +289,8 @@ a.pick { white-space: nowrap; }
 .changes-tools input[type="search"] { padding: 3px 8px; font-size: 13px; }
 .changes-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 -8px; }
 .changes .hint { margin: 0; }
+.changes .elsewhere { padding: 8px 8px 4px; }
+.linklike { font: inherit; color: var(--link, var(--accent)); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .change-list { list-style: none; margin: 0; padding: 0; }
 .change-row { display: flex; gap: 2px; align-items: flex-start; border-bottom: 1px solid var(--border); border-left: 3px solid transparent; padding-left: 5px; }
 .change-row > input, .change-fold > input { flex: none; margin: 7px 0 0; cursor: pointer; }
@@ -392,6 +394,14 @@ table.kv th[scope="row"] { width: 1%; white-space: nowrap; font-weight: 500; }
   #header .tabs { gap: 2px; }
   #header .tab, #header .version-bar .seg-btn { padding: 4px 6px; }
 }
+@media (max-width: 1400px) { #header:has(.pr):has(.tabs) .revisions { display: none; } } /* the pull request's tooltip has them */
+@media (min-width: 1200px) { /* a long name gives way, not the line */
+  #header:has(.tabs) { flex-wrap: nowrap; }
+  #header:has(.tabs) > * { flex-shrink: 0; }
+  #header:has(.tabs) h1 { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #header:has(.tabs) .find-box { flex-shrink: 1; min-width: 90px; }
+}
+@media (max-width: 1340px) { #header:has(.tabs) .revisions { display: none; } }
 
 /* narrow windows, phones: after all other rules */
 @media (max-width: 760px) {
@@ -428,6 +438,7 @@ table.kv th[scope="row"] { width: 1%; white-space: nowrap; font-weight: 500; }
   .changes .change-list, .change-groups { display: flex; gap: 6px; flex: none; padding: 0; }
   .change-row, .change-fold { flex: none; width: min(70vw, 270px); border: 1px solid var(--border); border-left-width: 3px; border-radius: 6px; scroll-snap-align: start; overflow: hidden auto; padding: 0 0 0 6px; }
   .change-fold:has([open]) { width: auto; }
+  .changes .elsewhere { flex: none; width: min(60vw, 240px); padding: 4px 6px; }
   .change-group[open] > .change-list { padding-bottom: 4px; }
   .changes .say-lines, .changes .say-more { display: none; }
   .changes-tools .check { display: none; }

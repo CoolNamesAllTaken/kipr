@@ -7,12 +7,14 @@ Coordinates are sheet mm (y down).
 
 from __future__ import annotations
 
+import hashlib
 import math
 import posixpath
 import re
 from dataclasses import dataclass, field
 
 from . import geom
+from .board import drawn
 from boarddd.io.kicad.sexpr import Node, dumps, parse
 from boarddd.io.kicad.pcb import pt, rnd, shape_points
 
@@ -28,9 +30,14 @@ GRAPHICS = ("polyline", "rectangle", "circle", "arc", "bezier", "image")
 TEXTS = ("text", "text_box", "table")
 SKIP_HEADER = ("version", "generator", "generator_version", "uuid", "lib_symbols", "sheet_instances",
                "symbol_instances", "embedded_fonts")
+_ASIDE = ("uuid", "instances")  # says nothing about the item itself
 
 MPN_FIELDS = ("MPN", "Manufacturer Part Number", "Mfr. Part Number", "Mfr Part Number", "MFN", "Mfr_PN",
               "PartNumber", "Part Number", "MFR PN", "Manufacturer_Part_Number")
+
+
+def _digest(n: Node | None) -> str:
+    return hashlib.sha256(dumps(n).encode("utf-8", "surrogatepass")).hexdigest() if n is not None else ""
 
 
 def slug(s: str) -> str:
@@ -87,6 +94,8 @@ class Symbol:
     description: str = ""
     pins: list[tuple[str, float, float]] = field(default_factory=list)  # (number, x, y) connection points
     text_box: list[float] | None = None  # around the visible field texts (reference, value, ...), roughly
+    drawn: str = ""  # all one can see of it (board.drawn)
+    raw: str = ""  # all there is in the file
 
 
 @dataclass
@@ -99,6 +108,8 @@ class Element:
     text: str = ""
     pos: tuple[float, float] | None = None
     pts: list[tuple[float, float]] = field(default_factory=list)  # wire / bus vertices
+    drawn: str = ""
+    raw: str = ""
 
 
 @dataclass
@@ -111,6 +122,9 @@ class SheetRef:
     key: str  # size/pos/pins/fields
     pins: list[tuple[str, float, float]] = field(default_factory=list)  # (name, x, y)
     shape_key: str = ""  # key without the position: size, pins relative to the box, fields
+    drawn: str = ""
+    raw: str = ""
+    sheet_id: str = ""  # Sheet.id of the sheet it stands for
 
 
 @dataclass
@@ -124,7 +138,7 @@ class Sheet:
     symbols: list[Symbol] = field(default_factory=list)
     elements: list[Element] = field(default_factory=list)
     subsheets: list[SheetRef] = field(default_factory=list)
-    digest: str = ""
+    rest: list[tuple[str, str]] = field(default_factory=list)  # (name, text) of everything else: title block, paper, ...
     title: dict = field(default_factory=dict)
     error: str | None = None
     names: list[str] = field(default_factory=list)  # sheet names from the root, e.g. ["Root", "power"]
@@ -252,7 +266,7 @@ def _symbol(s: Node, libs: dict[str, Node], inst_path: str) -> Symbol:
                   dnp=s.flag("dnp"), exclude_from_sim=s.flag("exclude_from_sim"), box=box,
                   lib_key=dumps(lib, drop=("uuid",)) if lib is not None else "", power=power,
                   datasheet=props.get("Datasheet", ""), description=props.get("Description", ""), pins=pins,
-                  text_box=_fields_box(s))
+                  text_box=_fields_box(s), drawn=drawn(s, _ASIDE), raw=dumps(s, drop=_ASIDE))
 
 
 def _fields_box(s: Node) -> list[float] | None:
@@ -270,6 +284,18 @@ def _fields_box(s: Node) -> list[float] | None:
 
 
 def _element(n: Node) -> Element | None:
+    e = _read_element(n)
+    if e is None or n.name == "image":
+        if e is not None:
+            e.drawn = e.raw = e.key
+    elif e.pts:  # from which end it was drawn is no difference
+        e.drawn = e.raw = " ".join([e.key, *(dumps(c) for c in n.children() if c.name not in ("pts", "uuid"))])
+    else:
+        e.drawn, e.raw = drawn(n, _ASIDE), dumps(n, drop=_ASIDE)
+    return e
+
+
+def _read_element(n: Node) -> Element | None:
     nm = n.name
     if nm in ("wire", "bus"):
         pts = shape_points(n)
@@ -320,7 +346,7 @@ def _element(n: Node) -> Element | None:
     if nm in GRAPHICS:
         if nm == "image":
             x, y = pt(n.child("at"))
-            return Element("graphic", nm, f"image {rnd(x)} {rnd(y)} {n.num('scale', 1)} {hash(str(n.child('data')))}",
+            return Element("graphic", nm, f"image {rnd(x)} {rnd(y)} {n.num('scale', 1)} {_digest(n.child('data'))}",
                            [x - 5, y - 5, x + 5, y + 5])
         if nm == "circle":
             cx, cy = pt(n.child("center"))
@@ -346,7 +372,8 @@ def _subsheet(n: Node) -> SheetRef:
     key = f"{rnd(x)} {rnd(y)} {rnd(w)} {rnd(h)} {pins} " + fields
     rel = sorted(f"{a}:{b}@{rnd(px - x)},{rnd(py - y)}" for a, b, px, py in pps)
     return SheetRef(uuid=str(n.value("uuid", "") or ""), name=name, file=file, box=[x, y, x + w, y + h], key=key,
-                    pins=[(a, rnd(px), rnd(py)) for a, _b, px, py in pps], shape_key=f"{rnd(w)} {rnd(h)} {rel} {fields}")
+                    pins=[(a, rnd(px), rnd(py)) for a, _b, px, py in pps], shape_key=f"{rnd(w)} {rnd(h)} {rel} {fields}",
+                    drawn=drawn(n, _ASIDE), raw=dumps(n, drop=_ASIDE))
 
 
 def _pages(root: Node) -> dict[str, str]:
@@ -573,7 +600,6 @@ def load_hierarchy(read, root_file: str, project_name: str = "") -> SchematicSet
         tb = node.child("title_block")
         if tb is not None:
             sheet.title = {c.name: str(c.arg(0 if c.name != "comment" else 1, "")) for c in tb.children()}
-        body = []
         for c in node.children():
             if c.name == "symbol":
                 sym = _symbol(c, libs, path)
@@ -584,9 +610,8 @@ def load_hierarchy(read, root_file: str, project_name: str = "") -> SchematicSet
                 el = _element(c)
                 if el is not None:
                     sheet.elements.append(el)
-            if c.name not in SKIP_HEADER:
-                body.append(dumps(c, drop=("uuid", "instances")))
-        sheet.digest = str(hash("\n".join(body)))
+                elif c.name not in SKIP_HEADER:
+                    sheet.rest.append((c.name, dumps(c, drop=_ASIDE)))
         if depth > 32 or file in stack:
             errors.append(f"recursive sheet {file}")
             return
@@ -596,6 +621,7 @@ def load_hierarchy(read, root_file: str, project_name: str = "") -> SchematicSet
             while cid in used_ids:
                 cid, k = f"{base}-{k}", k + 1
             used_ids.add(cid)
+            sub.sheet_id = cid
             sub_path = f"{path}/{sub.uuid}"
             sub_page = legacy_pages.get(sub_path, legacy_pages.get(sub_path.replace(f"/{root_uuid}", "", 1), ""))
             snode = next((c for c in node.children("sheet") if str(c.value("uuid", "")) == sub.uuid), None)

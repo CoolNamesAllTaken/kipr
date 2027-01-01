@@ -18,7 +18,7 @@ from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import areas, changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, refill, say, sch, stack
+from . import areas, board as board_file, changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, fingerprint, grid, impedance, models, panel, refill, say, sch, stack, unsaid
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -210,7 +210,7 @@ class ProjectReview:
                     if s.pcb_text is None:
                         with open(os.path.join(s.root, s.pcb), encoding="utf-8", errors="replace") as fh:
                             s.pcb_text = fh.read()
-                    s.board = pcb.load(s.pcb_text)
+                    s.board = board_file.load(s.pcb_text)
                 except Exception as e:  # noqa: BLE001
                     self.err(f"cannot parse {s.name} board {s.pcb}: {e}")
             if s.sch:
@@ -274,15 +274,57 @@ class ProjectReview:
                     if f:
                         path = self.copy(os.path.join(r.dir, f), self.rel("sch", side, sh["id"] + ".svg"))
                 sh[side] = path
-            if sh["status"] == "unchanged" and sh["base"] and sh["head"]:
-                same = export.same_content(os.path.join(self.out, sh["base"]), os.path.join(self.out, sh["head"]))
-                if same is False:
-                    sh["status"] = "modified"
-                    sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None,
-                                          "detail": "rendered page differs (e.g. page count or text variables in the title block)",
-                                          "say": say.words("Sheet", "only the drawn page differs, for example the title block")})
-                    sh.update(diff_sch.sheet_counts(sh["changes"]))
+            if sh["base"] and sh["head"]:
+                self.drawn_page(sh)
         return {"sheets": sheets}
+
+    def drawn_page(self, sh: dict) -> None:
+        """A page also shows what is not in its file: how many pages there are, the project's text variables, the drawing
+        sheet. Says which of them differ, or that the page does and nobody knows why."""
+        plots = [os.path.join(self.out, sh[n]) for n in SIDES]
+        if export.same_content(*plots) is not False:
+            return
+        b, h = self.page_inputs("base", sh["id"]), self.page_inputs("head", sh["id"])
+        rows = diff_pcb._rows(b, h)
+        if not rows and sh["changes"]:
+            return  # they say it
+        fp = rows or [export.content(f) for f in plots]  # the same on every sheet: one entry
+        only_number = bool(rows) and all(r[0].startswith("page") for r in rows)  # "2 of 5" -> "2 of 6"
+        sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None, **({"minor": True} if only_number else {}),
+                              "detail": "rendered page differs (e.g. page count or text variables in the title block)",
+                              "say": say.make("Sheet", rows or [["only the drawn page differs", None, None]]),
+                              "_fp": fingerprint.of("page", fp)})
+        sh["status"] = "modified"
+        sh.update(diff_sch.sheet_counts(sh["changes"]))
+
+    def page_inputs(self, side: str, sheet_id: str) -> dict[str, str]:
+        """{what: value} of what a schematic page shows that is not in the sheet's file."""
+        s = self.sides[side]
+        sheets = s.schem.sheets if s.schem else []
+        me = next((x for x in sheets if x.id == sheet_id), None)
+        if me is None:
+            return {}
+        out = {"page number": me.page, "pages": str(len(sheets))}
+        try:
+            data = json.loads(Path(s.root, s.pro).read_text(encoding="utf-8", errors="replace")) if s.pro else {}
+        except (OSError, ValueError):
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        name = (data.get("schematic") or {}).get("page_layout_descr_file") if isinstance(data.get("schematic"), dict) else None
+        frame = ""
+        if isinstance(name, str) and name:
+            path = discover.resolve(name, self.pdir)  # None: outside the repository
+            try:
+                frame = Path(s.root, path).read_text(encoding="utf-8", errors="replace") if path else ""
+            except OSError:
+                pass
+            out["drawing sheet"] = name + (f" ({fingerprint.of(frame)[:6]})" if frame else "")
+        var = {str(k): str(v) for k, v in data["text_variables"].items()} if isinstance(data.get("text_variables"), dict) else {}
+        text = "\n".join([frame, *(x.raw for x in [*me.symbols, *me.elements, *me.subsheets]), *(t for _, t in me.rest)])
+        for _ in range(3):  # a variable in a variable
+            text += "\n".join(v for k, v in var.items() if f"${{{k}}}" in text)
+        out |= {f"${{{k}}}": v or "empty" for k, v in var.items() if f"${{{k}}}" in text}
+        return out
 
     def pcb_section(self, changes):
         b, h = self.sides["base"], self.sides["head"]
@@ -350,6 +392,8 @@ class ProjectReview:
         present = {s.name: {ly["name"] for ly in s.board.layers} if s.board else set() for s in (b, h)}
         spans = {s.name: self._blind_spans(s, files.get(s.name)) for s in (b, h)}
         layers = []
+        said = None
+        origin = board.get("gerber_origin_mm") or (0, 0)
 
         def entry(lid, kind, side, sources):
             st_sem = lid in touched
@@ -375,9 +419,13 @@ class ProjectReview:
                 at = None
                 if sources("base") and sources("head"):
                     skip = frozenset().union(*(x.get(lid, ()) for c in quiet for x in c.get("_edges", ())))
+                    plots = [os.path.join(self.out, sources(sn)) for sn in SIDES]
                     try:
-                        at = areas.changed(os.path.join(self.out, sources("base")), os.path.join(self.out, sources("head")),
-                                           board.get("gerber_origin_mm") or (0, 0), skip)
+                        bits = areas.differences(*plots)
+                        at = areas.places(bits and [x for x in bits if x.edge not in skip], origin)
+                        nonlocal said
+                        said = said or unsaid.Said(changes, self.zones)
+                        e["_left"] = unsaid.layer(said, lid, bits, lambda: [export.content(f) for f in plots], origin)
                     except OSError:
                         pass
                 if at is not None:
@@ -717,7 +765,8 @@ class ProjectReview:
             if kind == "panel":
                 pcb_changes, components = panel.annotate(pcb_changes, components, b.board or empty, h.board or empty)
                 pcb_changes = diff_pcb.sort_changes(pcb_changes)
-            refill.annotate(pcb_changes, b.pcb_text, h.pcb_text, self.err)
+            self.zones = [refill.Zones(s.pcb_text) if s.board is not None and s.pcb_text else None for s in (b, h)] if any(c.get("_zone") for c in pcb_changes) else None
+            refill.annotate(pcb_changes, b.pcb_text, h.pcb_text, self.err, self.zones)
         self.timings["diff"] = time.monotonic() - t1
         self.wait_exports()
         t2 = time.monotonic()

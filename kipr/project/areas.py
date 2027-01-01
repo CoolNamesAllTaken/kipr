@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -107,64 +108,74 @@ def _under(shapes: list[np.ndarray], areas: list[np.ndarray]) -> np.ndarray:
     return out
 
 
-def _gerber(base: Counter, head: Counter, scale: float, skip) -> list | None:
-    """Boxes [x0, y0, x1, y1] in mm (gerber frame) of what only one of them draws."""
+@dataclass
+class Bit:
+    """Something that only one of two plots draws."""
+    box: list[float]  # [x0, y0, x1, y1] in mm, in the plot's frame
+    kind: str  # flash | draw | edge (of a filled area) | hole
+    parts: frozenset  # the references of the parts that draw it
+    what: object  # all of it: which side, where, how wide
+    edge: tuple | None = None  # edge_key of an edge
+
+
+def _gerber(base: Counter, head: Counter, scale: float, owners: dict) -> list[Bit]:
+    """What only one of two gerbers draws."""
     only = (base - head, head - base)
-    if sum(len(o) for o in only) > MAX_OBJECTS:
-        return None
     out, solid = [], []  # solid: (index into out, points on the shape) of what may lie under a zone
 
-    def add(pts, half=(0.0, 0.0), shape=False):
+    def add(kind, what, pts, half=(0.0, 0.0), shape=False, parts=frozenset(), edge=None):
         xs, ys = [p[0] * scale for p in pts], [p[1] * scale for p in pts]
-        out.append([min(xs) - half[0], min(ys) - half[1], max(xs) + half[0], max(ys) + half[1]])
+        out.append(Bit([min(xs) - half[0], min(ys) - half[1], max(xs) + half[0], max(ys) + half[1]], kind, frozenset(parts), what, edge))
         if shape:  # along it and on its rim
             n = min(24, int(math.hypot(xs[-1] - xs[0], ys[-1] - ys[0]) / 0.5) + 2)
             mid = np.stack([np.linspace(xs[0], xs[-1], n), np.linspace(ys[0], ys[-1], n)], 1)
             solid.append((len(out) - 1, np.vstack([mid + np.array(half) * d for d in ((0, 0), (1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1))])))
 
-    lines, edges = set(), (Counter(), Counter())
+    lines: dict = {}  # {line: the parts on it}
+    edges = (Counter(), Counter())
     for side, objs in enumerate(only):
         for o, n in objs.items():
             if o[0] == "flash":
-                add([o[3]], _half(o[1]), shape=True)
+                add("flash", (side, *o[1:]), [o[3]], _half(o[1]), True, owners.get(o, ()))
             elif o[0] == "region":
                 for s in o[2]:
                     if s[0] != "move":
                         edges[side][(s[0], *_edge(s[1], s[2]), s[3], s[4])] += n
             elif o[3][0] == "G01" and _line(o[3]):
-                lines.add((o[1], o[2], _line(o[3])[0]))
+                lines.setdefault((o[1], o[2], _line(o[3])[0]), set()).update(owners.get(o, ()))
             else:  # an arc, by its circle; a dot
                 _, p, q, i, j = o[3]
                 r = math.hypot(i or 0, j or 0)
                 c = (p[0] + (i or 0), p[1] + (j or 0))
-                add([p, q] if not r else [(c[0] - r, c[1] - r), (c[0] + r, c[1] + r)], _half(o[1]))
+                add("draw", (side, *o[1:]), [p, q] if not r else [(c[0] - r, c[1] - r), (c[0] + r, c[1] + r)], _half(o[1]), parts=owners.get(o, ()))
     if lines:  # with all that lies on them: a track in two pieces draws the same as in one
         on: dict = {k: ([], []) for k in lines}
         for side, objs in enumerate((base, head)):
             for o in objs:
                 if o[0] == "draw" and o[3][0] == "G01" and (at := _line(o[3])) and (o[1], o[2], at[0]) in on:
                     on[o[1], o[2], at[0]][side].append(at[1:])
-        for (ap, _, (dx, dy, c)), (one, two) in on.items():
+        for key, (one, two) in on.items():
+            ap, _, (dx, dy, c) = key
             k = dx * dx + dy * dy
             for a, b in _apart(one, two):
-                add([((t * dx + c * dy) / k, (t * dy - c * dx) / k) for t in (a, b)], _half(ap), shape=True)
-    for mine, other in (edges, edges[::-1]):
+                side = int(not any(x <= (a + b) / 2 <= y for x, y in one))
+                add("draw", (side, key, a, b), [((t * dx + c * dy) / k, (t * dy - c * dx) / k) for t in (a, b)], _half(ap), True, lines[key])
+    for side, (mine, other) in enumerate((edges, edges[::-1])):
         for e in mine - other:
             _, p, q, *_ = e
-            if edge_key(*((x * scale, y * scale) for x, y in (p, q))) not in skip:
-                add([p, q])
+            add("edge", (side, *e), [p, q], edge=edge_key(*((x * scale, y * scale) for x, y in (p, q))))
     if solid and len(solid) <= MAX_SHAPES:  # copper under a zone that is there in both shows nowhere
         hidden = np.ones(len(solid), bool)
         for objs in (base, head):
             hidden &= _under([pts for _, pts in solid], _regions(objs, scale))
         gone = {i for (i, _), h in zip(solid, hidden) if h}
-        out = [box for i, box in enumerate(out) if i not in gone]
+        out = [x for i, x in enumerate(out) if i not in gone]
     return out
 
 
-def _drill(base: Counter, head: Counter) -> list | None:
+def _drill(base: Counter, head: Counter) -> list[Bit] | None:
     out = []
-    for objs in (base - head, head - base):
+    for side, objs in enumerate((base - head, head - base)):
         for dia, line in objs:
             at = _HOLE.findall(line)
             xs, ys = [float(v) for k, v in at if k == "X"], [float(v) for k, v in at if k == "Y"]
@@ -173,7 +184,7 @@ def _drill(base: Counter, head: Counter) -> list | None:
                     return None  # coordinates without a decimal point: their scale is not known here
                 continue
             r = float(dia or 0) / 2
-            out.append([min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r])
+            out.append(Bit([min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r], "hole", frozenset(), (side, dia, line)))
     return out
 
 
@@ -195,25 +206,30 @@ def _scale(text: str) -> float:
     return (10.0 ** -int(fs.group(2)) if fs else 1e-6) * (25.4 if "%MOIN*%" in text else 1)
 
 
-def changed(a: str, b: str, origin=(0.0, 0.0), skip=frozenset()) -> dict | None:
-    """{"count", "boxes": [[x, y, w, h], ...]} of two plot files (gerber or Excellon), KiCad mm; None when that is not
-    known. `skip`: the edges (edge_key) of zone fills that don't count, in the gerber's frame (see refill.py)."""
+def differences(a: str, b: str) -> list[Bit] | None:
+    """What only one of two plot files (gerber or Excellon) draws; None when that is not known."""
     texts = []
     for f in (a, b):
         with open(f, encoding="utf-8", errors="replace") as fh:
             texts.append(fh.read())
     try:
         if a.endswith(".drl"):
-            boxes = _drill(*(drill_objects(t) for t in texts))
-        else:
-            scale = _scale(texts[0])
-            if scale != _scale(texts[1]):
-                return None
-            boxes = _gerber(*(gerber_objects(t) for t in texts), scale, skip)
+            return _drill(*(drill_objects(t) for t in texts))
+        scale = _scale(texts[0])
+        if scale != _scale(texts[1]):
+            return None
+        owners: dict = {}
+        return _gerber(*(gerber_objects(t, owners) for t in texts), scale, owners)
     except (ValueError, IndexError, OverflowError):
         return None
-    boxes = boxes and _joined(boxes)
-    if boxes is None or len(boxes) > MAX_OBJECTS:
+
+
+def places(bits: list[Bit] | None, origin=(0.0, 0.0)) -> dict | None:
+    """{"count", "boxes": [[x, y, w, h], ...]} of differences, in KiCad mm; None when they are too many to count."""
+    if bits is None:
+        return None
+    boxes = _joined([x.box for x in bits])
+    if len(boxes) > MAX_OBJECTS or sum(x.kind != "edge" for x in bits) > MAX_OBJECTS:
         return None
     n = None
     while len(boxes) != n:  # a place that grew may reach the next one
@@ -222,3 +238,10 @@ def changed(a: str, b: str, origin=(0.0, 0.0), skip=frozenset()) -> dict | None:
     ox, oy = origin
     found = sorted([round(x0 + ox, 3), round(oy - y1, 3), round(x1 - x0, 3), round(y1 - y0, 3)] for x0, y0, x1, y1 in boxes)
     return {"count": len(found), "boxes": found[:MAX_BOXES]}
+
+
+def changed(a: str, b: str, origin=(0.0, 0.0), skip=frozenset()) -> dict | None:
+    """The places (see above) where two plot files differ. `skip`: the edges (edge_key) of zone fills that don't
+    count, in the gerber's frame (see refill.py)."""
+    bits = differences(a, b)
+    return places(bits and [x for x in bits if x.edge not in skip], origin)

@@ -266,10 +266,22 @@ def words(title: str, *text: str) -> dict:
 # --- one list for a project ------------------------------------------------------------------------
 
 PLACED = re.compile(r"^(moved|rotated|mirrored)\b")
+# a footprint's attributes, in words: "now …", "no longer …"
+ATTRS = {"exclude_from_bom": "excluded from the BOM", "exclude_from_pos_files": "excluded from position files",
+         "board_only": "without a symbol", "allow_missing_courtyard": "allowed without a courtyard",
+         "allow_soldermask_bridges": "allowed to have solder mask bridges"}
+
+
+def attributes(before: list[str], after: list[str]) -> list[str]:
+    """What changed in a footprint's attributes."""
+    out = [f"now {ATTRS[a]}" for a in after if a in ATTRS and a not in before] + [f"no longer {ATTRS[a]}" for a in before if a in ATTRS and a not in after]
+    return out if out and not (set(before) ^ set(after)) - set(ATTRS) else [*out, "attributes changed"]
+
+
 # what only the schematic, or only the layout, can say of a part: no news about the other one
 OWN = {"symbol", "in BOM", "on board", "simulation setting changed", "unit changed", "symbol drawing changed",
        "side", "pads changed", "drawing changed", "3D model changed", "attributes changed", "locked", "unlocked",
-       "footprint library renamed", "3D model format changed"}
+       "footprint library renamed", "3D model format changed", *(f"{w} {a}" for w in ("now", "no longer") for a in ATTRS.values())}
 
 
 def valid(v) -> dict | None:
