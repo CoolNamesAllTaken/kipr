@@ -179,7 +179,9 @@ def _words(s: str) -> str:
 
 
 def _start(s: str) -> str:
-    """A paragraph that does not begin a list or a line across the page, nor makes a heading of the line before it."""
+    """A paragraph that does not begin a list or a line across the page, nor makes a heading of the line before it; in a list it
+    is no box to tick ("[x] "), in a quote no coloured note ("[!NOTE]")."""
+    s = re.sub(r"^&#91;(?=(?:\s?|x|!\w+)&#93;)", "&#91;" + ZWSP, s, flags=re.I)
     return re.sub(r"^(\d*)([-+=.)])(?=[-=]*(?:\s|$))", lambda m: f"{m[1]}&#{ord(m[2])};" if bool(m[1]) == (m[2] in ".)") else m[0], s)
 
 
@@ -233,7 +235,7 @@ def load_json(path: Path, max_bytes: int = 20_000_000):
         return json.loads(json.dumps(data, ensure_ascii=False).encode("utf-8", "replace"))
     except FileNotFoundError:
         return None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:  # the last: lists in lists, thousands deep
         log(f"warning: cannot read {path}: {e}")
         return None
 

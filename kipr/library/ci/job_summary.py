@@ -38,7 +38,8 @@ def annotations(manifest, review) -> list[str]:
     for item in manifest["items"]:
         for f in findings_of(item_review(review, item.get("id"))):
             rows.append((item, f))
-    for f in (review or {}).get("pr_findings") or []:
+    of_pr = (review or {}).get("pr_findings")
+    for f in of_pr if isinstance(of_pr, list) else ():
         if isinstance(f, dict):
             rows.append(({}, f))
     rows.sort(key=lambda r: -SEVERITY_RANK.get(r[1].get("severity"), -1))

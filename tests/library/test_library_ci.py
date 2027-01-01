@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 import lib_mock_site as make_mock  # noqa: E402
 
 from kipr.library.ci import common, deploy_pages, job_summary, post_review, resolve_pr, sanitize_site  # noqa: E402
-from kipr.library.ci.make_comment import Ctx, build_comment, finding_key  # noqa: E402
+from kipr.library.ci.make_comment import Ctx, build_comment, finding_key, reencoded_section  # noqa: E402
 
 HEAD = "1627ad2136c15edddf09c6034d03ee3de04acf9b"
 PAGES = "0123456789abcdef0123456789abcdef01234567"
@@ -96,6 +96,19 @@ class TestValidation(unittest.TestCase):
                            ("-5 V", "-5 V"), ("+3V3", "+3V3"), ("1.5 k", "1.5 k"), ("a - b", "a - b"), ("2026-12-31", "2026-12-31")):
             self.assertEqual((common.plain(text), common.prose(text)), (want, want))
 
+    def test_a_text_is_no_box_to_tick_and_no_coloured_note(self):
+        """GitHub reads "[x] " at the start of a list entry and "[!NOTE]" at the start of a quote, also as character references."""
+        z = common.ZWSP
+        for text, want in (("[x] a", f"&#91;{z}x&#93; a"), ("[X] a", f"&#91;{z}X&#93; a"), ("[ ] a", f"&#91;{z} &#93; a"), ("[!NOTE]", f"&#91;{z}!NOTE&#93;"), ("[!warning]\na", None),
+                           ("[1] a", "&#91;1&#93; a"), ("a [x] b", "a &#91;x&#93; b")):
+            for f in (common.plain, common.prose):
+                self.assertEqual(f(text), want or f"&#91;{z}!warning&#93;" + (" a" if f is common.plain else "<br>a"))
+        manifest = {"items": [], "reencoded_items": [], "reencoded_files": [{"note": "[x] done"}, {"note": "[!NOTE]\nread"}]}
+        ctx = Ctx(Path("none"), REPO, 8, HEAD, "https://x.example", None)
+        body = "\n".join(reencoded_section(ctx, manifest))
+        self.assertIn(f"\n- &#91;{z}x&#93; done\n- &#91;{z}!NOTE&#93;<br>read", body)
+        self.assertIn(f"\n> &#91;{z}!NOTE&#93;<br>read", job_summary.summary(Path("none"), manifest, None, []))
+
     def test_lengths_count_an_emoji_as_two(self):
         self.assertEqual((common.size("a😀"), common.cut("a😀b", 2), common.cut("a😀b", 3), common.cut("ab", 9)), (3, "a", "a😀", "ab"))
         self.assertEqual(common.truncate("😀" * 5, 10), "😀" * 5)
@@ -135,6 +148,21 @@ class TestValidation(unittest.TestCase):
                             inline, _ = post_review.inline_candidates(m, rv, {"lib_fp/A.pretty/B.kicad_mod": {1, 2}})
                             sent = [body, [post_review.inline_body(x, y) for x, y, _p in inline], post_review.check_payload(HEAD, m, rv, "https://x.example/", "neutral"), job_summary.annotations(m, rv)]
                             json.dumps(sent, ensure_ascii=False).encode("utf-8")
+
+    def test_findings_of_the_pr_that_are_no_list(self):
+        for odd in (7, True, "text", {"a": 1}, None):
+            review = {"items": {}, "pr_findings": odd}
+            self.assertEqual(job_summary.annotations({"items": []}, review), [], odd)
+            self.assertIn("Component review", job_summary.summary(Path("none"), {"items": []}, review, []))
+
+    def test_a_deeply_nested_file_is_one_that_cannot_be_read(self):
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td)
+            (site / "manifest.json").write_text('{"items": ' + "[" * 200_000 + "]" * 200_000 + "}")
+            (site / "review.json").write_text('{"items": ' + '{"a":' * 200_000 + "1" + "}" * 200_000 + "}")
+            manifest, review = common.load_site(site)
+            self.assertEqual((manifest["items"], review), ([], None))
+            self.assertTrue(build_comment(Ctx(site, REPO, 8, HEAD, "https://x.example", None), manifest, review).startswith(common.MARKER))
 
     def test_annotations_stay_one_line_and_one_command(self):
         text = "x\r\n::error::planted\n##[error]y\u2028\x85\x0b::warning::z%0A::stop-commands::t,title=q:: @team <b>"
