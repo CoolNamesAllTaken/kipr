@@ -84,7 +84,7 @@ test('solids: every layer at its height, barrels over their true span', () => {
 test('order: nothing is drawn over the net itself, and its planes hide nothing', () => {
   globalThis.document ??= { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), width: 0, height: 0 }) };
   globalThis.Path2D ??= class { moveTo() {} lineTo() {} closePath() {} };
-  const zone = { kind: 'zone', pts: [0, 0, 9, 0, 9, 9, 0, 9], edges: [], box: [0, 0, 9, 9] };
+  const zone = { kind: 'zone', pts: [0, 0, 9, 0, 9, 9, 0, 9], box: [0, 0, 9, 9] };
   const x = buildNetXray([{ id: 'F.Cu', color: '#ff0000', items: [zone] }, { id: 'In1.Cu', color: '#00ff00', items: [track(0, 0, 4, 0)], lines: [{ width: 0.2, pts: [0, 0, 4, 0] }] }], layerHeights(CU, STATED, 1.57), []);
   const order = (layer) => x.group.children.filter((m) => m.userData.layer === layer).map((m) => m.renderOrder);
   assert.ok(Math.max(...order('F.Cu')) < Math.min(...order('In1.Cu')), 'a plane in front is drawn before a trace behind it');

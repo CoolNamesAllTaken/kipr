@@ -16,7 +16,7 @@ import {
 } from '../../web/project/js/viewstate.js';
 import { safeUrl, assetUrl, commitUrl, blobUrl, bbox, parseViewBox, cellText, parseAtParam } from '../../web/project/js/util.js';
 import { matchesQuery, statusCounts, sheetSpotHash, gridGroups, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
-import { parseCopper, plainName, macroValue, hitCopper, hitsCopper, trackLines, zoneEdges, itemsBox, groupItems, createCopper, sameCopper } from '../../web/project/js/copper.js';
+import { parseCopper, plainName, macroValue, hitCopper, hitsCopper, trackLines, itemsBox, groupItems, createCopper, sameCopper } from '../../web/project/js/copper.js';
 import { buildFound, searchFound, foundEntry, onlySide, otherName, placesOf, entryDetail, missingText } from '../../web/project/js/found.js';
 import { netPaint, netNote, boardHit, boardHits, clickThrough, hitText, netId } from '../../web/project/js/layoutsel.js';
 import { sheetHit } from '../../web/project/js/sheetsel.js';
@@ -891,12 +891,6 @@ test('copper: tracks joined to lines, whichever way each was drawn; a fork ends 
   assert.equal(lines(t(0, 0, 1, 0), t(1, 0, 2, 0), t(1, 0, 1, 5)).length, 3);
   assert.equal(lines(t(0, 0, 1, 0), t(1, 0, 1, 1), t(1, 1, 0, 0)).length, 1); // a ring
   assert.equal(trackLines([t(0, 0, 1, 0), { ...t(1, 0, 2, 0), width: 0.5 }]).length, 2);
-});
-
-test('copper: the cut from a plane\'s outline to its hole is no edge', () => {
-  const outline = [0, 0, 9, 0, 9, 9, 0, 9]; const hole = [3, 3, 3, 6, 6, 6, 6, 3];
-  assert.equal(zoneEdges(outline).length, 16);
-  assert.equal(zoneEdges([...outline, 0, 0, ...hole, 3, 3]).length, 32); // eight edges, not the way there and back
 });
 
 test('layout: under a point first the traces, behind planes too, then planes; clicks go down through them', async () => {

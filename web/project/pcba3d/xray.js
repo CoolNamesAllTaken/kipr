@@ -10,8 +10,7 @@ import * as THREE from '../vendor/three/three.module.js';
 import { ribbon } from './ribbon.js';
 
 const ROUND = 16;             // sides of a round pad, a via, a track's end
-const ZONE_OPACITY = 0.4;     // of a plane's edges
-const ZONE_FILL = 0.3;        // of that: what is inside them
+const ZONE_OPACITY = 0.14;
 const RIM = '#0b0f14';
 const LINE_PX = 2.4;          // least width of the net's tracks on the screen
 const DASH_PX = 13;
@@ -194,14 +193,7 @@ function zoneSheet(zones, color, z, px) {
   g.fillStyle = '#fff';
   const path = new Path2D();
   for (const { pts } of zones) { path.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]); path.closePath(); }
-  g.globalAlpha = ZONE_FILL;
   g.fill(path);
-  g.globalAlpha = 1;
-  g.strokeStyle = '#fff';
-  g.lineWidth = 2 / s;
-  g.beginPath();
-  for (const { edges } of zones) for (let i = 0; i + 3 < (edges?.length || 0); i += 4) { g.moveTo(edges[i], edges[i + 1]); g.lineTo(edges[i + 2], edges[i + 3]); }
-  g.stroke();
   const map = new THREE.CanvasTexture(c);
   map.anisotropy = 4;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, map, transparent: true, opacity: ZONE_OPACITY, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
@@ -212,8 +204,7 @@ function zoneSheet(zones, color, z, px) {
 /* ─── The net ──────────────────────────────────────────────────────────────── */
 
 /**
- * A net's copper in the board. layers: [{id, color, items, lines}], `lines` its tracks joined, [{width, pts}], a zone
- * with its `edges`, [x1, y1, x2, y2, …];
+ * A net's copper in the board. layers: [{id, color, items, lines}], `lines` its tracks joined, [{width, pts}];
  * heights: layerHeights(); holes: netHoles(). Returns {group, dispose()}.
  */
 export function buildNetXray(layers, heights, holes) {

@@ -31,7 +31,7 @@ const DASH_PX = 8;
 export function netContent(v2, paint) {
   return v2.draw((ctx, job) => {
     const px = 1 / job.r;
-    for (const p of paint) paintCopper(ctx, p.items, p.color, p.hidden ? { copper: false, zoneAlpha: 0.08 } : { copper: false, zoneAlpha: 0.2, edge: px });
+    for (const p of paint) paintCopper(ctx, p.items, p.color, { copper: false, zoneAlpha: p.hidden ? 0.08 : 0.22 });
     const line = { zones: false, minWidth: LINE_PX * px };
     for (const p of paint) paintCopper(ctx, p.items, RIM, { ...line, grow: 2 * px, alpha: 0.75 });
     for (const p of paint) paintCopper(ctx, p.items, p.color, { ...line, dash: p.hidden ? DASH_PX * px : 0 });

@@ -338,24 +338,12 @@ export function trackLines(items) {
   return out;
 }
 
-/** The edges of a zone, [x1, y1, x2, y2, …], without the cuts: KiCad joins a hole to the outline by a line that runs
- * there and back, which is no edge of the copper. */
-export function zoneEdges(pts) {
-  const n = pts.length;
-  const key = (i, j) => `${pts[i].toFixed(4)},${pts[i + 1].toFixed(4)},${pts[j].toFixed(4)},${pts[j + 1].toFixed(4)}`;
-  const all = new Set();
-  for (let i = 0; i < n; i += 2) all.add(key(i, (i + 2) % n));
-  const out = [];
-  for (let i = 0; i < n; i += 2) { const j = (i + 2) % n; if (!all.has(key(j, i))) out.push(pts[i], pts[i + 1], pts[j], pts[j + 1]); }
-  return out;
-}
-
 const drawn = new WeakMap(); // items list -> its paths, made once
 
 function pathsOf(items) {
   let p = drawn.get(items);
   if (p) return p;
-  p = { solid: new Path2D(), zones: new Path2D(), edges: new Path2D(), strokes: new Map(), tracks: new Map() };
+  p = { solid: new Path2D(), zones: new Path2D(), strokes: new Map(), tracks: new Map() };
   const stroke = (w, of = p.strokes) => { const k = w.toFixed(4); if (!of.has(k)) of.set(k, new Path2D()); return of.get(k); };
   const poly = (path, q, ox = 0, oy = 0) => {
     path.moveTo(q[0] + ox, q[1] + oy);
@@ -363,11 +351,7 @@ function pathsOf(items) {
     path.closePath();
   };
   for (const it of items) {
-    if (it.kind === 'zone') {
-      poly(p.zones, it.pts);
-      const e = zoneEdges(it.pts);
-      for (let i = 0; i < e.length; i += 4) { p.edges.moveTo(e[i], e[i + 1]); p.edges.lineTo(e[i + 2], e[i + 3]); }
-    }
+    if (it.kind === 'zone') poly(p.zones, it.pts);
     else if (it.kind !== 'track') {
       for (const [x, y, r] of it.ap.circles) { p.solid.moveTo(it.x + x + r, it.y + y); p.solid.arc(it.x + x, it.y + y, r, 0, 2 * Math.PI); }
       for (const q of it.ap.polys) poly(p.solid, q, it.x, it.y);
@@ -386,12 +370,11 @@ function pathsOf(items) {
 /**
  * Fill `items` with a CSS colour on a 2D context mapped to mm (y up).
  *   zones, copper   draw the zones, at `zoneAlpha` of `alpha`, and all the rest (false: leave them out)
- *   edge            mm: the zones' edges, as a line of this width, twice as strong as their area
  *   minWidth        mm: thinner tracks are drawn this wide, so that they can be seen from afar
  *   grow            mm: everything but the zones wider by this (a rim under the copper itself)
  *   dash            mm: tracks as dashes of about this length
  */
-export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55, zones = true, copper = true, edge = 0, minWidth = 0, grow = 0, dash = 0 } = {}) {
+export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55, zones = true, copper = true, minWidth = 0, grow = 0, dash = 0 } = {}) {
   if (!items.length) return;
   const p = pathsOf(items);
   ctx.save();
@@ -399,7 +382,6 @@ export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55, zo
   if (zones) {
     ctx.globalAlpha = alpha * zoneAlpha;
     ctx.fill(p.zones);
-    if (edge) { ctx.globalAlpha = Math.min(1, 2 * alpha * zoneAlpha); ctx.lineWidth = edge; ctx.stroke(p.edges); }
   }
   if (copper) {
     ctx.globalAlpha = alpha;

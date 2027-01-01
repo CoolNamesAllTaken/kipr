@@ -45034,8 +45034,7 @@ void main() {
 
   // pcba3d/xray.js
   var ROUND = 16;
-  var ZONE_OPACITY = 0.4;
-  var ZONE_FILL = 0.3;
+  var ZONE_OPACITY = 0.14;
   var RIM = "#0b0f14";
   var LINE_PX = 2.4;
   var DASH_PX = 13;
@@ -45198,17 +45197,7 @@ void main() {
       for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]);
       path.closePath();
     }
-    g.globalAlpha = ZONE_FILL;
     g.fill(path);
-    g.globalAlpha = 1;
-    g.strokeStyle = "#fff";
-    g.lineWidth = 2 / s;
-    g.beginPath();
-    for (const { edges } of zones) for (let i = 0; i + 3 < (edges?.length || 0); i += 4) {
-      g.moveTo(edges[i], edges[i + 1]);
-      g.lineTo(edges[i + 2], edges[i + 3]);
-    }
-    g.stroke();
     const map = new CanvasTexture(c);
     map.anisotropy = 4;
     const m = new Mesh(new PlaneGeometry(w, h2), new MeshBasicMaterial({ color, map, transparent: true, opacity: ZONE_OPACITY, side: DoubleSide, depthWrite: false, toneMapped: false }));

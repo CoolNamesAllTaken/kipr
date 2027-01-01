@@ -657,6 +657,11 @@ await part('planes', async () => {
   await page.locator('.kp3d-modes button[data-mode="overlay"]').click();
   same(await soon(() => page.locator('.kp3d-legend.xray').evaluate((e) => [[...e.querySelectorAll('[data-layer]')].map((x) => x.textContent), e.querySelector('em')?.textContent]), (v) => /head/.test(v[1] || '')),
     [['In2.Cu'], 'Copper of head. In base: In1.Cu.'], 'Overlay: the legend is that of the copper one sees, and says where base has it');
+  const legends = () => page.locator('.kp3d-legend').evaluateAll((l) => l.filter((e) => getComputedStyle(e).display !== 'none').map((e) => e.className.split(' ')[1]).join());
+  same(await legends(), 'xray', 'one legend at a time');
+  await page.keyboard.press('x');
+  same(await soon(legends, (v) => v === 'net'), 'net', 'without X-ray too');
+  await page.keyboard.press('x'); await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === '/NEXT');
   await page.locator('.kp3d-modes button[data-mode="side"]').click(); await version('head');
   await find('gnd');
   await page.waitForFunction(() => document.querySelector('.kp3d-legend.xray').dataset.net === 'GND');

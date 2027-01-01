@@ -11,7 +11,7 @@ import { selection, select, selectionKey, takeMove, onSelection } from './select
 import { loadFound, foundEntry } from './found.js';
 import { layerList, brightColor } from './board.js';
 import { xrayShown, setXray, onXray } from './xray.js';
-import { createCopper, paintCopper, plainName, trackLines, zoneEdges } from './copper.js';
+import { createCopper, paintCopper, plainName, trackLines } from './copper.js';
 import { NET_COLORS, netBounds, boardHits, clickThrough, hitText, netId } from './layoutsel.js';
 
 export function createPcba3dView(project, container, ctx) {
@@ -95,7 +95,7 @@ export function createPcba3dView(project, container, ctx) {
     const draw = (s, face) => (on(s, face).length ? (g) => paintCopper(g, on(s, face), NET_COLORS.near, { zoneAlpha: 0.7 }) : null);
     if (shownNet !== selectionKey(sel)) {
       const faces = (s) => ({ top: draw(s, 'top'), bottom: draw(s, 'bottom') });
-      const layers = async (s) => (await copper.net(id, s)).map(({ layer, items }) => ({ id: layer.id, color: brightColor(layer), items: items.map((it) => (it.kind === 'zone' && xrayShown() ? { ...it, edges: zoneEdges(it.pts) } : it)), lines: trackLines(items) }));
+      const layers = async (s) => (await copper.net(id, s)).map(({ layer, items }) => ({ id: layer.id, color: brightColor(layer), items, lines: trackLines(items) }));
       const tracks = async (s) => (await copper.tracks(s)).map(({ layer, lines }) => ({ id: layer.id, color: brightColor(layer), lines }));
       handle.setNet({ id, base: faces('base'), head: faces('head'), layers, tracks, colors: { near: NET_COLORS.near, far: NET_COLORS.far } });
       shownNet = selectionKey(sel);

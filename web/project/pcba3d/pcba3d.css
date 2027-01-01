@@ -90,10 +90,10 @@
 .kp3d-legend.xray { flex-wrap: wrap; max-width: min(760px, calc(100% - 20px)); }
 .kp3d-legend.xray i { font-style: normal; opacity: .7; }
 .kp3d[data-xray="1"] .kp3d-legend.xray { display: flex; }
-.kp3d[data-xray="1"] .kp3d-legend:not(.xray) { display: none; }
+.kp3d[data-xray="1"][data-version][data-mode] .kp3d-legend:not(.xray) { display: none; }
 /* the net on the board as it is: on this side, and dashed where it goes on under it */
 .kp3d[data-net="1"] .kp3d-legend.net { display: flex; }
-.kp3d[data-net="1"] .kp3d-legend:not(.net) { display: none; }
+.kp3d[data-net="1"][data-version][data-mode] .kp3d-legend:not(.net) { display: none; }
 .kp3d-legend.net .kp3d-swatch { background: var(--key); height: 4px; width: 16px; vertical-align: 2px; }
 .kp3d-legend.net .kp3d-swatch.dashed { background: repeating-linear-gradient(90deg, var(--key) 0 4px, transparent 4px 6px); }
 .kp3d-swatch.added { background: var(--kp3d-added); }
