@@ -910,6 +910,7 @@ test('found: parts of the board, the BOM and the schematic; nets named ones firs
   assert.deepEqual(placesOf(f.nets.get('GND'), 'both').map((p) => p.sheet), ['root/power', 'root']);
   assert.deepEqual(placesOf(f.nets.get('GND'), 'base'), []);
   assert.equal(foundEntry(f, { kind: 'net', id: '/VPP/MCLR' }).id, '/VPP{slash}MCLR');
+  assert.deepEqual(['A{slash}B{comma}', '~{slash}', '~{RESET}', 'DATA[3]'].map(plainName), ['A/B,', '~{slash}', '~{RESET}', 'DATA[3]']); // as kipr/project/names.py
   assert.equal(netId(f, '/VPP/MCLR'), '/VPP{slash}MCLR');
   assert.equal(foundEntry(f, null), null);
   assert.doesNotThrow(() => buildFound(null, { base: { parts: 'x', nets: [1], sheets: 3 }, head: 'y' }));

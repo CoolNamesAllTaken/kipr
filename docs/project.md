@@ -458,6 +458,7 @@ Preview the comment for a local review: `kipr project ci make-comment --data rev
 | `kipr/project/export.py` | kicad-cli jobs, export cache, file-name mapping |
 | `boarddd.io.kicad.pcb` (`load`), `kipr/project/sch.py` | s-expression models of boards (boarddd's KiCad reader) and schematic hierarchies |
 | `kipr/project/diff_pcb.py`, `diff_sch.py`, `diff_net.py` | semantic diffs, BOM, netlist, reading the ERC/DRC reports |
+| `kipr/project/names.py` | names in files and in KiCad's reports: one form for both |
 | `kipr/project/existing.py` | the one rule by which a finding is called existing: ERC/DRC deltas, impedance |
 | `kipr/project/grid.py` | schematic connection grid check (`checks.grid`) |
 | `kipr/project/impedance.py` | controlled-impedance check (`checks.impedance`, boarddd's KiCad reader, field solver and closed-form models) |

@@ -5,11 +5,12 @@ from __future__ import annotations
 import itertools
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from boarddd.io.kicad.sexpr import parse
 
 from .existing import MAX_LISTED, check_delta, not_compared, owner  # noqa: F401  used from here, too
+from .names import plain_name
 
 # --- netlist ---------------------------------------------------------------------------
 
@@ -227,6 +228,7 @@ def locate_erc(violations: list[dict], sheets) -> None:
         for sym in s.symbols:
             refs[sym.uuid, sym.ref].append(s.id)
     path = {s.id: "/".join(s.path.split("/")[2:]) for s in sheets}
+    twice = {p for p, n in Counter(path.values()).items() if n > 1}  # sheets without a uuid: which is which is not known
     pin_of = {p: str(n.child("uuid").arg(0)) for s in sheets if s.node is not None for n in s.node.children("symbol") if n.child("uuid") is not None
               for p in (str(x.child("uuid").arg(0)) for x in n.children("pin") if x.child("uuid") is not None)}
 
@@ -236,13 +238,13 @@ def locate_erc(violations: list[dict], sheets) -> None:
         return mine or on
     by_name: dict = {}
     for s in sheets:
-        by_name.setdefault("/" + "".join(f"{n}/" for n in s.names[1:]), []).append(s.id)
+        by_name.setdefault(plain_name("/" + "".join(f"{n}/" for n in s.names[1:])), []).append(s.id)
     seen: dict = {}
     for v in violations:
         ids = v["_ids"] if "_ids" in v else v["uuids"]
         each = [can_be(u, i or "") for u, i in itertools.zip_longest(ids, v["items"])]
         on = next((x for x in each if x), [])  # the first item is the one with the position
-        said = by_name.get(v["sheet"] or "", []) if v["sheet"] != "/" else []
+        said = by_name.get(plain_name(v["sheet"]), []) if v["sheet"] != "/" else []
         if len(said) == 1 and (not on or said[0] in on):
             v["sheet_id"] = said[0]
         elif len(on) == 1 or (not on and len(sheets) == 1):
@@ -250,12 +252,12 @@ def locate_erc(violations: list[dict], sheets) -> None:
         elif on:
             seen.setdefault((tuple(v["uuids"]), tuple(v["items"]), v["type"], v["description"]), []).append((v, on))
         first = next((k for k, x in enumerate(each) if x), 0)
-        v["_places"] = tuple((path[said[0]],) if k == first and v.get("sheet_id") in said else tuple(path[x] for x in e or path) for k, e in enumerate(each))
+        v["_places"] = () if twice else tuple((path[said[0]],) if k == first and v.get("sheet_id") in said else tuple(path[x] for x in e or path) for k, e in enumerate(each))
     for same in seen.values():  # a finding reported once for each sheet of its file: one each, else any and the others named
         for k, (v, on) in enumerate(same):
             v["sheet_id"] = on[k % len(on)]
             if len(same) < len(on):
                 v["sheet_ids"] = on
-            else:
+            elif v["_places"]:
                 first = next(n for n, p in enumerate(v["_places"]) if p == tuple(path[x] for x in on))
                 v["_places"] = (*v["_places"][:first], (path[v["sheet_id"]],), *v["_places"][first + 1:])

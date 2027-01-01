@@ -4,7 +4,8 @@
 THE RULE. A finding of head is existing only when base certainly has the same one and head's is not worse: the same check,
 at the same place in the sheet hierarchy, about the same items, with no higher severity, and with an actual value that is no
 further from the limit: not from base's limit, not from head's, and not when each is measured from its own. Whatever is
-not certain is new, and says what base has instead.
+not certain is new, and says what base has instead. What is not known is never the same as something else that is not known:
+no uuid, no text, no position, no copper, no circuit.
 
 So a finding of head ends in one of three ways:
 
@@ -33,6 +34,8 @@ import functools
 import math
 import re
 from collections import defaultdict
+
+from .names import net_in, plain_name, without_net
 
 SEVERITIES = ("error", "warning", "info", "exclusion")
 MAX_LISTED = 500  # findings that are listed of the ones the PR did not add
@@ -66,7 +69,6 @@ _NUMBER = re.compile(r"(?<![\w/'.-])-?\d+(?:\.\d+)?(?![\w/'])")  # one that stan
 _QUOTED = re.compile(r"'[^']*'")
 _ACTUAL = re.compile(r"\bactual (-?\d+(?:\.\d+)?)(?: ([^\s;,)]+))?")
 OWNER = re.compile(r"(?:\bof|^Footprint) (\S+)(?= on | \(|$)|^Symbol (\S+)")  # the part an item is of: "Pad 1 [GND] of R7 on B.Cu"
-_NET = re.compile(r"\[([^\]]*)\]")
 
 
 def item_words(s: str) -> str:
@@ -75,7 +77,7 @@ def item_words(s: str) -> str:
 
 
 def owner(item: str) -> str | None:
-    m = OWNER.search(item)
+    m = OWNER.search(without_net(item))
     return (m.group(1) or m.group(2)) if m else None
 
 
@@ -130,6 +132,9 @@ class Board:
     def __init__(self, root):
         from boarddd.io.kicad.pcb import item_layers, net_of
         nets = {str(n.atoms()[0]): str(n.atoms()[1]) for n in root.children("net") if len(n.atoms()) >= 2}
+
+        def net_of_(c):
+            return plain_name(net_of(c, nets))
         self._shapes: dict[str | None, list] = defaultdict(list)  # None: the outline
         pads = defaultdict(set)
 
@@ -142,15 +147,15 @@ class Board:
         for c in root.children():
             layers = tuple(map(str, item_layers(c))) if c.name not in ("footprint", "net") else ()
             if c.name in ("segment", "arc", "via"):
-                add(net_of(c, nets) or "", (c.name, layers, *(_nm(c.num(k, 0.0)) for k in ("width", "size", "drill"))), points(c))
+                add(net_of_(c), (c.name, layers, *(_nm(c.num(k, 0.0)) for k in ("width", "size", "drill"))), points(c))
             elif c.name == "zone":
                 for p in (c.children("filled_polygon") or c.children("polygon")) if c.child("keepout") is None else ():
-                    add(net_of(c, nets) or "", ("zone", str(p.value("layer", ""))), points(p))
+                    add(net_of_(c), ("zone", str(p.value("layer", ""))), points(p))
             elif c.name == "footprint":
                 at = [*(c.child("at").nums() if c.child("at") is not None else ()), 0, 0, 0][:3]
                 for p in c.children("pad"):
                     lay, size, drill, own = (p.child(k) for k in ("layers", "size", "drill", "at"))
-                    net = net_of(p, nets) or ""
+                    net = net_of_(p)
                     add(net, ("pad", str(p.arg(0, "")), str(p.arg(2, "")), tuple(map(str, lay.atoms())) if lay is not None else (), round(at[2], 4),
                               *(tuple(map(_nm, x.nums())) if x is not None else () for x in (own, size, drill))), [tuple(map(_nm, at[:2]))])
                     pads[net].add(str(p.value("uuid", "")))
@@ -158,12 +163,16 @@ class Board:
                     if g.name.startswith("fp_") and g.value("layer") == "Edge.Cuts":
                         add(None, (g.name, round(at[2], 4), tuple(points(g))), [tuple(map(_nm, at[:2]))])
             elif c.name.startswith("gr_") and layers:
-                add(None if layers == ("Edge.Cuts",) else net_of(c, nets) or "", (c.name, layers), points(c))
-        self.pads = {n: frozenset(u - {""}) for n, u in pads.items()}
-        self.refs = {str(f.value("uuid", "")): str(p.arg(1, "")) for f in root.children("footprint") for p in f.children("property") if p.arg(0) == "Reference"}
+                add(None if layers == ("Edge.Cuts",) else net_of_(c), (c.name, layers), points(c))
+        self.pads = {n: frozenset(u) for n, u in pads.items() if n and "" not in u}  # one without a uuid: not known
+        self.refs = {str(f.value("uuid")): str(p.arg(1, "")) for f in root.children("footprint") if f.value("uuid")
+                     for p in f.children("property") if p.arg(0) == "Reference"}
 
     def copper(self, *nets):
-        """A value that is equal for the same copper of these nets (None: the outline)."""
+        """A value that is equal for the same copper of these nets (None: the outline), and None when one of them has none
+        here: then it is not known, and not the same as anything."""
+        if not all(n != "" and self._shapes.get(n) for n in nets):
+            return None
         parts = [(i, w, ps) for i, n in enumerate(nets) for w, ps in self._shapes.get(n, ())]
         x0 = min((q[0] for _i, _w, ps in parts for q in ps), default=0)
         y0 = min((q[1] for _i, _w, ps in parts for q in ps), default=0)
@@ -198,13 +207,18 @@ def circuit(sheets, netlist: str) -> Circuit | None:
     from boarddd.io.kicad.sexpr import parse
     try:
         root = parse(netlist)
-        who = {}
+        who, seen = {}, []
         for c in root.child("components").children("comp"):
             path = c.child("sheetpath")
-            who[str(c.value("ref", ""))] = (str(path.value("tstamps", "")) if path is not None else "", tuple(map(str, c.child("tstamps").atoms())))
-        nets = {str(net.value("name", "")): frozenset((who[str(n.value("ref", ""))], str(n.value("pin", "")), str(n.value("pintype", "")))
-                                                      for n in net.children("node")) for net in root.child("nets").children("net")}
+            who[str(c.value("ref", ""))] = (str(path.value("tstamps")), tuple(map(str, c.child("tstamps").atoms())))
+            seen += [str(c.value("ref", "")), path.value("tstamps"), *(c.child("tstamps").atoms() or [None])]
+        nets = {plain_name(net.value("name", "")): frozenset((who[str(n.value("ref", ""))], str(n.value("pin")), str(n.value("pintype")))
+                                                             for n in net.children("node")) for net in root.child("nets").children("net")}
+        seen += [v for net in root.child("nets").children("net") for n in net.children("node") for v in (n.value("pin"), n.value("pintype"))]
         pins = sorted((s.path, sorted((x.uuid, sorted(str(p[0]) for p in x.pins)) for x in s.subsheets)) for s in sheets)
+        seen += [x.uuid for s in sheets for x in s.subsheets]
+        if not nets or not pins or not all(x is not None and str(x) for x in seen):
+            return None  # something in it is not known
         return Circuit(nets, {u: ref for ref, u in who.items()}, (frozenset(nets.values()), pins))
     except Exception:  # noqa: BLE001  not known, then
         return None
@@ -228,12 +242,20 @@ def places(v: dict) -> tuple:
 
 
 def _known(v: dict) -> bool:
-    return "_places" not in v or all(len(p) == 1 for p in v["_places"])
+    if "_places" in v:
+        return bool(v["_places"]) and all(len(p) == 1 for p in v["_places"])
+    return v["sheet"] != "/" or all(map(owner, v["items"]))
+
+
+def _complete(v: dict) -> bool:
+    """A finding that says what it is and what it is about. One that doesn't is never the same as another."""
+    return bool(v["type"] and v["description"] and v["items"] and all(v["items"]))
 
 
 def _about(v: dict):
-    """Equal for two findings of one check about the same items by uuid; None when no item has one."""
-    if not v["uuids"]:
+    """Equal for two findings of one check about the same items by uuid. None when no item has one, or when one without says
+    only what it is ("Segment on Edge.Cuts"), not which."""
+    if not v["uuids"] or not all(u or _NAMED.match(i) for u, i in zip(_ids(v), v["items"])):
         return None
     return v["type"], v["category"], tuple(sorted((u or "", "" if u else item_words(i)) for u, i in zip(_ids(v), v["items"])))
 
@@ -285,6 +307,8 @@ class _Delta:
     def _names(self):
         sides = self.boards or self.circuits
         names = {**renamed_parts(sides[0].refs, sides[1].refs), **self.renames} if sides else {}
+        # a net DATA[3] stays what it is when DATA has another name
+        names.update({n: n for n in (sides[0].pads if names else ()) if n not in names and any(x in n for x in names)})
         return names, re.compile(r"(?<![\w/])(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")(?![\w/])") if names else None
 
     def renamed(self, text: str) -> str:
@@ -306,7 +330,7 @@ class _Delta:
         out = defaultdict(lambda: ([], []))
         for side, free, vs in ((0, self.free_b, self.base), (1, self.free_h, self.head)):
             for n in sorted(free):
-                k = key(vs[n])
+                k = key(vs[n]) if _complete(vs[n]) else None
                 if k is not None:
                     out[k][side].append(n)
         return [(k, *g) for k, g in out.items() if g[0] and g[1]]
@@ -359,8 +383,8 @@ class _Delta:
 
     def drawn_again(self):
         def gone(i, j):
-            if self.base_ids is None or self.head_ids is None:
-                return True
+            if not self.base_ids or not self.head_ids:
+                return not self.base[i]["uuids"] and not self.head[j]["uuids"]  # it isn't known what the files have
             b, h = set(self.base[i]["uuids"]), set(self.head[j]["uuids"])
             return not (b - h) & self.head_ids and not (h - b) & self.base_ids
 
@@ -368,10 +392,10 @@ class _Delta:
             where = v.get("_at") or []
             if v["pos_mm"] not in where:
                 where = [v["pos_mm"]] * len(v["items"])
-            return (v["type"], tuple(sorted(zip(v["items"], map(str, where), map(str, places(v)))))) if v["items"] and _known(v) and v["pos_mm"] else None
+            return (v["type"], tuple(sorted(zip(v["items"], map(str, where), map(str, places(v)))))) if _known(v) and None not in where else None
 
         def part(v):
-            ok = v["items"] and _known(v) and all(_NAMED.match(i) and owner(i) in self.parts for i in v["items"])
+            ok = _known(v) and all(_NAMED.match(i) and owner(i) in self.parts for i in v["items"])
             return (v["type"], tuple(sorted(zip(v["items"], map(str, places(v)))))) if ok else None
         for key in (spot, part):
             for _k, bs, hs in self.groups(key):
@@ -383,20 +407,20 @@ class _Delta:
     def by_number(self):
         """Findings for which KiCad picks one of many items (see above)."""
         def gap(v):
-            nets = {m.group(1) for m in map(_NET.search, v["items"]) if m}
-            return ("gap", v["type"], *nets) if v["category"] == "unconnected" and len(nets) == 1 and len(v["items"]) == 2 else None
+            nets = set(map(net_in, v["items"]))
+            return ("gap", v["type"], *nets) if v["category"] == "unconnected" and len(nets) == 1 and None not in nets and len(v["items"]) == 2 else None
 
         def edge(v):
             other = [(u, i) for u, i in zip(_ids(v), v["items"]) if not _EDGE.search(i)]
-            net = _NET.search(other[0][1]) if len(other) == 1 and len(v["items"]) == 2 else None
-            return ("edge", v["type"], other[0][0], net.group(1)) if net and other[0][0] else None
+            net = net_in(other[0][1]) if len(other) == 1 and len(v["items"]) == 2 else None
+            return ("edge", v["type"], other[0][0], net) if net and other[0][0] else None
         for key in (gap, edge):
             renames = self.renames if any(key(self.head[j]) for j in self.free_h) and any(key(self.base[i]) for i in self.free_b) else {}
             back = {h: b for b, h in renames.items()}
             found = defaultdict(lambda: ([], []))
             for side, free, vs in ((0, self.free_b, self.base), (1, self.free_h, self.head)):
                 for n in sorted(free):
-                    k = key(vs[n])
+                    k = key(vs[n]) if _complete(vs[n]) else None
                     if k:
                         found[(*k[:-1], k[-1] if side else renames.get(k[-1], k[-1]))][side].append(n)
             for k, (bs, hs) in found.items():
@@ -404,13 +428,13 @@ class _Delta:
                     continue
                 name, old = k[-1], back.get(k[-1], k[-1])
                 with_edge = (None,) if key is edge else ()
-                b, h = self.boards
-                if b.copper(old, *with_edge) == h.copper(name, *with_edge):
+                b, h = (board.copper(net, *with_edge) for board, net in zip(self.boards, (old, name)))
+                if b is not None and b == h:
                     self.pair(bs, hs)
                 else:
                     many = f"{len(bs)} " + ("missing connection" if key is gap else "place") + ("s" if len(bs) > 1 else "")
                     for i, j in zip(bs, hs):
-                        self.same(i, j, f"{many} of this net, whose copper was changed" if key is gap else f"{many} of this item too close to the edge")
+                        self.same(i, j, f"{many} of this net, whose copper " + ("was changed" if b and h else "is not known") if key is gap else f"{many} of this item too close to the edge")
 
     def result(self) -> dict:
         new, existing = [], []
@@ -505,7 +529,7 @@ def impedance_change(b: dict | None, h: dict | None, tb: dict | None, th: dict |
       no_result           head has no result for tracks that base has one for, or that are new. Also beside one of the above
       fixed               out in base; in head within the tolerance, or gone"""
     flags, why = [], None
-    hn, bn = (h or {}).get("_nets") or {}, (b or {}).get("_nets") or {}
+    hn, bn = ({plain_name(n): runs for n, runs in ((side or {}).get("_nets") or {}).items()} for side in (h, b))
     if b and set(hn) - set(bn):
         names = renamed()
         bn = {names.get(n, n): runs for n, runs in bn.items()}

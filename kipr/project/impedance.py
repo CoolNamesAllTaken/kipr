@@ -470,6 +470,9 @@ def side_rows(board, pcb_text: str, evaluate: Evaluator | None = None) -> dict:
             if not groups:
                 if kind == "differential" and keep:
                     row["error"] = "differential class without a gap (no coupled segments, no class gap)"
+                    row["_nets"] = defaultdict(list)
+                    for s in keep:
+                        row["_nets"][s["net"]].append((s["length"], None))
                 else:
                     row["notes"].append("no controlled length: every track here is a launch, stub or covered (see excluded)")
                 row["width"] = _dominant(lengths) if lengths else None
