@@ -1,5 +1,6 @@
 // The controls every view of a project shares, beside its tabs: which version is shown (version.js), the
 // "Find part or net" box, and the line about the selected part or net with the ways to it (selection.js).
+import { xrayShown, setXray, onXray } from './xray.js';
 import { el, clear, badge } from './util.js';
 import { VERSIONS, onlyVersion, versionOf, setVersion, onVersion } from './version.js';
 import { selection, select, moveAgain, askMove, onSelection, onPlace, placeNow, setPlace } from './selection.js';
@@ -154,6 +155,10 @@ export function createSelectionBar(project, { tabs, tab, go }) {
         ' ', onlyIn(entry, version), ' ', el('span', { class: 'muted' }, entry ? entryDetail(entry, version) : '')),
       ...(text ? [el('span', { class: 'selection-note', role: 'status' }, text)] : []),
       el('span', { class: 'spacer' }),
+      ...(here === 'pcba3d' && kind === 'net' && !missing ? [el('button', {
+        class: 'btn small', dataset: { xray: '' }, 'aria-pressed': String(xrayShown()), title: 'See through the board to this net on every layer (x)',
+        onclick: () => setXray(!xrayShown()),
+      }, 'X-ray')] : []),
       ...(here === 'schematic' && places.length > 1 ? [el('span', { class: 'selection-places' },
         el('button', { class: 'btn small', 'aria-label': 'Previous place', title: 'Previous place', onclick: () => step(-1) }, '‹'),
         el('span', { role: 'status' }, `Place ${now + 1} of ${places.length}`),
@@ -165,7 +170,7 @@ export function createSelectionBar(project, { tabs, tab, go }) {
       }, t === here ? `Zoom to ${kind}` : label)),
       el('button', { class: 'btn small', title: 'Clear selection (Esc)', onclick: () => select(null) }, 'Clear'));
   }
-  const stops = [onSelection(render), onPlace(render), onVersion(render)];
+  const stops = [onSelection(render), onPlace(render), onVersion(render), onXray(render)];
   loadFound(project).then((f) => { found = f; render(); });
   render();
   return {

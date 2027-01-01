@@ -88,7 +88,8 @@ function views(review) {
     }
     if (p.pcba3d) out.push(`${h}/pcba3d`);
     if (p === first) for (const s of ['schematic?net', 'schematic?part', 'layout?net', 'layout?part', 'netlist?ver=base&net', 'bom?ver=head&part']) out.push(`${h}/${s}=${encodeURIComponent(P)}`);
-    out.push(`${h}/layout?view=layers&mode=side&c=0`, `${h}/layout?view=top&mode=diff`, `${h}/bom?q=${encodeURIComponent(P)}`);
+    out.push(`${h}/layout?view=layers&mode=side&c=0`, `${h}/layout?view=top&mode=diff`, `${h}/layout?view=real&show=parts,paste&side=${encodeURIComponent(P)}`,
+      `${h}/layout?view=layers&look=xray&on=${encodeURIComponent(P)}`, `${h}/pcba3d?net=%2FSTEPS&xray=1`, `${h}/bom?q=${encodeURIComponent(P)}`);
   }
   return out;
 }

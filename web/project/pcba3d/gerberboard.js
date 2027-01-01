@@ -49,13 +49,20 @@ async function makeRenderer(assets) {
 /** One side's fab files, [{name, text, plated?}]: the contract's outer copper, mask, silk, outline and drills. */
 async function loadSideFiles(project, side, assets) {
   const layers = (project.pcb?.layers || []).filter((l) => l[side]?.gerber && FAB_KINDS.has(l.kind)
-    && !(l.kind === 'copper' && l.side === 'inner'));
+    && !(l.kind === 'copper' && l.side === 'inner') && !l.span);   // span: blind and buried vias, no holes to see through
   return Promise.all(layers.map(async (l) => {
     const name = basename(l[side].gerber);
     const file = { name, text: await assets.text(l[side].gerber) };
     if (l.kind === 'drill') file.plated = !/NPTH/i.test(l.id) && !/NPTH/i.test(name);
     return file;
   }));
+}
+
+/** A side's blind and buried holes, [{x, y, diameter, span: [first, last copper layer]}]: a drill file per pair of layers. */
+export async function blindHoles(project, side, assets) {
+  const files = (project.pcb?.layers || []).filter((l) => l.kind === 'drill' && Array.isArray(l.span) && l.span.length === 2 && l[side]?.gerber);
+  const holes = await Promise.all(files.map(async (l) => gerber.parseExcellon(await assets.text(l[side].gerber)).map((x) => ({ ...x, span: l.span }))));
+  return holes.flat();
 }
 
 function boardInfo(project, side) {

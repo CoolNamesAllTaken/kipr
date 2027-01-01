@@ -6,7 +6,7 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from . import classify, geom, say
+from . import classify, geom, say, stack
 from boarddd.io.kicad.pcb import PcbFile as Board, PcbFootprint as Footprint, Zone
 
 MOVE_EPS = 0.001  # mm
@@ -388,7 +388,7 @@ def _item_change(kind, layer, net, box, grp, copper):
         words = say.words("Outline" if kind == "outline" else "Drawing", say.counted(count, "shape", "shapes"))
     c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words)
     if kind == "via":
-        c["holes"] = ["PTH"]
+        c["holes"] = [stack.span_id(first.layers[0], first.layers[-1], copper) if first.layers else "PTH"]
     return c
 
 

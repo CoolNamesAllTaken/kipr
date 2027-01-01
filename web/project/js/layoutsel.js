@@ -1,32 +1,41 @@
 // The selected net on the 2D board: its copper as contents on top of the dimmed picture (compare.js `top`),
 // and what a click on the board means. Drawn from copper.js, by the same rules in every compare mode:
-//   Top / Bottom        the copper of that side in amber, all other layers under it in blue
-//   Layers, one layer   the layers on show, each in its own colour, brightened
-//   Diff                the net's part of the layer's diff: only base red, only head green, both white
-import { layerRank, layerColor, cssColor } from './board.js';
-import { paintCopper, hitCopper, itemsBox, plainName } from './copper.js';
+//   Real                the copper of the side looked at in amber; what goes on under it as blue dashes
+//   Layers              in each layer's own colour, brightened. X-ray: every ticked layer in full. Opaque: the layer in
+//                       front in full, the others as dashes
+//   one layer selected  that layer in full, the others as dashes
+//   Diff                the net's part of the layer's diff: only base red, only head green, both white; dashes elsewhere
+// Dashes always mean: there, but not to be seen in the picture itself. Planes are drawn first and faint, tracks, vias
+// and pads of all layers over them with a dark rim, so that no plane hides them, not even one of the net itself.
+import { layerRank, paintOrder, brightColor } from './board.js';
+import { paintCopper, hitsCopper, itemsBox, plainName } from './copper.js';
 
 export const NET_COLORS = { near: '#ffc21a', far: '#4db8ff', removed: '#ff4d4d', added: '#35d05f', common: '#f2f2f2' };
 
-/** A layer colour, as bright as its hue allows. */
-function bright(c) {
-  const m = Math.max(...c, 0.01);
-  return cssColor(c.map((v) => Math.min(1, v / m)));
+/** [{layer, items, color, hidden}] in paint order for one version's net; `hidden`: not in the picture itself, so dashed.
+ * `show`: {view: 'real' | 'layers', side: 'top' | 'bottom', look: 'opaque' | 'xray', layer (one selected) | null,
+ * visible(l), front: the id of the ticked copper layer in front}. */
+export function netPaint(net, { view, side = 'top', look = 'xray', layer = null, visible = () => true, front = null }) {
+  const byLayer = new Map(net.map((n) => [n.layer, n]));
+  const order = paintOrder([...byLayer.keys()].sort((a, b) => layerRank(a) - layerRank(b)), side).map((l) => byLayer.get(l));
+  if (view === 'real' && !layer) return order.map((n) => ({ ...n, hidden: n.layer.side !== side, color: n.layer.side === side ? NET_COLORS.near : NET_COLORS.far }));
+  const shown = (l) => (layer ? l.id === layer.id : visible(l) && (look === 'xray' || l.id === front));
+  return order.map((n) => ({ ...n, hidden: !shown(n.layer), color: brightColor(n.layer) }));
 }
 
-/** [{layer, items, color, alpha}] in paint order for one side's net. `show`: {view, layer (one selected) | null, visible(l)}. */
-export function netPaint(net, { view, layer = null, visible = () => true }) {
-  const order = [...net].sort((a, b) => layerRank(a.layer) - layerRank(b.layer));
-  if (layer) return order.filter((n) => n.layer.id === layer.id).map((n) => ({ ...n, color: bright(layerColor(n.layer)), alpha: 1 }));
-  if (view === 'layers') return order.filter((n) => visible(n.layer)).map((n) => ({ ...n, color: bright(layerColor(n.layer)), alpha: 0.9 }));
-  const near = view === 'bottom' ? 'bottom' : 'top';
-  return [...order.filter((n) => n.layer.side !== near).map((n) => ({ ...n, color: NET_COLORS.far, alpha: 0.6 })),
-    ...order.filter((n) => n.layer.side === near).map((n) => ({ ...n, color: NET_COLORS.near, alpha: 1 }))];
-}
+const RIM = '#05070a';
+const LINE_PX = 2.4; // no track thinner than this on the screen: at the size of a whole board most would be under one pixel
+const DASH_PX = 8;
 
 /** view2d content drawing a netPaint() list. */
 export function netContent(v2, paint) {
-  return v2.draw((ctx) => { for (const p of paint) paintCopper(ctx, p.items, p.color, { alpha: p.alpha }); });
+  return v2.draw((ctx, job) => {
+    const px = 1 / job.r;
+    for (const p of paint) paintCopper(ctx, p.items, p.color, { copper: false, zoneAlpha: p.hidden ? 0.08 : 0.22 });
+    const line = { zones: false, minWidth: LINE_PX * px };
+    for (const p of paint) paintCopper(ctx, p.items, RIM, { ...line, grow: 2 * px, alpha: 0.75 });
+    for (const p of paint) paintCopper(ctx, p.items, p.color, { ...line, dash: p.hidden ? DASH_PX * px : 0 });
+  });
 }
 
 /** view2d content of a net's diff on one layer: base and head items compared pixel by pixel. */
@@ -39,7 +48,7 @@ export function netDiffContent(v2, base, head) {
       paint(c.getContext('2d'));
       return c;
     };
-    const area = (items) => canvas((g) => { g.setTransform(m); paintCopper(g, items, '#000', { zoneAlpha: 1 }); });
+    const area = (items) => canvas((g) => { g.setTransform(m); paintCopper(g, items, '#000', { zoneAlpha: 1, minWidth: LINE_PX / job.r }); });
     const [b, h] = [area(base), area(head)];
     // one area within ('source-in') or without ('source-out') the other, in a colour
     const part = (of, op, other, color) => canvas((g) => {
@@ -67,41 +76,112 @@ export function netBounds(...nets) {
   return b && { minX: b[0], minY: b[1], maxX: b[2], maxY: b[3] };
 }
 
-/** "GND has no copper on F.Cu." when the view on show has none of a net that exists, else null. */
+/** "GND has no copper on F.Cu. Dashed: In1.Cu." when the view on show has none of a net that exists, else null.
+ * `paint`: netPaint() of it. */
 export function netNote(name, net, paint, { layer = null, version = 'both' } = {}) {
-  if (paint.length) return null;
+  if (paint.some((p) => !p.hidden)) return null;
   const label = plainName(name);
   if (!net.length) return `${label} has no copper on the board${version === 'both' ? '' : ` in ${version}`}.`;
-  return layer ? `${label} has no copper on ${layer.id}.` : `${label} has no copper on the ticked layers.`;
+  const dashed = [...new Set(paint.map((p) => p.layer.id))].join(', ');
+  return `${label} has no copper on ${layer ? layer.id : 'the ticked layers'}.${dashed ? ` Dashed: ${dashed}.` : ''}`;
 }
 
 /**
- * What is under a point of the board: {kind: 'net' | 'part', id} or null. A pad, via or track first, then the
- * part whose outline is there, then a copper zone (the ground pour lies under every part).
- *   copper  createCopper(); found: found.js; side: 'base' | 'head'; layers: the copper layers on show, front first
- *   world   the point in the gerbers' frame, kicad: in KiCad mm; faces: the board sides whose parts count
+ * Everything under a point of the board, first what a click there means: [{kind: 'net', id, item, layer, side, hidden} |
+ * {kind: 'part', id, box, side}], each net and part once. `hidden`: of a layer one doesn't see (`below`).
+ *   As one sees the board: what lies on top, then layer by layer down; on a layer its pads, vias and tracks before its
+ *   zone, and the parts whose outline is there before the first zone (a plane lies under every part).
+ *   `through` (X-ray): the pads, vias and tracks of all layers, then the parts, then the zones.
+ * Right under the point comes before beside it.
+ *   copper    createCopper(); found: found.js; side: 'base' | 'head', or both where they lie over each other, [front, back]
+ *   layers    the copper layers in the picture, nearest first; below: those under them, which one doesn't see
+ *   world     the point in the gerbers' frame, kicad: in KiCad mm; at(layer): the point on that layer, when one looks at
+ *             the board aslant; faces: the board sides whose parts count, the nearer one first
+ *   selected  the id of the selected net: its lines are drawn over all others, so they are what is there
  */
-export async function boardHit({ copper, found, side, layers, world, kicad, slack = 0, faces = ['top', 'bottom'] }) {
-  let zone = null;
-  for (const l of layers) {
-    const hit = hitCopper((await copper.layer(l, side)).items, world[0], world[1], slack);
-    if (hit && hit.kind !== 'zone') return { kind: 'net', id: hit.net };
-    zone = zone || hit;
-  }
-  let part = null; let area = Infinity; let copies = Infinity;
-  for (const p of found?.parts.values() || []) {
-    const boards = p.sides[side]?.boards || [];
-    for (const b of boards) {
-      if (!b.box || !faces.includes(b.side)) continue;
-      const { x, y, w, h } = b.box;
-      if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
-      // the smaller part; of a reference used more than once the copy that was clicked, not all of them
-      if (w * h > area || (w * h === area && boards.length >= copies)) continue;
-      part = p; area = w * h; copies = boards.length;
+export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null }) {
+  const sides = [side].flat();
+  const exact = (a, b) => (a.d > 0) - (b.d > 0) || (a.d > 0 ? a.d - b.d : 0);
+  /** [{things, zones}] of each layer. */
+  const nets = async (among, hidden = false) => {
+    const out = [];
+    for (const l of among) {
+      const [x, y] = at ? at(l) || [NaN, NaN] : world;
+      const all = [];
+      for (const s of sides) for (const { item, d } of hitsCopper((await copper.layer(l, s)).items, x, y, slack)) all.push({ kind: 'net', id: item.net, item, layer: l, side: s, hidden, d });
+      out.push({ things: all.filter((h) => h.item.kind !== 'zone').sort(exact), zones: all.filter((h) => h.item.kind === 'zone') });
+    }
+    return out;
+  };
+  const parts = [];
+  for (const s of sides) {
+    for (const p of found?.parts.values() || []) {
+      const boards = p.sides[s]?.boards || [];
+      for (const b of boards) {
+        const depth = faces.indexOf(b.side);
+        if (!b.box || depth < 0) continue;
+        const { x, y, w, h } = b.box;
+        if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
+        // the nearer, then the smaller part; of a reference used more than once the copy that is there, not all of them
+        parts.push({ kind: 'part', id: p.id, box: b.box, side: s, depth, area: w * h, copies: boards.length });
+      }
     }
   }
-  if (part) return { kind: 'part', id: part.id };
-  return zone ? { kind: 'net', id: zone.net } : null;
+  parts.sort((a, b) => a.depth - b.depth || a.area - b.area || a.copies - b.copies);
+  const [near, far] = [await nets(layers), await nets(below, true)];
+  const all = (list, k) => list.flatMap((l) => l[k]);
+  const own = [...all(near, 'things'), ...all(far, 'things')].filter((h) => h.id === selected).map((h) => ({ ...h, hidden: false }));
+  const order = [];
+  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...parts, ...all([...near, ...far], 'zones'));
+  else {
+    const k = near.findIndex((l) => l.zones.length);
+    const open = k < 0 ? near : near.slice(0, k); // no zone yet: one sees down to the next layer
+    order.push(...all(open, 'things'), ...(k < 0 ? [] : near[k].things), ...parts, ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]));
+  }
+  const seen = new Set();
+  return [...own, ...order]
+    .filter((h) => { const key = `${h.kind}:${h.id}`; return !seen.has(key) && seen.add(key); })
+    .map((h) => (h.kind === 'part' ? { kind: h.kind, id: h.id, box: h.box, side: h.side } : { kind: h.kind, id: h.id, item: h.item, layer: h.layer, side: h.side, ...(h.hidden ? { hidden: true } : {}) }));
+}
+
+/** What a click on a point of the board means: the first of boardHits(), or null. */
+export async function boardHit(o) { const [h] = await boardHits(o); return h && !h.hidden ? h : null; }
+
+const AGAIN_PX = 4;
+const DOUBLE_MS = 350; // the second half of a double click is no second click
+/**
+ * Clicks that go down through the board: next(hits, spot, selected) is the hit a click takes: the first, and on the same
+ * spot again the one below the last. Where there is nothing to see, the first click takes nothing (null). A spot is {x, y: window px, at: [x, y], near: mm of the board, view, t}. The same
+ * one: the pointer has not moved, or it is on the same place of the board (the first click opens the selection bar, which
+ * moves the picture under the pointer). `view`: anything that names the picture; `t`: when it was clicked, ms (not when
+ * its hits were there: the first look at a layer takes a while). `selected`: 'net:GND', what is selected now (picked
+ * elsewhere meanwhile: from the first again). next.reset(): the picture was moved or zoomed.
+ */
+export function clickThrough() {
+  let last = null;
+  const key = (h) => (h ? `${h.kind}:${h.id}` : '');
+  const next = (hits, { x, y, at, near, view, t }, selected = '') => {
+    const same = last && last.view === view && key(last.hits[last.i]) === selected
+      && (Math.hypot(x - last.x, y - last.y) <= AGAIN_PX || Math.hypot(at[0] - last.at[0], at[1] - last.at[1]) <= near);
+    if (same && t - last.t <= DOUBLE_MS) last.t = t;
+    else if (same && last.hits.length) last = { ...last, x, y, t, i: (last.i + 1) % last.hits.length };
+    else last = { x, y, at, view, t, hits: hits[0]?.hidden ? [null, ...hits] : hits, i: 0 };
+    return last.hits[last.i] || null;
+  };
+  next.reset = () => { last = null; };
+  return next;
+}
+
+/** What a boardHit() is, in one line: "Pad U3.7 · net /SCL", "Track · net GND · In1.Cu · 0.25 mm", "Part R5 · 10k".
+ * `next`: the hit another click goes on to; named where the first one may hide what was meant, a zone or a part. */
+export function hitText(hit, entry = null, side = 'head', next = null) {
+  if (!hit) return '';
+  const more = next && (hit.kind === 'part' || hit.item.kind === 'zone') ? `click again for ${next.kind} ${next.kind === 'net' ? plainName(next.id) : next.id}` : null;
+  if (hit.kind === 'part') return [`Part ${hit.id}`, entry?.sides[side]?.value, more].filter(Boolean).join(' · ');
+  const { item, layer } = hit;
+  const what = { pad: `Pad ${[item.ref, item.pin].filter(Boolean).join('.')}`.trim(), via: 'Via', track: 'Track', zone: 'Zone' }[item.kind];
+  return [what, `net ${plainName(item.net)}`, item.kind === 'pad' || item.kind === 'via' ? null : layer.id,
+    item.kind === 'track' ? `${+item.width.toFixed(3)} mm` : null, more].filter(Boolean).join(' · ');
 }
 
 /** A net's id in found.js for the name a gerber writes. */

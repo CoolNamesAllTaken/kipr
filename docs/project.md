@@ -475,7 +475,7 @@ pytest tests/project                                              # unit tests, 
 KIPR_KICAD_CLI=/path/to/kicad-cli pytest tests/project/test_fonts_kicad.py   # fonts with a real kicad-cli
 bash tests/project/fixtures/build.sh /tmp/fx                      # fixture repo from KiCad's demos (needs KiCad)
 KIPR_FIXTURES=/tmp/fx KIPR_KICAD_CLI=/path/to/kicad-cli pytest tests/project   # + end-to-end
-bash tests/web-project/run_all.sh [--real OUT]                    # viewer, site, report (node + Chromium)
+bash tests/web-project/run_all.sh [--real OUT] [--part served|file]   # viewer, site, report (node + Chromium); CI runs both parts side by side
 bash tests/web-3d/run.sh --browser                                # 3D module (node + Chromium)
 node web/project/pcba3d/build_offline.mjs --check                 # committed 3D file:// bundle is fresh
 ```
