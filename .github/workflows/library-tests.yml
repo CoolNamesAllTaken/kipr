@@ -11,6 +11,7 @@ on:
       - "kipr/cli.py"
       # tests/library/test_ping.py also covers the project review's comment (test_workflow_paths.py checks this list)
       - "kipr/project/__init__.py"
+      - "kipr/project/board.py"
       - "kipr/project/ci/**"
       - "kipr/project/say.py"
       - "kipr/project/classify.py"
