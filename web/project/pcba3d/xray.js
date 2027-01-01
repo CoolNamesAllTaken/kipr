@@ -1,14 +1,20 @@
 // X-ray of a net: its copper on every layer at that layer's height in the board, with the barrels of its holes.
-// Drawn as solids (tracks, pads and vias as thick as the copper) and see-through sheets (zones), in each layer's
-// colour, while the board and everything else on it recede (viewer.js).
+// Drawn as solids (tracks, pads and vias as thick as the copper), in each layer's colour, over everything else: the
+// board and what is on it recede (viewer.js), other nets' tracks are thin and faint, and planes, also the net's own,
+// are a faint sheet behind it, so that nothing hides a trace or washes it out.
 //
 // The copper comes from the project viewer (js/copper.js: pads, tracks, vias and zones in mm, y up), the heights
 // from the board's stackup (pcb.board.{base,head}.copper_z_mm) and the holes from the drill files.
 
 import * as THREE from '../vendor/three/three.module.js';
+import { ribbon } from './ribbon.js';
 
 const ROUND = 16;             // sides of a round pad, a via, a track's end
-const ZONE_OPACITY = 0.38;
+const ZONE_OPACITY = 0.4;     // of a plane's edges
+const ZONE_FILL = 0.3;        // of that: what is inside them
+const RIM = '#0b0f14';
+const LINE_PX = 2.4;          // least width of the net's tracks on the screen
+const DASH_PX = 13;
 export const BARREL_CSS = '#aeb6c2';
 const MIN_COPPER_MM = 0.03;
 
@@ -188,7 +194,14 @@ function zoneSheet(zones, color, z, px) {
   g.fillStyle = '#fff';
   const path = new Path2D();
   for (const { pts } of zones) { path.moveTo(pts[0], pts[1]); for (let i = 2; i < pts.length; i += 2) path.lineTo(pts[i], pts[i + 1]); path.closePath(); }
+  g.globalAlpha = ZONE_FILL;
   g.fill(path);
+  g.globalAlpha = 1;
+  g.strokeStyle = '#fff';
+  g.lineWidth = 2 / s;
+  g.beginPath();
+  for (const { edges } of zones) for (let i = 0; i + 3 < (edges?.length || 0); i += 4) { g.moveTo(edges[i], edges[i + 1]); g.lineTo(edges[i + 2], edges[i + 3]); }
+  g.stroke();
   const map = new THREE.CanvasTexture(c);
   map.anisotropy = 4;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, map, transparent: true, opacity: ZONE_OPACITY, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }));
@@ -199,13 +212,13 @@ function zoneSheet(zones, color, z, px) {
 /* ─── The net ──────────────────────────────────────────────────────────────── */
 
 /**
- * A net's copper in the board. layers: [{id, color, items}]; heights: layerHeights(); holes: netHoles().
- * Returns {group, solids: [meshes that can be clicked], dispose()}.
+ * A net's copper in the board. layers: [{id, color, items, lines}], `lines` its tracks joined, [{width, pts}], a zone
+ * with its `edges`, [x1, y1, x2, y2, …];
+ * heights: layerHeights(); holes: netHoles(). Returns {group, dispose()}.
  */
 export function buildNetXray(layers, heights, holes) {
   const group = new THREE.Group();
   group.name = 'net-xray';
-  const solids = [];
   const add = (mesh, layer, order) => { mesh.renderOrder = order; mesh.userData.layer = layer; group.add(mesh); return mesh; };
   // the board has been drawn: what follows is not hidden by it
   const fresh = new THREE.Mesh(new THREE.PlaneGeometry(1e-3, 1e-3), new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false }));
@@ -218,23 +231,61 @@ export function buildNetXray(layers, heights, holes) {
     const z = heights.z.get(l.id);
     if (!z || !l.items.length) continue;
     const zones = l.items.filter((it) => it.kind === 'zone');
-    if (zones.length) add(zoneSheet(zones, l.color, (z[0] + z[1]) / 2, 24e6 / sheets), l.id, 6);
+    if (zones.length) add(zoneSheet(zones, l.color, (z[0] + z[1]) / 2, 24e6 / sheets), l.id, 5);
     // "transparent" only to be drawn after the see-through board, over it
     const material = () => new THREE.MeshBasicMaterial({ color: l.color, transparent: true, side: THREE.DoubleSide, toneMapped: false });
     const [z0, z1] = [z[0], Math.max(z[1], z[0] + MIN_COPPER_MM)];
     const lines = outlinesOf(l.items);
-    if (lines.length) solids.push(add(new THREE.Mesh(prisms(lines, z0, z1), material()), l.id, 5));
+    if (lines.length) add(new THREE.Mesh(prisms(lines, z0, z1), material()), l.id, 8);
+    const tracks = (l.lines || []).map((t) => ({ ...t, z: (z0 + z1) / 2 }));
+    if (tracks.length) { add(ribbon(tracks, { color: RIM, px: LINE_PX, grow: 1.2, opacity: 0.7 }), l.id, 7); add(ribbon(tracks, { color: l.color, px: LINE_PX, wide: false }), l.id, 9); }
     const rounds = roundsOf(l.items);
-    if (rounds.length) solids.push(add(cylinders(rounds.map((c) => [...c, z0, z1]), material()), l.id, 5));
+    if (rounds.length) add(cylinders(rounds.map((c) => [...c, z0, z1]), material()), l.id, 8);
   }
   const barrels = holes.map((h) => ({ h, z0: heights.z.get(h.to)?.[0], z1: heights.z.get(h.from)?.[1] })).filter((b) => b.z0 < b.z1 && b.h.r > 0);
   const metal = () => new THREE.MeshStandardMaterial({ color: BARREL_CSS, metalness: 0.2, roughness: 0.5, transparent: true, side: THREE.DoubleSide });
   const round = barrels.filter(({ h }) => h.x2 === null);
-  if (round.length) solids.push(add(cylinders(round.map(({ h, z0, z1 }) => [h.x, h.y, h.r, z0, z1]), metal(), true), null, 5));
+  if (round.length) add(cylinders(round.map(({ h, z0, z1 }) => [h.x, h.y, h.r, z0, z1]), metal(), true), null, 8);
   const slots = barrels.filter(({ h }) => h.x2 !== null);
-  for (const { h, z0, z1 } of slots) solids.push(add(new THREE.Mesh(prisms([capsule(h.x, h.y, h.x2, h.y2, 2 * h.r)], z0, z1), metal()), null, 5));
+  for (const { h, z0, z1 } of slots) add(new THREE.Mesh(prisms([capsule(h.x, h.y, h.x2, h.y2, 2 * h.r)], z0, z1), metal()), null, 8);
   return {
-    group, solids,
+    group,
     dispose() { group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); o.dispose?.(); }); },
   };
+}
+
+/** All tracks of a side, thin and faint in their layers' colours: what there is to click while one looks through the
+ * board. tracks: [{id, color, lines}]. A group to keep, whatever net is selected. */
+export function buildTracks(tracks, heights) {
+  const group = new THREE.Group();
+  group.name = 'tracks-xray';
+  for (const l of tracks) {
+    const z = heights.z.get(l.id);
+    if (!z || !l.lines.length) continue;
+    const mesh = ribbon(l.lines.map((t) => ({ ...t, z: (z[0] + z[1]) / 2 })), { color: l.color, px: 1, opacity: 0.3 });
+    mesh.renderOrder = 6;
+    group.add(mesh);
+  }
+  return { group, dispose() { group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); } };
+}
+
+/** The net on the board as it is, not looked through: on each face its tracks there, and as dashes where it goes on
+ * under it. `near`, `far`: the two colours. */
+export function buildNetLines(layers, thickness, { near, far }) {
+  const group = new THREE.Group();
+  group.name = 'net-lines';
+  const order = [...layers].sort((a, b) => depth(a.id) - depth(b.id));
+  for (const [face, id, z] of [['top', 'F.Cu', thickness + 0.02], ['bottom', 'B.Cu', -0.02]]) {
+    const of = (list) => list.flatMap((l) => (l.lines || []).map((t) => ({ ...t, z })));
+    for (const [lines, color, dashPx] of [[of(order.filter((l) => l.id !== id)), far, DASH_PX], [of(order.filter((l) => l.id === id)), near, 0]]) {
+      if (!lines.length) continue;
+      for (const [k, o] of [[0, { color: RIM, px: LINE_PX, grow: 1, opacity: 0.6 }], [1, { color, px: LINE_PX, dashPx }]]) {
+        const mesh = ribbon(lines, o);
+        mesh.renderOrder = 4 + k + (dashPx ? 0 : 2);
+        mesh.userData.face = face;
+        group.add(mesh);
+      }
+    }
+  }
+  return { group, dispose() { group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); } };
 }

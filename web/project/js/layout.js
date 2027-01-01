@@ -18,8 +18,8 @@ import { getRenderer, gerberUnavailableReason } from './gerber.js';
 import { onlyVersion, versionOf } from './version.js';
 import { selection, select, selectionKey, takeMove, onSelection } from './selection.js';
 import { loadFound, foundEntry } from './found.js';
-import { createCopper } from './copper.js';
-import { netPaint, netContent, netDiffContent, netBounds, netNote, boardHit, hitText, netId, NET_COLORS } from './layoutsel.js';
+import { createCopper, plainName } from './copper.js';
+import { netPaint, netContent, netDiffContent, netBounds, netNote, boardHits, clickThrough, hitText, netId, NET_COLORS } from './layoutsel.js';
 import { partsPicture, hasParts } from './parts2d.js';
 import { createPref } from './pref.js';
 
@@ -560,7 +560,9 @@ export function createLayoutView(project, container, ctx) {
   let selectToken = 0;
   /** The version(s) on show. */
   const shownSides = () => (version === 'both' ? ['base', 'head'] : [version]);
-  const paintOptions = () => ({ view, side: face, layer: solo ? focus : null, visible: (l) => layerVisible.get(l.id) });
+  /** Layers: the ticked copper layers as they lie, the nearest first. */
+  const shownCopper = () => paintOrder(layers, face).filter((l) => l.kind === 'copper' && layerVisible.get(l.id)).reverse();
+  const paintOptions = (layer = solo ? focus : null) => ({ view, side: face, look, layer, visible: (l) => layerVisible.get(l.id), front: shownCopper()[0]?.id });
 
   /** Put the selected net's copper on top of `content`; returns those contents (compare.js dims the others). */
   function addNet(content, m, layer) {
@@ -571,12 +573,17 @@ export function createLayoutView(project, container, ctx) {
     const kept = (key, make) => { if (!net.contents.has(key)) net.contents.set(key, make()); return net.contents.get(key); }; // the same object keeps its tiles
     if (m === 'diff') {
       const on = (s) => net[s].find((n) => n.layer.id === layer?.id)?.items || [];
-      if (content.diff) add('diff', kept(`diff|${layer.id}`, () => netDiffContent(v2, on('base'), on('head'))));
-      setNetNote(on('base').length + on('head').length ? [1] : [], layer);
+      const paint = netPaint(net[net.head.length ? 'head' : 'base'], paintOptions(layer));
+      if (content.diff) {
+        const rest = paint.filter((p) => p.hidden); // where the net goes on, on the other layers
+        if (rest.length) add('diff', kept(`diff|${face}|${layer.id}|rest`, () => netContent(v2, rest)));
+        add('diff', kept(`diff|${layer.id}`, () => netDiffContent(v2, on('base'), on('head'))));
+      }
+      setNetNote([...paint.filter((p) => p.hidden), ...(on('base').length + on('head').length ? [{ layer, hidden: false }] : [])], layer);
       return top;
     }
     const seen = [];
-    const key = JSON.stringify([o.view, o.side, o.layer?.id ?? null, o.view === 'layers' ? layers.filter(o.visible).map((l) => l.id) : null]);
+    const key = JSON.stringify([o.view, o.side, o.look, o.layer?.id ?? null, o.view === 'layers' ? layers.filter(o.visible).map((l) => l.id) : null]);
     for (const s of shownSides()) {
       if (!content[s]) continue;
       const paint = netPaint(net[s], o);
@@ -587,12 +594,17 @@ export function createLayoutView(project, container, ctx) {
     return top;
   }
   function setNetNote(seen, layer) {
+    net.seen = seen;
     ctx.setNote?.(netNote(net.id, shownSides().flatMap((s) => net[s]), seen, { layer, version }));
   }
+  /** Which layer a piece of the net is on, and what the dashes mean. */
   function netLegend(m) {
-    if (m === 'diff' || solo || view === 'layers') return [];
-    const key = (color, text) => { const k = el('span', { class: 'key net-key' }, text); k.style.setProperty('--key', color); return k; };
-    return [key(NET_COLORS.near, `Net on the ${face} layer`), key(NET_COLORS.far, 'Net on other layers')];
+    const key = (color, text, hidden) => { const k = el('span', { class: `key net-key${hidden ? ' dashed' : ''}` }, text); k.style.setProperty('--key', color); return k; };
+    const on = new Map(net.seen.map((p) => [p.layer.id, p]));
+    if (view === 'real' && m !== 'diff') return [key(NET_COLORS.near, `Net on the ${face} layer`), key(NET_COLORS.far, 'Net on other layers', true)];
+    const keys = [...on.values()].filter((p) => p.color).map((p) => key(p.color, p.layer.id, p.hidden)).reverse();
+    const why = solo || m === 'diff' ? 'on other layers' : look === 'opaque' ? 'behind the layer in front, or not ticked' : 'not ticked';
+    return [...(keys.length ? [el('span', { class: 'muted' }, 'Net:')] : []), ...keys, ...([...on.values()].some((p) => p.hidden) ? [el('span', { class: 'muted' }, `Dashed: ${why}`)] : [])];
   }
 
   /** Show the selection (selection.js): a part's outline or a net's copper, the rest dimmed; move to it when asked. */
@@ -629,29 +641,36 @@ export function createLayoutView(project, container, ctx) {
   }
   const stopSelection = onSelection(() => { applySelection(); });
 
-  /** What is under a point of a pane: a part's body where parts are on the board, else copper or a part's outline. */
-  async function hitAt(e) {
+  /** What is under a point of a pane, first what a click there means: {side, hits} (boardHits), a part's body before all
+   * else where parts are on the board; null: nothing. `deep`: also what lies under it. */
+  async function hitsAt(e, deep = true) {
     const pane = e.side === 'swipe' ? (e.px < compareSliders().swipe * stage.stage.panes[e.pane].el.clientWidth ? 'base' : 'head') : e.side;
     const tries = pane === 'base' || pane === 'head' ? [pane] : ['head', 'base'];
     const one = view === 'layers' && (solo || mode === 'diff') ? focus : null;
-    const front = one ? [one] : view === 'real' ? [faceLayers(layers, face).copper] : paintOrder(layers, face).filter((l) => layerVisible.get(l.id)).reverse();
+    const front = (one ? [one] : view === 'real' ? [faceLayers(layers, face).copper] : shownCopper()).filter((l) => l?.kind === 'copper');
+    const below = deep || net ? paintOrder(copper.layers, face).reverse().filter((l) => !front.includes(l) && (view === 'real' || layerVisible.get(l.id))) : [];
     const near = view === 'real' ? [face] : one?.side === 'top' || one?.side === 'bottom' ? [one.side] : [face, face === 'top' ? 'bottom' : 'top'];
     for (const side of tries) {
       const id = bodies() && mode !== 'diff' ? picture.at(side, face, e.x, e.y) : null;
-      if (id) return { side, kind: 'part', id, box: found.parts.get(id)?.sides[side]?.boards[0]?.box };
-      const hit = await boardHit({ copper, found, side, layers: front.filter((l) => l?.kind === 'copper'), world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y), slack: 3 * stage.stage.mmPerPx(), faces: near });
+      const hits = await boardHits({ copper, found, side, layers: front, below, world: [e.x, e.y], kicad: stage.frame.kicad(e.x, e.y), slack: 3 * stage.stage.mmPerPx(), faces: near, selected: net ? plainName(net.id) : null });
       if (destroyed) return null;
-      if (hit) return { ...hit, side };
+      const body = id && { kind: 'part', id, box: found.parts.get(id)?.sides[side]?.boards[0]?.box };
+      const list = [...(body ? [body] : []), ...hits.filter((h) => !body || h.kind !== 'part' || h.id !== id)];
+      if (list.length) return { side, hits: list.map((h) => (h.kind === 'net' ? { ...h, id: netId(found, h.id) } : h)) };
     }
     return null;
   }
 
-  /** A click on the board: the net of the copper there, or the part. */
+  /** A click on the board: the net of the copper there, or the part; on the same spot again: what lies below that. */
+  const through = clickThrough();
+  stageWrap.addEventListener('wheel', () => through.reset(), { passive: true, capture: true });
   async function pickAt(e) {
     if (!found || stage.measuring) return;
-    const hit = await hitAt(e);
+    const t = performance.now();
+    const at = await hitsAt(e);
     if (destroyed) return;
-    select(!hit ? null : hit.kind === 'net' ? { kind: 'net', id: netId(found, hit.id) } : { kind: 'part', id: hit.id }, { bring: false });
+    const hit = through(at?.hits || [], { x: e.event.clientX, y: e.event.clientY, at: [e.x, e.y], near: 4 * stage.stage.mmPerPx(), t, view: [e.pane, view, face, look, mode].join() }, selectionKey());
+    select(hit && { kind: hit.kind, id: hit.id }, { bring: false });
   }
 
   // The pointer over the board: what a click there selects, outlined and named. One look at a time, the last
@@ -667,8 +686,8 @@ export function createLayoutView(project, container, ctx) {
       for (let at = null; at !== hover && hover && !destroyed;) {
         at = hover;
         await new Promise((r) => { requestAnimationFrame(r); });
-        const hit = stage.measuring ? null : await hitAt(at).catch(() => null);
-        if (hover && !destroyed) showHover(at, hit);
+        const found1 = stage.measuring ? null : await hitsAt(at, false).catch(() => null);
+        if (hover && !destroyed) showHover(at, found1 && { ...found1.hits[0], side: found1.side, below: found1.hits.length - 1 });
       }
     } finally { looking = false; }
   }
@@ -677,7 +696,7 @@ export function createLayoutView(project, container, ctx) {
     stageWrap.classList.toggle('over-item', !!hit);
     tip.hidden = !hit;
     if (!hit) return;
-    tip.textContent = hitText(hit, hit.kind === 'part' ? found.parts.get(hit.id) : null, hit.side);
+    tip.textContent = hitText(hit, hit.kind === 'part' ? found.parts.get(hit.id) : null, hit.side, hit.below);
     const x = stage.stage.panes[e.pane].el.offsetLeft + e.px;
     tip.style.setProperty('--x', `${Math.max(0, Math.min(x + 14, stageWrap.clientWidth - tip.offsetWidth - 4))}px`);
     tip.style.setProperty('--y', `${e.py + 18 + tip.offsetHeight > stageWrap.clientHeight ? e.py - 8 - tip.offsetHeight : e.py + 18}px`);

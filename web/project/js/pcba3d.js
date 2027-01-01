@@ -11,8 +11,8 @@ import { selection, select, selectionKey, takeMove, onSelection } from './select
 import { loadFound, foundEntry } from './found.js';
 import { layerList, brightColor } from './board.js';
 import { xrayShown, setXray, onXray } from './xray.js';
-import { createCopper, paintCopper, plainName } from './copper.js';
-import { NET_COLORS, netBounds, boardHit, netId } from './layoutsel.js';
+import { createCopper, paintCopper, plainName, trackLines, zoneEdges } from './copper.js';
+import { NET_COLORS, netBounds, boardHits, clickThrough, hitText, netId } from './layoutsel.js';
 
 export function createPcba3dView(project, container, ctx) {
   const host = el('div', { class: 'pcba3d-host' });
@@ -29,6 +29,7 @@ export function createPcba3dView(project, container, ctx) {
     version: versionOf(project), mask: maskShown(), xray: xrayShown(),
     onSelect: (ref, { frame }) => select(ref ? { kind: 'part', id: ref } : null, { bring: frame }),
     onBoard: (at) => { boardClick(at); },
+    onHint: (at) => boardHint(at),
   };
   host.append(el('div', { class: 'loading' }, 'Loading 3D view…'));
   const mount = async (mod) => {
@@ -40,6 +41,7 @@ export function createPcba3dView(project, container, ctx) {
     stops = [syncToggle(host, 'markers', { get: boxesShown, set: setBoxesShown, on: onBoxes }), syncToggle(host, 'mask', { get: maskShown, set: setMaskShown, on: onMask }),
       onSelection(() => { applySelection(); }), onXray((on) => { h?.setXray?.(on); noteNet(); })];
     h?.setXray?.(xrayShown());
+    host.viewer3d = h; // for tests and scripts
     markReady(host, h);
     // the parts are there once the models are
     Promise.all([loadFound(project), h?.ready]).then(([f]) => { found = f; applySelection(); });
@@ -93,8 +95,9 @@ export function createPcba3dView(project, container, ctx) {
     const draw = (s, face) => (on(s, face).length ? (g) => paintCopper(g, on(s, face), NET_COLORS.near, { zoneAlpha: 0.7 }) : null);
     if (shownNet !== selectionKey(sel)) {
       const faces = (s) => ({ top: draw(s, 'top'), bottom: draw(s, 'bottom') });
-      const layers = async (s) => (await copper.net(id, s)).map(({ layer, items }) => ({ id: layer.id, color: brightColor(layer), items }));
-      handle.setNet({ id, base: faces('base'), head: faces('head'), layers });
+      const layers = async (s) => (await copper.net(id, s)).map(({ layer, items }) => ({ id: layer.id, color: brightColor(layer), items: items.map((it) => (it.kind === 'zone' && xrayShown() ? { ...it, edges: zoneEdges(it.pts) } : it)), lines: trackLines(items) }));
+      const tracks = async (s) => (await copper.tracks(s)).map(({ layer, lines }) => ({ id: layer.id, color: brightColor(layer), lines }));
+      handle.setNet({ id, base: faces('base'), head: faces('head'), layers, tracks, colors: { near: NET_COLORS.near, far: NET_COLORS.far } });
       shownNet = selectionKey(sel);
     }
     nets = await read();
@@ -121,15 +124,35 @@ export function createPcba3dView(project, container, ctx) {
       : inner.size && !xrayShown() ? `${outside ? 'Also on' : 'Only on'} inner layer${inner.size === 1 ? '' : 's'} ${[...inner].join(', ')}.` : null);
   }
 
-  /** A click on the board: the net of the copper there. */
-  async function boardClick({ side, face, x, y }) {
-    if (!found) return;
+  /** What is under a point of the board (viewer.js pickClient), first what a click there takes. Looked through, every
+   * layer counts, each where the line of sight meets it; else the side one sees, and under that the others. */
+  async function boardHitsAt({ side, face, x, y, layers, slack }) {
     const v = versionOf(project);
     const from = side === 'base' || side === 'head' ? side : v === 'both' ? 'head' : v;
-    const layer = outer(face);
-    const hit = layer && await boardHit({ copper, found: null, side: from, layers: [layer], world: [x, y], kicad: [x, -y], slack: 0.05 });
+    const points = new Map((layers || []).map((p) => [p.id, [p.x, p.y]]));
+    const near = outer(face);
+    const sight = [...points.keys()].map((id) => copper.layers.find((l) => l.id === id)).filter(Boolean);
+    const through = xrayShown() && !!netNow;
+    const hits = await boardHits({ copper, found: null, side: from, layers: through ? sight : [near].filter(Boolean), below: through ? [] : sight.filter((l) => l !== near),
+      world: [x, y], kicad: [x, -y], at: (l) => points.get(l.id) || [x, y], slack, selected: netNow ? plainName(netNow.id) : null });
+    return hits.map((h) => ({ ...h, id: netId(found, h.id) }));
+  }
+
+  /** A click on the board: the net of the copper there; on the same spot again: the one below that. */
+  const through = clickThrough();
+  async function boardClick(at) {
+    if (!found) return;
+    const t = performance.now();
+    const hits = await boardHitsAt(at);
     if (destroyed) return;
-    select(hit ? { kind: 'net', id: netId(found, hit.id) } : null, { bring: false });
+    const hit = through(hits, { x: at.clientX, y: at.clientY, at: [at.x, at.y], near: 1.4 * at.slack, t, view: `${at.side},${at.camera}` }, selectionKey());
+    select(hit && { kind: 'net', id: hit.id }, { bring: false });
+  }
+  /** What a click there takes, in a line, while a net is selected (its copper is read already). */
+  async function boardHint(at) {
+    if (!found || !netNow) return '';
+    const hits = await boardHitsAt(at);
+    return hitText(hits[0], null, at.side, hits.length - 1);
   }
 
   return {

@@ -10,7 +10,7 @@
 //   h.setXray(true);                          // see through the board to the net's copper on every layer
 //
 // options: baseLabel, headLabel, mode, chips, version, mask, xray; onSelect(ref | null): a part was picked here;
-// onBoard({side, face, x, y}): the board was clicked (mm, y up).
+// onBoard({side, face, x, y, layers, slack, clientX, clientY}): the board was clicked (viewer.js pickClient).
 //
 // `project` is one Project of OUT/project-review.json (docs/CONTRACT-project.md); this reads
 // project.pcba3d, project.pcb.board (for units and a fallback origin) and project.errors.
@@ -25,7 +25,7 @@ import { normalizeComponents, countByStatus, describe, summary, tagsOf, isChange
 import { parseGlb, prepareSide } from './scene.js';
 import { assetLoader } from './assets.js';
 import { buildGerberBoards, blindHoles } from './gerberboard.js';
-import { layerHeights, netHoles, netLayers, buildNetXray, depth, BARREL_CSS } from './xray.js';
+import { layerHeights, netHoles, netLayers, buildNetXray, buildNetLines, buildTracks, depth, BARREL_CSS } from './xray.js';
 import { Pcba3dView, MODES } from './viewer.js';
 
 const MODE_LABELS = { side: 'Side by side', overlay: 'Overlay', highlight: 'Changes' };
@@ -187,8 +187,9 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       h('span', {}, swatch('unchanged'), 'unchanged')),
     h('div', { class: 'kp3d-legend highlight' },
       STATUSES.filter((s) => s !== 'unchanged' && s !== 'minor').map((s) => h('span', {}, swatch(s), s))),
-    h('div', { class: 'kp3d-legend xray', role: 'status' }), progress, boardNote);
+    h('div', { class: 'kp3d-legend xray', role: 'status' }), h('div', { class: 'kp3d-legend net' }), progress, boardNote);
   const xrayLegend = stage.querySelector('.kp3d-legend.xray');
+  const netLegend = stage.querySelector('.kp3d-legend.net');
   const tip = h('div', { class: 'kp3d-tip', hidden: true });
 
   // The active chips filter the list AND decide which parts get a marker / tint, so the default is
@@ -221,9 +222,8 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     onError: (e) => { errors.push(e); statusLine(); },
     onHover: (hit) => showTip(hit),
     onPick: (hit) => {
-      if (hit?.own) return;   // the net on show
       if (hit?.ref) pick(sideRef(byKey.get(hit.ref), hit.side || 'head'), false);
-      else if (hit && options.onBoard) options.onBoard({ side: hit.side, face: hit.face, x: hit.x, y: hit.y });
+      else if (hit && options.onBoard) options.onBoard({ ...hit, clientX: hit.clientX, clientY: hit.clientY });
       else pick(null, false);
     },
     onPaint: (busy) => {
@@ -290,9 +290,18 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   }
 
   /* ── Hover card ── */
+  let tipRun = 0;
   function showTip(hit) {
-    if (!hit || (hit.own && !hit.layer)) { tip.hidden = true; return; }
-    if (hit.own) { tip.replaceChildren(hit.layer); placeTip(hit); return; }
+    const mine = ++tipRun;
+    if (!hit) { tip.hidden = true; return; }
+    if (!hit.ref) { // the board, while a net is selected: what a click there takes, as the host knows it
+      Promise.resolve(options.onHint?.(hit)).then((text) => {
+        if (mine !== tipRun || disposed) return;
+        tip.hidden = !text;
+        if (text) { tip.replaceChildren(text); placeTip(hit); }
+      }, () => {});
+      return;
+    }
     const c = byKey.get(hit.ref);
     const trs = c ? describe(c).map((r) => {
       let cell;
@@ -501,22 +510,33 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   let xrayOn = !!options.xray;
   let xrayRun = 0;
   const blind = {};
-  /** The net's copper on every layer in the see-through board, or the board as it was. */
+  const tracks = {};   // side -> buildTracks(), made at the first X-ray and kept
+  /** A side's copper layers by height in the board that is drawn. */
+  function heightsOf(k) {
+    const ids = project.pcb.layers.filter((l) => l.kind === 'copper' && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+    return layerHeights(ids, board?.[k]?.copper_z_mm ?? null, boardState.fab.sides[k].thickness);
+  }
+  /** The net's copper on every layer in the see-through board; without X-ray, over the board's faces, dashed where it goes on under them. */
   async function updateXray() {
     const run = ++xrayRun;
     const fab = boardState.fab;
     const built = {}, seen = {};
-    if (xrayOn && net?.layers && fab) {
+    if (fab) view.layerZ = Object.fromEntries(['base', 'head'].filter((k) => fab.sides[k]).map((k) => [k, heightsOf(k)]));
+    const through = xrayOn;
+    if (net?.layers && fab) {
       try {
         for (const k of ['base', 'head']) {
           if (!fab.sides[k]) continue;
           const layers = await net.layers(k);
           if (!layers.length) continue;
-          const ids = project.pcb.layers.filter((l) => l.kind === 'copper' && l[k]).map((l) => l.id).sort((a, b) => depth(a) - depth(b));
+          if (!through) { built[k] = buildNetLines(layers, fab.sides[k].thickness, net.colors); continue; }
+          const heights = view.layerZ[k];
+          const ids = [...heights.z.keys()];
           blind[k] ??= blindHoles(project, k, assets);
           const all = [...fab.sides[k].fab.holes.filter((x) => x.plated !== false), ...await blind[k]];
+          tracks[k] ??= net.tracks ? net.tracks(k).then((list) => buildTracks(list, heights)) : Promise.resolve(null);
+          await tracks[k];
           if (disposed || run !== xrayRun) break;
-          const heights = layerHeights(ids, board?.[k]?.copper_z_mm ?? null, fab.sides[k].thickness);
           const holes = netHoles(layers, all, [ids[0], ids[ids.length - 1]]);
           built[k] = buildNetXray(layers, heights, holes);
           seen[k] = { layers: netLayers(layers), even: heights.even, holes: holes.length };
@@ -524,8 +544,11 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       } catch (e) { errors.push(`X-ray: ${e.message || e}`); statusLine(); }
     }
     if (disposed || run !== xrayRun) { for (const b of Object.values(built)) b.dispose(); return; }
-    view.setXray(built.base || built.head ? built : null);
+    const any = built.base || built.head;
+    if (through) view.setXray(any ? built : null, { base: await tracks.base, head: await tracks.head });
+    else view.setLines(any ? built : null);
     boardState.xray = view.xray ? seen : null;
+    root.dataset.net = view.lines ? '1' : '0';
     xrayText();
   }
   /** The layers the net is on, in the versions on show. */
@@ -583,11 +606,18 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     /**
      * The selected net's copper on the board's faces, the rest dimmed and the parts faint; null: none.
      * {id, base: {top, bottom}, head: {top, bottom}: draw(ctx) on a 2D context in mm (y up),
-     *  layers(side): Promise<[{id, color, items}]>, its copper on every layer (js/copper.js items), for the X-ray}
+     *  layers(side): Promise<[{id, color, items, lines}]>, its copper on every layer (js/copper.js items, trackLines),
+     *  tracks(side): Promise<[{id, color, lines}]>, all tracks, for the X-ray; colors: {near, far}: the net on the face
+     *  looked at, and under it}
      */
     setNet(n) {
       if (n) select(null);
       net = n || null;
+      if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, 'Net on this side', ''], [net.colors.far, 'Net inside or on the other side', ' dashed']].map(([c, text, more]) => {
+        const s = h('span', { class: `kp3d-swatch${more}` });
+        s.style.setProperty('--key', c);
+        return h('span', {}, s, text);
+      }));
       xrayRun++;   // of another net
       view.setNet(net);
       updateXray();
@@ -624,6 +654,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       if (disposed) return;
       disposed = true;
       controller.abort();
+      for (const t of Object.values(tracks)) t.then((x) => x?.dispose(), () => {});
       themeObserver.disconnect();
       media?.removeEventListener?.('change', themeBackground);
       view.dispose();

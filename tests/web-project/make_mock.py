@@ -13,6 +13,8 @@ Five projects (docs/CONTRACT-project.md):
                   /DATA; D1 on two footprints, and a track of a net no pad is on (/GUARD)
   stacked         four copper layers: /STEPS goes down through a blind, a buried and a blind via, /THROUGH through a
                   through via to In2.Cu, where head moves its end; only head's stackup is known; U9 has no 3D body
+  planes          the same four layers full of planes: /RUN starts on top, goes on under two GND planes and ends on the
+                  bottom under a +3V3 plane; /NEXT runs close beside it; GND has tracks of its own under its planes
 Everything is generated here from a small board model; nothing is copied from any real design.
 --site also copies the viewer in (kipr.project.site) so the OUT can be opened directly.
 """
@@ -166,9 +168,9 @@ class Gerber:
 
     def region(self, pts):
         self.body.append("G36*")
-        self.body.append(f"{self.xy(*pts[0])}D02*")
+        self.body += [f"{self.xy(*pts[0])}D02*", "G01*"]  # the mode on a line of its own, as KiCad writes it
         for p in pts[1:] + [pts[0]]:
-            self.body.append(f"G01{self.xy(*p)}D01*")
+            self.body.append(f"{self.xy(*p)}D01*")
         self.body.append("G37*")
 
     def attrs(self, *names):
@@ -768,6 +770,25 @@ def stacked_board(side: str) -> dict:
             "zone": ("In1.Cu", "GND", [(102.0, 86.0), (158.0, 86.0), (158.0, 92.0), (102.0, 92.0)])}
 
 
+def planes_board(side: str) -> dict:
+    whole = [(101.0, 71.0), (159.0, 71.0), (159.0, 109.0), (101.0, 109.0)]
+    # open on top at the left, where /RUN begins; a hole in the plane as KiCad stores it, with a cut there and back
+    top = [(116.0, 71.0), (159.0, 71.0), (159.0, 80.0), (152.0, 80.0), (152.0, 84.0), (156.0, 84.0), (156.0, 80.0), (152.0, 80.0), (159.0, 80.0), (159.0, 109.0), (116.0, 109.0)]
+    return {"side": side, "npth": [], "comps": [r0603("R1", 105.0, 90.0, "10k"), r0603("R10", 150.0, 100.0, "1k", side="bottom")],
+            "tracks": {"F.Cu": [([(105.8, 90.0), (112.0, 90.0)], "/RUN")],
+                       "In1.Cu": [],
+                       "In2.Cu": [([(112.0, 90.0), (128.0, 90.0), (140.0, 78.0)], "/RUN"), ([(118.0, 91.0), (128.4, 91.0), (140.0, 79.4)], "/NEXT"),
+                                  ([(120.0, 104.0), (140.0, 104.0)], "GND")],
+                       "B.Cu": [([(140.0, 78.0), (149.2, 100.0)], "/RUN"), ([(108.0, 100.0), (130.0, 100.0)], "GND")]},
+            "width": 0.15,
+            "vias": [(112.0, 90.0, "/RUN", "F.Cu", "B.Cu"), (140.0, 78.0, "/RUN", "F.Cu", "B.Cu"), (120.0, 104.0, "GND", "F.Cu", "B.Cu"), (130.0, 100.0, "GND", "F.Cu", "B.Cu")],
+            "zone": [("F.Cu", "GND", top), ("In1.Cu", "GND", whole), ("B.Cu", "+3V3", [(118.0, 72.0), (134.0, 72.0), (134.0, 98.0), (118.0, 98.0)])]}
+
+
+def zones_of(b: dict) -> list:
+    return b["zone"] if isinstance(b["zone"], list) else [b["zone"]]
+
+
 def stacked_copper(b: dict, layer: str) -> str:
     g = Gerber(layer.replace(".", "_"))
     for c in b["comps"]:
@@ -778,20 +799,28 @@ def stacked_copper(b: dict, layer: str) -> str:
                 g.flash("R", x, y, w, h)
     for pts, net in b["tracks"][layer]:
         g.attrs(f"N,{net}")
-        g.path(pts, 0.25)
+        g.path(pts, b.get("width", 0.25))
     for x, y, net, first, last in b["vias"]:
         if STACK.index(first) <= STACK.index(layer) <= STACK.index(last):
             g.attrs(f"N,{net}")
             g.via(x, y, 0.6)
-    if b["zone"][0] == layer:
-        g.attrs(f"N,{b['zone'][1]}")
-        g.region(b["zone"][2])
+    for on, net, pts in zones_of(b):
+        if on == layer:
+            g.attrs(f"N,{net}")
+            g.region(pts)
     return g.text()
 
 
-def stacked(out: Path) -> dict:
-    slug = "stacked"
-    both = {s: stacked_board(s) for s in ("base", "head")}
+def planes(out: Path) -> dict:
+    p = stacked(out, "planes", planes_board, {"/RUN": ["R1.2", "R10.1"], "/NEXT": [], "GND": [], "+3V3": []})
+    p["checks"] = {"erc": None, "drc": {"base_count": 0, "head_count": 0, "new": [], "fixed": [], "report": {"base": None, "head": None}}}
+    p["summary"]["drc"] = {"new": 0, "fixed": 0}
+    p["pcb"]["changes"] = []
+    return p
+
+
+def stacked(out: Path, slug: str = "stacked", board=stacked_board, nets=None) -> dict:
+    both = {s: board(s) for s in ("base", "head")}
     layers, find = [], {}
     kinds = {lid: (kind, side) for lid, kind, side, _ in LAYERS}
     spans = {}
@@ -815,7 +844,7 @@ def stacked(out: Path) -> dict:
         comps.append({"ref": c["ref"], "status": "unchanged", "what": [], "base": at, "head": at})
     for s, b in both.items():
         write_glb(out / "p" / slug / "3d" / f"{s}.glb", {**b, "comps": [c for c in b["comps"] if c["ref"] != "U9"]})
-        nets = {"/STEPS": ["R1.2", "R10.1"], "/THROUGH": [], "GND": []}
+        nets = nets or {"/STEPS": ["R1.2", "R10.1"], "/THROUGH": [], "GND": []}
         find[s] = f"p/{slug}/find/{s}.json"
         (out / find[s]).parent.mkdir(parents=True, exist_ok=True)
         (out / find[s]).write_text(json.dumps({"sheets": [], "parts": {}, "nets": {n: {"pins": p, "at": []} for n, p in nets.items()}}))
@@ -823,7 +852,7 @@ def stacked(out: Path) -> dict:
     z = {"B.Cu": [0.0, 0.035], "In2.Cu": [0.235, 0.2525], "In1.Cu": [1.3175, 1.335], "F.Cu": [1.535, 1.57]}
     drc = [{"severity": "error", "type": "track_dangling", "description": "Track has unconnected end", "items": [i], "pos_mm": p}
            for i, p in (("Track [/STEPS] on B.Cu, length 26.7 mm", [140.0, 92.5]), ("Track [/THROUGH] on In2.Cu, length 22 mm", [134.0, 96.0]))]
-    return {"slug": slug, "name": slug, "path": "boards/stacked", "status": "modified", "kind": "board",
+    return {"slug": slug, "name": slug, "path": f"boards/{slug}", "status": "modified", "kind": "board",
             "summary": {"sheets_changed": 0, "layers_changed": 1, "components": {"added": 0, "removed": 0, "moved": 0, "changed": 0}, "nets_changed": 0,
                         "erc": None, "drc": {"new": 2, "fixed": 0}},
             "schematic": None, "find": find,
@@ -874,7 +903,7 @@ def make(out: Path) -> dict:
         "base": {"sha": "1111111aaaaaaa2222222bbbbbbb3333333ccccc", "ref": "main", "short": "1111111"},
         "head": {"sha": "4444444ddddddd5555555eeeeeee6666666fffff", "ref": "feature/sensors", "short": "4444444"},
         "repo": {"url": "https://github.com/example/boards", "blob": "https://github.com/example/boards/blob/{sha}/{path}"},
-        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out), stacked(out)],
+        "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out), stacked(out), planes(out)],
         "fonts": {"faces": [{"face": "Poppins", "status": "missing", "files": ["head:boards/demo_board/demo_board.kicad_pcb"],
                              "substitute": "DejaVu Sans Bold"}],
                   "missing": ["Poppins"], "warning": "Font 'Poppins' is not available in CI; …", "errors": [], "checked": True,

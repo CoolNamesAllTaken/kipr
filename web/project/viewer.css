@@ -275,7 +275,7 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .legend { display: flex; gap: 6px 14px; font-size: 12px; margin-top: 6px; flex-wrap: wrap; }
 .legend:empty { display: none; }
 .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px; }
-.key.removed::before { background: rgb(225, 40, 40); } .key.added::before { background: rgb(30, 175, 70); } .key.common::before { background: rgba(128, 128, 128, .5); } .key.net-key::before { background: var(--key); } .key.no-model::before { border: 1px dashed currentColor; }
+.key.removed::before { background: rgb(225, 40, 40); } .key.added::before { background: rgb(30, 175, 70); } .key.common::before { background: rgba(128, 128, 128, .5); } .key.net-key::before { background: var(--key); } .key.net-key.dashed::before { background: repeating-linear-gradient(90deg, var(--key) 0 4px, transparent 4px 7px); width: 18px; height: 4px; vertical-align: 2px; } .key.no-model::before { border: 1px dashed currentColor; }
 
 /* change list */
 .change-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }

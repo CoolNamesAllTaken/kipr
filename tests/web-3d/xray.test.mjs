@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../../web/project/vendor/three/three.module.js';
-import { layerHeights, netHoles, netLayers, buildNetXray, prisms, capsule } from '../../web/project/pcba3d/xray.js';
+import { layerHeights, netHoles, netLayers, buildNetXray, buildNetLines, prisms, capsule } from '../../web/project/pcba3d/xray.js';
 
 const near = (a, b, tol = 1e-6) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 const CU = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'];
@@ -69,14 +69,36 @@ test('solids: every layer at its height, barrels over their true span', () => {
   const items = { 'F.Cu': [track(0, 0, 4, 0), via(4, 0)], 'In1.Cu': [via(4, 0), track(4, 0, 4, 5)] };
   const x = buildNetXray(Object.entries(items).map(([id, list]) => ({ id, color: '#ff0000', items: list })), heights,
     [{ x: 4, y: 0, x2: null, y2: null, r: 0.15, from: 'F.Cu', to: 'In1.Cu' }, { x: 3.8, y: 0, x2: 4.2, y2: 0, r: 0.15, from: 'In2.Cu', to: 'B.Cu' }]);
-  const of = (layer) => { const b = new THREE.Box3(); for (const m of x.solids.filter((s) => s.userData.layer === layer)) b.union(boxOf(m)); return b; };
+  const solids = x.group.children.filter((m) => m.renderOrder === 8);
+  const of = (layer) => { const b = new THREE.Box3(); for (const m of solids.filter((s) => s.userData.layer === layer)) b.union(boxOf(m)); return b; };
   near(of('F.Cu').min.z, 1.535, 1e-5); near(of('F.Cu').max.z, 1.57, 1e-5);
   near(of('In1.Cu').min.z, 1.3175, 1e-5);
   near(of('F.Cu').min.x, -0.1, 1e-5); near(of('F.Cu').max.x, 4.3, 1e-5); // the track's round end, the via's edge
-  const barrels = x.solids.filter((s) => s.userData.layer === null).map(boxOf);
+  const barrels = solids.filter((s) => s.userData.layer === null).map(boxOf);
   near(barrels[0].min.z, 1.3175, 1e-5); near(barrels[0].max.z, 1.57, 1e-5);
   near(barrels[1].min.z, 0, 1e-5); near(barrels[1].max.z, 0.2525, 1e-5); // a slot
   near(barrels[1].max.x - barrels[1].min.x, 0.7, 1e-5);
+  x.dispose();
+});
+
+test('order: nothing is drawn over the net itself, and its planes hide nothing', () => {
+  globalThis.document ??= { createElement: () => ({ getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), width: 0, height: 0 }) };
+  globalThis.Path2D ??= class { moveTo() {} lineTo() {} closePath() {} };
+  const zone = { kind: 'zone', pts: [0, 0, 9, 0, 9, 9, 0, 9], edges: [], box: [0, 0, 9, 9] };
+  const x = buildNetXray([{ id: 'F.Cu', color: '#ff0000', items: [zone] }, { id: 'In1.Cu', color: '#00ff00', items: [track(0, 0, 4, 0)], lines: [{ width: 0.2, pts: [0, 0, 4, 0] }] }], layerHeights(CU, STATED, 1.57), []);
+  const order = (layer) => x.group.children.filter((m) => m.userData.layer === layer).map((m) => m.renderOrder);
+  assert.ok(Math.max(...order('F.Cu')) < Math.min(...order('In1.Cu')), 'a plane in front is drawn before a trace behind it');
+  assert.equal(x.group.children.find((m) => m.userData.layer === 'F.Cu').material.depthWrite, false);
+  assert.equal(Math.max(...order('In1.Cu')), 9);
+  x.dispose();
+});
+
+test('lines on the board: full on their own side, dashed on the other one and where they run inside', () => {
+  const line = (id) => ({ id, lines: [{ width: 0.2, pts: [0, 0, 4, 0, 4, 3] }] });
+  const x = buildNetLines([line('F.Cu'), line('In1.Cu')], 1.6, { near: '#ffc21a', far: '#4db8ff' });
+  const of = (face) => x.group.children.filter((m) => m.userData.face === face).map((m) => [m.geometry.instanceCount, m.material.uniforms.color.value.getHexString()]).filter(([, c]) => c !== '0b0f14');
+  assert.deepEqual(of('top'), [[2, '4db8ff'], [2, 'ffc21a']]);
+  assert.deepEqual(of('bottom'), [[4, '4db8ff']]); // both of them, none is on that side
   x.dispose();
 });
 

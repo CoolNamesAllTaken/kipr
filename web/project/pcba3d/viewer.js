@@ -27,6 +27,8 @@ const MIN_FRAME_MM = 6;
 
 export const VIEWS = BOARDDD_VIEWS;
 
+const o3 = (v) => `${v.x.toFixed(2)},${v.y.toFixed(2)},${v.z.toFixed(2)};`;
+
 function ghost(color, opacity) {
   return new THREE.MeshStandardMaterial({
     color, transparent: true, opacity, depthWrite: false, roughness: 0.6, metalness: 0,
@@ -95,6 +97,8 @@ export class Pcba3dView {
       faint: ghost(0x9aa3ad, 0.14),   // every part while a net is selected: its copper is under them
     };
     this.glass = { base: null, head: null };   // [top, bottom, walls]: the board while one looks through it
+    this.lines = null;       // without X-ray: the net's tracks over each face, {base, head}: buildNetLines() each
+    this.layerZ = {};        // side -> layerHeights(): where its copper layers are
 
     this.pressed = null;
     // Hover: at most one pick per frame. Clicks: a press and release in place (not on the cube).
@@ -213,15 +217,28 @@ export class Pcba3dView {
   /** The selected net ({id, base, head}: draw functions per face), or null; parts are faint meanwhile. */
   setNet(net) {
     this.net = net || null;
-    if (!net) this._dropXray();
+    this._dropXray();
     this.applyMode();
   }
 
-  /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as before. */
-  setXray(xray) {
+  /** The net's tracks over the board's faces while it is not looked through ({base, head}: buildNetLines()); null: none. */
+  setLines(lines) {
+    this._dropXray();
+    this.lines = this.net && lines && (lines.base || lines.head) ? lines : null;
+    for (const k of ['base', 'head']) if (this.lines?.[k]) this.holders[k].add(this.lines[k].group);
+    this.applyMode();
+  }
+
+  /** See through the board to the net's copper on every layer ({base, head}: buildNetXray() or null); null: the board as
+   * before. `tracks`: {base, head}, buildTracks() of each side, kept by the caller. */
+  setXray(xray, tracks = {}) {
     this._dropXray();
     this.xray = this.net && xray && (xray.base || xray.head) ? xray : null;
-    for (const k of ['base', 'head']) if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+    this.tracks = this.xray ? tracks : {};
+    for (const k of ['base', 'head']) {
+      if (this.xray?.[k]) this.holders[k].add(this.xray[k].group);
+      if (this.tracks[k]) this.holders[k].add(this.tracks[k].group);
+    }
     this.applyMode();
   }
 
@@ -229,10 +246,14 @@ export class Pcba3dView {
     for (const k of ['base', 'head']) {
       const x = this.xray?.[k];
       if (x) { this.holders[k].remove(x.group); x.dispose(); }
+      if (this.tracks?.[k]) this.holders[k].remove(this.tracks[k].group);
+      if (this.lines?.[k]) { this.holders[k].remove(this.lines[k].group); this.lines[k].dispose(); }
       for (const m of this.glass[k] || []) m.dispose();   // their pictures are the board's own
       this.glass[k] = null;
     }
     this.xray = null;
+    this.lines = null;
+    this.tracks = {};
   }
 
   /** The see-through board of a side: its faces and walls, darkened, behind the net's copper. It covers itself, so that
@@ -352,7 +373,11 @@ export class Pcba3dView {
       s.body.material = this.xray ? this._glass(k, [top, bottom, s.materials.walls]) : [top, bottom, s.materials.walls];
     }
     // over each other: head's copper, base's where head has none of the net
-    for (const k of ['base', 'head']) if (this.xray?.[k]) this.xray[k].group.visible = !(overlaid && k === 'base' && this.xray.head);
+    for (const k of ['base', 'head']) {
+      const covered = overlaid && k === 'base' && (this.xray?.head || this.lines?.head);
+      for (const x of [this.xray?.[k], this.lines?.[k], this.tracks?.[k]]) if (x) x.group.visible = !covered;
+      if (this.lines?.[k] && !(this.usingFabBoard && this.show.board)) this.lines[k].group.visible = false;
+    }
     if (g?.ghost) g.ghost.visible = overlaid;
     this._reportPaint();   // a side that was hidden meanwhile is no longer waited for
   }
@@ -582,20 +607,17 @@ export class Pcba3dView {
     this.pressed = null;
     if (!press || press.id !== e.pointerId) return;
     if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > CLICK_SLOP_PX) return;
-    this.onPick(this.pickClient(e.clientX, e.clientY));
+    const hit = this.pickClient(e.clientX, e.clientY);
+    this.onPick(hit && { ...hit, clientX: e.clientX, clientY: e.clientY });
   }
 
   /**
    * What is in front under a client point (only what that pane shows): a component {ref, side, distance}, a
-   * point of the board {ref: null, side, face: 'top' | 'bottom', x, y} (mm, y up), or null. While a net is
-   * selected the faint parts don't count, and in its X-ray its own copper comes first: {own: true, layer}.
+   * point of the board {ref: null, side, face: 'top' | 'bottom', x, y, layers, slack} (mm, y up), or null. While a net
+   * is selected the faint parts don't count. `layers`: where the line of sight goes through each copper layer, the
+   * nearest first, [{id, x, y}]; `slack`: mm beside it that are still the pointer's (3 px); `camera`: names the view.
    */
   pickClient(clientX, clientY) {
-    if (this.xray) {
-      const solids = new Set(this.shown.flatMap((k) => (this.xray[k]?.group.visible ? this.xray[k].solids : [])));
-      const own = this.viewer.pick(clientX, clientY, { filter: (o) => solids.has(o) });
-      if (own) return { ref: null, own: true, layer: own.object.userData.layer };
-    }
     const meshes = new Set();
     if (!this.net) for (const side of Object.values(this.sides)) for (const m of side?.meshes || []) meshes.add(m);
     const boards = new Set();
@@ -611,7 +633,17 @@ export class Pcba3dView {
     if (meshes.has(hit.object)) return { ref: hit.object.userData.ref, side, distance };
     const [x, y, z] = hit.point;
     const [lo, hi] = this._boardZ(side || 'head');
-    return { ref: null, side, distance, face: z > (lo + hi) / 2 ? 'top' : 'bottom', x, y };
+    const slack = (6 * distance * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, this.canvas.clientHeight);
+    return { ref: null, side, distance, face: z > (lo + hi) / 2 ? 'top' : 'bottom', x, y, layers: this._sight(hit.point, side), slack, camera: o3(this.camera.position) + o3(this.controls.target) };
+  }
+
+  /** The points where the line of sight through a point of the board crosses the side's copper layers, nearest first. */
+  _sight([x, y, z], side) {
+    const o = this.camera.position;
+    const [dx, dy, dz] = [x - o.x, y - o.y, z - o.z];
+    if (Math.abs(dz) < 1e-6) return [];
+    const at = [...(this.layerZ[side || 'head']?.z || [])].map(([id, [a, b]]) => { const t = ((a + b) / 2 - o.z) / dz; return { id, x: o.x + t * dx, y: o.y + t * dy, t }; });
+    return at.sort((a, b) => a.t - b.t).map(({ id, x: px, y: py }) => ({ id, x: px, y: py }));
   }
 
   /** Component under a canvas point (CSS px from the canvas' top left): {ref, side} or null. */
@@ -623,7 +655,7 @@ export class Pcba3dView {
   _hover(e) {
     if (e.buttons || this.viewer.cubeAt(e.clientX, e.clientY)) { this._setHovered(null); return; }
     const hit = this.pickClient(e.clientX, e.clientY);
-    this._setHovered(hit?.ref || hit?.own ? hit : null, e);
+    this._setHovered(hit?.ref || (hit && this.net) ? hit : null, e);
   }
 
   _setHovered(hit, e) {
