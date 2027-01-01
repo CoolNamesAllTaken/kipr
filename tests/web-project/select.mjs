@@ -489,6 +489,22 @@ await part('list', async () => {
   await page.locator('.changes-tools input[type=checkbox]').uncheck();
   await row('R1').locator('input').uncheck();
 
+  // another address while the view is still writing its own (the zoom, once it has settled): the new one wins
+  await open(`${P}/layout?view=real&side=top`);
+  for (const wait of [0, 120, 190, 210]) {
+    await row('U1').locator('.change').click();
+    await page.evaluate((ms) => new Promise((done) => { setTimeout(() => {
+      location.hash = '#/p/stacked/layout?view=real&side=top'; // hashchange comes later
+      document.querySelector('.stage-wrap').dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+      const until = performance.now() + 260; while (performance.now() < until); // the old view's timer is due first
+      done();
+    }, ms); }), wait);
+    await settle(page);
+    check(/#\/p\/stacked\//.test(page.url()), `an address opened ${wait} ms after a click is not written over: ${page.url()}`);
+    await page.evaluate((h) => { location.hash = h; }, `${P}/layout?view=real&side=top`);
+    await settle(page);
+  }
+
   // what is copied opens for a colleague: here the page's address would not
   await open(`${P}/layout?view=real&side=top`);
   await row('U1').locator('.change').click();

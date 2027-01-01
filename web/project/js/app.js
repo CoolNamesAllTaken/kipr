@@ -27,8 +27,9 @@ const VIEWS = { schematic: createSchematicView, layout: createLayoutView, pcba3d
 // tabRoutes: the last route of each project tab ("slug|tab" -> {item, params}), so tab, project and
 // sidebar links come back to the layer / sheet, compare mode and zoom that were on show (viewstate.js)
 // movedTo: the change, part or net each tab last brought into view, so a tab opened later goes to a newer one
+// address: the hash that is on show; location.hash is ahead of it while another one is being opened
 // shell: what stays while the tabs of a project change: header, change list, selection bar, and its 3D view once loaded
-const state = { review: null, projects: [], filter: '', route: parseHash(''), project: null, view: null, viewKey: null, tabRoutes: new Map(), movedTo: new Map(), selectedIn: null, shell: null, reviewed: null, arrive: null };
+const state = { review: null, projects: [], filter: '', route: parseHash(''), project: null, view: null, viewKey: null, tabRoutes: new Map(), movedTo: new Map(), selectedIn: null, shell: null, reviewed: null, arrive: null, address: null };
 
 /** Link to a project tab: back to how it was left, else its default. */
 function tabHash(slug, tab) {
@@ -257,9 +258,12 @@ function setRoute(partial, replace = true) {
   rememberRoute(state.tabRoutes, next);
   const tab = document.querySelector('.tabs .tab[aria-selected="true"]');
   if (tab) tab.href = formatHash(next);
+  // another address was opened and route() has not seen it yet: a view that is about to go must not write over it
+  if (location.hash !== state.address) return;
   const h = formatHash(next);
   if (h === location.hash) return;
   if (replace) history.replaceState(null, '', h); else history.pushState(null, '', h);
+  state.address = location.hash;
 }
 
 /** The view that shows the first change, else the first there is. */
@@ -280,6 +284,7 @@ function route() {
     r.slug = state.projects[0].slug;
     history.replaceState(null, '', formatHash(r));
   }
+  state.address = location.hash;
   const p = r.slug ? state.projects.find((x) => x.slug === r.slug) : null;
   if (state.shell && state.shell.project !== p) closeProject();
   if (p && !state.shell) openProject(p);
