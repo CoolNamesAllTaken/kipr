@@ -454,7 +454,8 @@ schematic, and with `pins: []` when only tracks, vias or zones carry it. Buses a
           "sheet": "/",                 // ERC: sheet path as KiCad prints it; DRC: null
           "sheet_id": "root/power",     // ERC: the sheet it is on (see Schematic; below); omitted when it is not known
           "sheet_ids": ["…"],           // ERC: present when that sheet's file is used by several and the report doesn't say which: all of them
-          "was": "actual 0.1500 mm",    // present in `new` when base has the same one and it got worse: what base said that is different …
+          "was": "actual 0.1500 mm",    // present in `new` when base has one that is the same, or may be: what base said that is different …
+          "why": "worse",               // … why it is not existing: worse | changed | unsure (below; omitted in older reviews: worse) …
           "base": {"severity": "error", "description": "…", "pos_mm": [x, y]},   // … and all of it
           "side": "bottom",             // DRC: top | bottom; omitted for an inner layer, or something on both sides
           "layer": "B.Cu",              // DRC: canonical layer name, also when the board calls it "bottom_copper"; omitted when KiCad names none
@@ -473,15 +474,36 @@ could not be read), `compared` is false, `base_count` null, `new` and `fixed` ar
 (at most 500) and `summary.erc` / `summary.drc` is null. A base that has no schematic or board is compared: all is new.
 Reviews made before these keys have no `existing`; their number is `head_count` minus the new ones.
 
-A finding is the same in base and head when it has the same type and is about the same items: the same uuids, wherever
-they are now. Items that were drawn again have new uuids: then the same descriptions (track lengths and zone priorities
-aside) within 2 mm, or anywhere when every item is of a part whose reference each version has once. It is asked, too, whether
-the old item is really gone from the file and the new one wasn't in base. Anything less certain is not matched: one new finding, one fixed.
-A matched finding that is worse is in `new`, with `was`: a higher severity, an actual value further from its limit, or a
-description that can't be compared. `existing` has the ones that are as bad as before, or better.
+<a id="existing"></a>
+**The one rule for "existing"** (`kipr/project/existing.py`; ERC, DRC and the impedance rows all follow it there):
+
+> A finding of head is existing only when base certainly has the same one and head's is not worse: the same check, at the same place
+> in the sheet hierarchy, about the same items, with no higher severity, and with an actual value that is no further beyond its limit,
+> measured from base's limit, from head's, and each from its own. Whatever is not certain is new, and says what base has instead.
+
+A new finding with something like it in base has `was` (what base said that is different), `base` and `why`:
+
+| `why` | |
+|---|---|
+| `worse` | the same one, with a higher severity or a figure further beyond the limit (also when only the limit got stricter) |
+| `changed` | about the same items, but its text says something else that can't be compared: another rule, another pair of nets |
+| `unsure` | it can't be told whether it is the same one |
+| `net` | impedance only: a net is out of tolerance that base does not have in this class on this layer |
+
+- **The same items** have the same uuids, wherever they are and whatever they are called now. Items that were drawn again have new uuids: they
+  are the same when they say the same in the same spot (all items, in any order), or are of parts that each version has once, of the same kind; and only if
+  the old uuids are gone from head's file and the new ones are not in base's. Else it is one new and one fixed finding.
+- **Names**: a text that differs only by the name of a net with the same pads, or of the same footprint or symbol, says the same.
+- **The same place**: every copy of a file that several sheets use has the same uuids. The sheet is the one KiCad names, or the one on which the symbol has
+  that reference. When neither tells, findings are the same only if nothing of the circuit changed (which pins are connected, the sheets' pins); else `unsure`.
+- **One of many**: for a missing connection KiCad names any pad or track of the net, and for a distance from the edge any line of the outline, another one on each
+  run. These are compared by their number, and only if nothing of the net's copper (and of the outline) changed, apart from being moved as a whole; else `unsure`.
+- A narrow neck of a zone has no position of its own: with another figure it is `unsure`, also when it is wider.
+
+`existing` has `base_pos_mm` when base has the finding elsewhere, for example at another spot of the same long track; the viewer says so from 2 mm on.
 
 KiCad 10.0 lists nearly every ERC finding under `"sheet": "/"`, whatever sheet it is on. `sheet_id` comes from the item's uuid, which is
-in the file of its sheet.
+in the file of its sheet, and, when several sheets use the file, from the symbol's reference.
 
 KiCad 10.0.x writes ERC positions in its JSON 100x too small; when every position fits in 1/50
 of the page but x100 still lands on it, they are scaled and `pos_scale_fixed` is set. ERC/DRC run
@@ -646,7 +668,8 @@ Inputs, per side, from the committed files:
  "base": ImpedanceSide | null, "head": ImpedanceSide | null,
  "delta_pct": -1.2,                  // Z head vs base, %
  "shift_pct": -7.7,                  // what the stackup change alone did: Z on head's stackup at base's geometry vs base Z (null below 0.5 %)
- "flags": ["new_violation"],         // new_violation | violation (also on base) | worse_violation (also on base, and another net, more of a net or a larger deviation now) | unsorted_violation (base has no result to compare with) | no_result (base has one, or the tracks are new, and head has none) | fixed | stackup_shift | width_change (width or gap) | target_change
+ "flags": ["new_violation"],         // new_violation | violation (also on base) | worse_violation (also on base, and not certainly as bad as there: see "why") | unsorted_violation (base has no result to compare with) | no_result (base has one, or the tracks are new, and head has none; beside a violation: for a part of the tracks) | fixed | stackup_shift | width_change (width or gap) | target_change
+ "why": null,                        // of a worse_violation: worse (a net is further out, or more of it) | unsure (base has no result for a part of it) | net (see "existing" above)
  "severity": "bad"}                  // bad: new or worse violation; warn: violation, unsorted violation, no result, stackup shift, width/target change, validity flags or an error; ok
 ```
 

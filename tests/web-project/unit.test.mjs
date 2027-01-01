@@ -396,6 +396,21 @@ test('findings: a worse one is new, with what base said; a result that head lost
   assert.equal(impedanceState({ flags: [], base: { within: true }, head: { within: null } }), 'noresult');
 });
 
+test('findings: why one is not called existing, and where base has an existing one', () => {
+  const z = (flags, why, head = {}) => ({ flags, why, class: 'A', layer: 'F.Cu', base: { within: false, Z: 61.3, length_out_mm: 10 }, head: { within: false, Z: 61.3, nets_out: [], ...head } });
+  const p = PROJ({
+    drc: {
+      compared: true, head_count: 5, fixed: [], new: ['worse', 'changed', 'unsure', undefined].map((why) => V({ was: 'x', why })).concat(V({ why: 'constructor', was: 'x' })),
+      existing: [V({ pos_mm: [1, 2], base_pos_mm: [1, 42] }), V({ pos_mm: [1, 2], base_pos_mm: [1, 2.5] }), V({ base_pos_mm: 'x' })],
+    },
+    impedance: { rows: [z(['worse_violation'], 'net'), z(['violation', 'no_result'], null, { segments: [{}, { error: 'too thin' }] }), z(['worse_violation', 'no_result'], 'worse')] },
+  });
+  const { list } = findingsOf(p);
+  assert.deepEqual(list.filter((f) => f.state === 'new').map((f) => f.why), ['worse', 'changed', 'unsure', 'worse', 'worse', 'net', 'worse']);
+  assert.deepEqual(list.filter((f) => f.state === 'existing').map((f) => f.away), [40, 0.5, 0]);
+  assert.deepEqual(list.filter((f) => f.state === 'noresult').map((f) => f.text), ['on F.Cu: no result in head for a part of it (too thin)']);
+});
+
 test('findings: impedance and grid are only new when base was looked at', () => {
   const out = { within: false };
   assert.equal(impedanceState({ flags: ['new_violation'], head: out, base: null }), 'new');

@@ -4,11 +4,12 @@ The boards are tiny hand-written KiCad 10 files (a 4-layer stackup, a 50 Ω clas
 end-to-end run on the kipr-fixtures demo boards is in test_integration_fixtures.py.
 """
 import json
+import random
 
 import pytest
 
+from kipr.project import existing, report
 from kipr.project import impedance as im
-from kipr.project import report
 from kipr.project.ci import make_comment
 from kipr.project.ci.common import impedance_lines, impedance_rows, impedance_state, load_review
 
@@ -321,13 +322,103 @@ def test_further_out_of_tolerance_is_not_an_old_finding(tmp_path, fresh):
         doc = review_doc()
         doc["projects"][0]["checks"] = {"impedance": z}
         body = make_comment.build_comment(load_review(write(tmp_path, doc)))
-        assert "**impedance newly or further out of tolerance on 1 layer**" in body and f"(worse, in base {r['base']['Z']:.1f} Ω" in body, name
+        said, how = ("another net", "newly") if name.startswith("another net") else ("worse", "newly or further")
+        assert f"**impedance {how} out of tolerance on 1 layer**" in body and f"({said}, in base {r['base']['Z']:.1f} Ω" in body, name
         old = {**r, "flags": ["violation"], "base": {k: v for k, v in r["base"].items() if k != "nets_out"},
                "head": {k: v for k, v in r["head"].items() if k != "nets_out"}}
         assert impedance_state(old) == "new", name  # an older review: its figures say it
     for b, h in (({"extra": neck}, {"extra": neck}), ({"w_rf": 0.10}, {"w_rf": 0.24})):
         _, r = row(b, h)
         assert "violation" in r["flags"] and impedance_state(r) == "existing"
+
+
+def test_a_net_that_was_only_renamed(tmp_path, fresh):
+    """The same pads, by uuid: the same net, and nothing new. Without them it may be another net, and the comment says that."""
+    pro = json.loads(json.dumps(PRO))
+    pro["net_settings"]["netclass_patterns"] += [{"netclass": "SE_50_MS", "pattern": "/OLD"}, {"netclass": "SE_50_MS", "pattern": "/NEW"}]
+
+    def row(pads):
+        text = [seg(10, 14, 40, 14, 0.1, "F.Cu", net) + (pad(10, 14, net).replace(f"p-{net}", "p-same") if pads else "") for net in ("/OLD", "/NEW")]
+        z = im.check({"base": side(fresh(), "b", pro=pro, extra=text[0]), "head": side(fresh(), "h", pro=pro, extra=text[1])}, solver="closedform")
+        return rows(z)[("SE_50_MS", "F.Cu")]
+    r = row(True)
+    assert r["flags"] == ["violation"] and r["why"] is None and impedance_state(r) == "existing"
+    r = row(False)
+    assert r["flags"] == ["worse_violation"] and r["why"] == "net" and "(another net, in base 85." in impedance_lines([r], "x")[0]
+
+
+def test_a_result_that_head_lost_in_part_is_said(tmp_path, fresh, monkeypatch):
+    """Two widths out of tolerance; head's solver can't do one of them. What is left is as bad as before, the rest isn't known."""
+    both = seg(10, 14, 20, 14, 0.2, "F.Cu", "/RF") + seg(10, 16, 40, 16, 0.1, "F.Cu", "/RF")
+    sides = {"base": side(fresh(), "b", extra=both), "head": side(fresh(), "h", extra=both)}
+    real, seen = im.side_rows, []
+
+    def fails(board, text, evaluate):
+        seen.append(1)
+
+        def ev(stackup, layer, opts):
+            if len(seen) == 2 and opts["width"] == 0.1:
+                raise ValueError("outside the solver's range")
+            return evaluate(stackup, layer, opts)
+        ev.solver = evaluate.solver
+        return real(board, text, ev)
+    monkeypatch.setattr(im, "side_rows", fails)
+    r = rows(im.check(sides, solver="closedform"))[("SE_50_MS", "F.Cu")]
+    assert r["base"]["length_out_mm"] == 40 and r["head"]["length_out_mm"] == 10 and {"violation", "no_result"} <= set(r["flags"])
+    assert impedance_state(r) == "noresult" and "no result in head for a part of it (outside the solver&#39;s range)" in impedance_lines([r], "x")[0].replace("'", "&#39;")
+    assert not any(k[0] == "_" for s in ("base", "head") for k in r[s])
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_random_impedance_rows_hide_nothing(seed):
+    """Lengths, values, targets, tolerances, names and lost results vary at once. `worst` is the truth, counted another way."""
+    def out(runs, t):
+        return [(mm, z) for mm, z in runs if z is not None and abs(z - t["target"]) > t["target"] * t["tolerance_pct"] / 100]
+    hidden = old = 0
+    for n in range(1500):
+        r = random.Random(10_000 * seed + n)
+        tb = {"target": 50, "tolerance_pct": 10}
+        th = {"target": r.choice((50, 50, 45, 55)), "tolerance_pct": r.choice((10, 10, 15, 5))}
+        base = {f"N{i}": [(r.choice((5, 10, 20)), r.choice((38, 44, 50, 56, 62, 70, None))) for _ in range(r.randint(1, 3))] for i in range(r.randint(1, 3))}
+        head, names, new = {}, {}, False
+        for net, runs in base.items():
+            runs, x = list(runs), r.random()
+            if x < .1:
+                continue  # gone
+            k = r.randrange(len(runs))
+            if x < .3 and runs[k][1]:
+                runs[k] = (runs[k][0], runs[k][1] + r.choice((-6, -3, 3, 6)))
+            elif x < .4:
+                runs[k] = (runs[k][0] + r.choice((-2, 2)), runs[k][1])
+            elif x < .5:
+                runs[k] = (runs[k][0], None)
+            name = net
+            if r.random() < .3:
+                name = names[net] = net + "x"
+            head[name] = runs
+            b, h = base[net], runs
+            for t_h, t_b in ((tb, tb), (th, th), (th, tb)):
+                ob, oh = out(b, t_b), out(h, t_h)
+                for sign in (1, -1):
+                    far = lambda rows, t: max([0, *(sign * (z - t["target"]) / t["target"] for _mm, z in rows)])  # noqa: B023, E731
+                    new |= bool(out(h, th)) and far(oh, t_h) > far(ob, t_b) + .001
+                new |= bool(out(h, th)) and sum(mm for mm, _z in oh) > sum(mm for mm, _z in ob)
+            new |= sum(mm for mm, z in h if z is None) > sum(mm for mm, z in b if z is None)  # a result that is lost
+        if r.random() < .2:
+            head["other"] = [(5, 70)]
+            new = True
+        row = lambda nets, t: None if not nets else {"_nets": nets, "within": None if all(z is None for runs in nets.values() for _mm, z in runs)  # noqa: E731
+                                                     else not any(out(runs, t) for runs in nets.values())}
+        b, h = row(base, tb), row(head, th)
+        flags, why = existing.impedance_change(b, h, tb, th, True, lambda: names)
+        state = impedance_state({"flags": flags, "why": why, "base": b, "head": h and {**h, "nets_out": []}})
+        if new:
+            assert state in ("new", "unknown", "noresult"), (seed, n, base, head, flags)
+            hidden += 1
+        elif h and h["within"] is False and b["within"] is False:
+            assert state == "existing" and why is None, (seed, n, base, head, flags)
+            old += 1
+    assert hidden > 300 and old > 100
 
 
 def test_a_result_that_head_lost_is_said(tmp_path, fresh):

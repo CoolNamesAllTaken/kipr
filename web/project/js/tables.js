@@ -232,7 +232,7 @@ const num = (v) => typeof v === 'number' && Number.isFinite(v);
 // parameters, notes) in tooltips.
 const IMP_FLAG = {
   new_violation: ['▲', 'newly out of tolerance', 'bad'],
-  worse_violation: ['▲', 'further out of tolerance than on base', 'bad'],
+  worse_violation: ['▲', 'out of tolerance, and not certainly as on base: see the finding', 'bad'],
   no_result: ['?', 'a result on base, none on head', 'warn'],
   violation: ['⚠', 'out of tolerance (also on base)', 'warn'],
   unsorted_violation: ['⚠', 'out of tolerance (base has no result to compare with)', 'warn'],

@@ -70,7 +70,12 @@ function ercWhere(project, v, state, version, onBase) {
 
 const fx = (v, d = 1) => (num(v) ? v.toFixed(d) : '?');
 
-/** Whether a row that was out of tolerance in base is further out: said by the backend, in an older review by the figures. */
+// what a new finding says before the one that base has: its `why` (kipr/project/existing.py), none in an older review
+const WHY = { worse: 'Worse, in base', changed: 'Changed, in base', unsure: 'May not be new, in base', net: 'Another net, in base' };
+const whyOf = (x) => (Object.hasOwn(WHY, str(x.why)) ? x.why : 'worse');
+const AWAY = 2; // mm: an existing finding farther than that from where base has it says so
+
+/** Whether a row out of tolerance in both versions is not certainly as bad as before: said by the backend, in an older review by the figures. */
 export function impedanceWorse(r) {
   if (arr(r.flags).includes('worse_violation')) return true;
   const b = obj(r.base); const h = obj(r.head);
@@ -86,10 +91,10 @@ export function impedanceWorse(r) {
 export function impedanceState(r) {
   const flags = arr(r.flags);
   const b = obj(r.base); const h = obj(r.head);
-  if (flags.includes('no_result') || (typeof b?.within === 'boolean' && h && typeof h.within !== 'boolean')) return 'noresult';
+  if (impedanceWorse(r)) return 'new';
+  if ((flags.includes('no_result') && !flags.includes('new_violation')) || (typeof b?.within === 'boolean' && h && typeof h.within !== 'boolean')) return 'noresult';
   if (str(h?.error) && typeof h.within !== 'boolean') return 'existing'; // no result in base either
   if (h?.within === false) {
-    if (impedanceWorse(r)) return 'new';
     if (flags.includes('violation')) return 'existing';
     // base has this class on this layer, but no result for it: older reviews called that new
     if (flags.includes('new_violation') && !(obj(r.base) && typeof r.base.within !== 'boolean')) return 'new';
@@ -103,10 +108,11 @@ export const gridState = (g, f) => (g.compared === false || f.change === 'unknow
 
 /**
  * All findings of a project: [{state: 'new' | 'noresult' | 'unknown' | 'existing' | 'fixed', check, severity, type, text, items, fonts,
- * was: what base said of one that got worse (it is among the new ones), where: {href, label, text} | null, nets, layer}], and what is not known: missing (checks without a result),
+ * was: what base has instead of a new one, why: 'worse' | 'changed' | 'unsure' | 'net', away: mm between an existing one and where base has it, where: {href, label, text} | null, nets, layer}], and what is not known: missing (checks without a result),
  * noBase (checks whose base has none), unlisted ({check: n} existing ones an older or a long review does not list).
  */
 export function findingsOf(project, version = 'both') {
+  const apart = (a, b) => { const [p, q] = [point(a), point(b)]; return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) : 0; };
   const checks = obj(project.checks) || {};
   const out = []; const missing = []; const noBase = []; const unlisted = {}; const checked = [];
   const onBase = version === 'base';
@@ -121,7 +127,7 @@ export function findingsOf(project, version = 'both') {
         const v = old ? { ...r, severity: old.severity, description: old.description, base_pos_mm: old.pos_mm } : r;
         out.push({
           state, check: name, severity: str(v.severity), type: str(v.type), text: str(v.description), items: arr(v.items).filter((x) => typeof x === 'string'),
-          was: old ? '' : str(v.was), inBase: !!obj(r.base),
+          was: old ? '' : str(v.was), why: whyOf(v), inBase: !!obj(r.base), away: state === 'existing' && !onBase ? apart(v.pos_mm, v.base_pos_mm) : 0,
           fonts: arr(v.font_dependent).filter((x) => typeof x === 'string'), nets: [], where: (kind === 'drc' ? drcWhere : ercWhere)(project, v, state, version, onBase),
         });
       }
@@ -151,19 +157,20 @@ export function findingsOf(project, version = 'both') {
     for (const r of arr(z.rows).filter(obj)) {
       const state = impedanceState(r);
       if (!state) continue;
+      const some = state === 'noresult' && typeof obj(r.head)?.within === 'boolean'; // only some of its tracks have no result
       const none = state === 'noresult' || typeof obj(r.head)?.within !== 'boolean';
       const d = obj(state === 'fixed' || onBase || !obj(r.head) ? r.base : r.head) || {};
       const t = obj(r.target) || {};
       const out1 = (x) => (num(x.length_out_mm) && x.length_out_mm ? `, ${fx(x.length_out_mm)} mm out of tolerance` : '');
       const b = obj(r.base) || {};
-      const why = str(obj(r.head)?.error) || (obj(r.head) ? 'no controlled length' : 'the class has no target or tracks in head');
+      const why = str(obj(r.head)?.error) || (some && str(arr(r.head.segments).find((s) => str(obj(s)?.error))?.error)) || (obj(r.head) ? 'no controlled length' : 'the class has no target or tracks in head');
       const part = !none && num(d.length_out_mm) && num(d.length_mm) && d.length_out_mm < d.length_mm ? [`${fx(d.length_out_mm)} of ${fx(d.length_mm)} mm out of tolerance`] : [];
       out.push({
         state, check: 'Impedance', severity: state === 'new' ? 'error' : 'warning', type: str(r.class),
-        text: none && state !== 'fixed' && !onBase ? `on ${str(r.layer)}: no result in head (${why})` : `on ${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
+        text: none && state !== 'fixed' && !onBase ? `on ${str(r.layer)}: no result in head${some ? ' for a part of it' : ''} (${why})` : `on ${str(r.layer)}: ${fx(d.Z)} Ω, target ${fx(t.target, 0)} Ω ±${fx(t.tolerance_pct, 0)} %`,
         inBase: state === 'new' && impedanceWorse(r),
         was: onBase ? '' : (state === 'new' && impedanceWorse(r)) || (state === 'noresult' && num(b.Z)) ? `${fx(b.Z)} Ω${out1(b)}` : '',
-        items: part, fonts: [], nets: (arr(d.nets_out).length ? arr(d.nets_out).map((o) => obj(o)?.net) : arr(d.nets)).filter((x) => typeof x === 'string'), layer: str(r.layer), where: null,
+        why: whyOf(r), items: part, fonts: [], nets: (arr(d.nets_out).length ? arr(d.nets_out).map((o) => obj(o)?.net) : arr(d.nets)).filter((x) => typeof x === 'string'), layer: str(r.layer), where: null,
       });
     }
   }
@@ -226,7 +233,7 @@ export function createChecksView(project, container, ctx) {
         { title: 'Check', get: (f) => f.check, sort: (f) => f.check },
         ...(state ? [{ title: 'State', get: (f) => badge('status', f.state), sort: (f) => f.state }] : []),
         { title: 'Severity', get: (f) => badge('sev', f.severity), sort: (f) => SEV_ORDER[f.severity] ?? 9 },
-        { title: 'Finding', get: (f) => [f.check === 'Impedance' ? [el('code', {}, f.type), ' ', f.text] : [f.text, f.type ? [' ', el('code', { class: 'muted small' }, f.type)] : null], fontBadge(f), f.was ? el('div', { class: 'was' }, f.state === 'noresult' ? `In base: ${f.was}` : `Worse, in base: ${f.was}`) : null,
+        { title: 'Finding', get: (f) => [f.check === 'Impedance' ? [el('code', {}, f.type), ' ', f.text] : [f.text, f.type ? [' ', el('code', { class: 'muted small' }, f.type)] : null], fontBadge(f), f.was ? el('div', { class: 'was' }, f.state === 'noresult' ? `In base: ${f.was}` : `${WHY[f.why]}: ${f.was}`) : null, f.away > AWAY ? el('div', { class: 'muted small' }, `Elsewhere in base, ${fx(f.away)} mm from here`) : null,
           f.items.length ? el('ul', { class: 'items' }, f.items.map((i) => el('li', {}, i))) : null], sort: (f) => `${f.type} ${f.text}` },
         { title: 'Where', get: where, sort: (f) => f.where?.text || f.layer || '' },
       ],
@@ -261,7 +268,7 @@ export function createChecksView(project, container, ctx) {
     const fresh = all.list.filter((f) => f.state === 'new');
     const sure = all.checked.filter((c) => !all.noBase.some((b) => b.toLowerCase() === c.toLowerCase()));
     const lost = all.list.filter((f) => f.state === 'noresult').length;
-    const worse = fresh.some((f) => f.was) ? 'new or worse' : 'new';
+    const worse = fresh.some((f) => f.was && f.why === 'worse') ? 'new or worse' : 'new';
     if (fresh.length) head.append(el('h3', { class: 'bad' }, many(fresh.length, `${worse} finding`), ' ', el('span', { class: 'muted' }, perCheck(fresh))));
     else if (sure.length) head.append(el('h3', { class: lost ? null : 'good' }, `${lost ? '' : '✓ '}No new findings `, el('span', { class: 'muted' }, `${list(sure)} checked`)));
     else head.append(el('h3', {}, all.checked.length ? 'Which findings are new is not known' : 'No check results'));
