@@ -6,7 +6,7 @@
 // three layers in turn and stepping with [ / ] change only the selected layer: the compare mode, the
 // slider, the zoom region (px/mm and transform), the Boxes toggle and the ticked layers stay, the URL
 // names the new layer with the same mode / sw / z, and the panes show that layer (their pixels change
-// per layer; base and head both drawn). Top / Bottom / Layers clear the selection (the board view, no
+// per layer; base and head both drawn). Real clears the selection (the board view, no
 // layer in the URL) and a layer click selects one again. In diff a doc layer (Dwgs.User) reframes the
 // world but keeps the region on show. Back / forward return to the previous layer with that state, a
 // reload restores it, and a tab switch comes back to it. Schematic: the same for sheets (all A4 in the
@@ -133,7 +133,7 @@ async function layout() {
   await stable();
   let s0 = await snapshot();
   check(s0.mode === 'swipe' && s0.slider === 0.3 && s0.sw === '0.3' && s0.z && s0.boxes === 'false', `layout setup: ${JSON.stringify(s0)}`);
-  check(s0.view === null, `layout setup: a layer is selected but the board view ${s0.view} is still marked`);
+  check(s0.view === 'layers', `layout setup: a layer is selected, the view is ${s0.view}`);
   let px = await pixels();
   for (const id of ['B.Cu', 'F.SilkS', 'Edge.Cuts']) {
     await clickLayer(id);
@@ -157,18 +157,20 @@ async function layout() {
     if (a.mode !== 'file') px = await redrawn(`layout swipe key ${key}`, px, order[at]); // drills have no SVG
   }
 
-  // Top clears the selection: the realistic face, no layer in the URL, mode / slider / zoom kept; a
+  // Real clears the selection: the realistic face, no layer in the URL, mode / slider / zoom kept; a
   // layer click selects one again
-  await page.locator('.seg[aria-label="Board view"] .seg-btn[data-mode="top"]').click();
+  await page.locator('.seg[aria-label="Board view"] .seg-btn[data-mode="real"]').click();
   await stable();
   let sb = await snapshot();
-  check(sb.view === 'top' && sb.item === '' && sb.selected === null, `layout Top: view ${sb.view}, URL item "${sb.item}", selected ${sb.selected}`);
-  check(sb.mode === s0.mode && sb.slider === s0.slider && sb.zoom === s0.zoom && sb.sw === s0.sw, `layout Top: mode / slider / zoom changed (${JSON.stringify(sb)})`);
-  check((await pixels()).h !== px.h, 'layout Top: still the single layer on show');
+  check(sb.view === 'real' && sb.item === '' && sb.selected === null, `layout Real: view ${sb.view}, URL item "${sb.item}", selected ${sb.selected}`);
+  check(sb.mode === s0.mode && sb.slider === s0.slider && sb.zoom === s0.zoom && sb.sw === s0.sw, `layout Real: mode / slider / zoom changed (${JSON.stringify(sb)})`);
+  check((await pixels()).h !== px.h, 'layout Real: still the single layer on show');
+  check(!await page.locator('.layer-panel').isVisible(), 'layout Real: the layer menu is still there');
+  await page.keyboard.press('v');
   await clickLayer('B.Cu');
   await stable();
   sb = await snapshot();
-  check(sb.view === null && sb.item === 'B.Cu' && sb.mode === 'swipe' && sb.zoom === s0.zoom, `layout re-select: ${JSON.stringify(sb)}`);
+  check(sb.view === 'layers' && sb.item === 'B.Cu' && sb.mode === 'swipe' && sb.zoom === s0.zoom, `layout re-select: ${JSON.stringify(sb)}`);
   px = await pixels();
 
   // side by side, zoomed elsewhere
@@ -293,7 +295,7 @@ async function schematic() {
 
 async function arrows() {
   // --- ↑ / ↓: up / down the layer list, stopping at the ends; the selection, render and URL follow -------
-  await page.goto(`${base}${P}/layout?view=top&mode=side`);
+  await page.goto(`${base}${P}/layout?view=layers&mode=side`);
   await stable();
   // window listeners run after the viewer's (document) one: did it prevent the default (scrolling)?
   const probe = () => page.evaluate(() => {
@@ -312,7 +314,7 @@ async function arrows() {
     await stable();
     const s = await snapshot();
     check(s.item === want && s.selected === want, `arrows ${tag}: URL item ${s.item}, selected ${s.selected}, expected ${want}`);
-    check(s.mode === 'side' && s.view === null, `arrows ${tag}: mode ${s.mode}, view ${s.view}`);
+    check(s.mode === 'side' && s.view === 'layers', `arrows ${tag}: mode ${s.mode}, view ${s.view}`);
     return s;
   };
   await press('ArrowDown', order[0], 'first ArrowDown (nothing selected: the top row)');

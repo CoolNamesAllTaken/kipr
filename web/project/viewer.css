@@ -165,12 +165,14 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
    columns take that height (contain: size: their content doesn't grow the row) and scroll on their own. */
 .diff-grid { display: grid; grid-template-columns: 210px minmax(0, 1fr) 280px; gap: 12px; align-items: stretch; }
 .diff-grid > .side-col, .diff-grid > .diff-changes { contain: size; overflow: auto; }
+.diff-grid.no-side { grid-template-columns: minmax(0, 1fr) 280px; } /* the layout's Real view: no layer menu */
 @media (max-width: 1200px) {
   .diff-grid { grid-template-columns: 190px minmax(0, 1fr); }
+  .diff-grid.no-side { grid-template-columns: minmax(0, 1fr); }
   .diff-grid > .diff-changes { grid-column: 1 / -1; contain: none; max-height: 50vh; }
 }
 @media (max-width: 760px) {
-  .diff-grid { grid-template-columns: minmax(0, 1fr); }
+  .diff-grid, .diff-grid.no-side { grid-template-columns: minmax(0, 1fr); }
   .diff-grid > .side-col { order: 2; contain: none; max-height: 40vh; }
   .diff-changes { order: 3; }
 }
@@ -187,6 +189,12 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .diff-main { min-width: 0; }
 .view-title { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 6px; }
 .toolbar { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.tool-group { display: flex; gap: 6px; }
+.show-bar { display: flex; gap: 4px 10px; align-items: center; }
+.check { display: inline-flex; gap: 4px; align-items: center; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.check input { margin: 0; }
+.check:has(input:disabled) { opacity: .5; cursor: default; }
+.check.loading-parts::after { content: "loading…"; font-size: 12px; color: var(--muted); }
 .toolbar-extra { display: flex; align-items: center; gap: 8px; }
 .slider { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .slider input { width: 140px; }
@@ -202,6 +210,13 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .view-note > .notice { position: absolute; top: 38px; /* below the pane labels */ left: 50%; transform: translateX(-50%); max-width: calc(100% - 24px); width: max-content;
   margin: 0; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); pointer-events: none; }
 @media (max-width: 760px) { .stage-wrap { height: 62vh; height: 62svh; } .stage-wrap.split .bd2-stage { flex-direction: column; } }
+/* where the pointer is, the zoom and the measured distance: over the stage, clear of the clicks */
+.stage-readouts { position: absolute; right: 10px; bottom: 8px; z-index: 3; display: flex; gap: 10px; max-width: calc(100% - 20px); padding: 1px 8px; border-radius: 10px; background: rgba(0, 0, 0, .6); pointer-events: none; }
+.stage-readouts .readout { color: #dfe4ea; }
+.stage-readouts .readout.measure { color: #00e5ff; }
+.stage-readouts .readout:empty { display: none; }
+.hover-tip { position: absolute; left: var(--x, 0); top: var(--y, 0); z-index: 6; padding: 2px 8px; border-radius: 5px; font-size: 12px; white-space: nowrap; background: rgba(12, 15, 20, .9); color: #fff; pointer-events: none; }
+.stage-wrap.over-item .bd2-pane:not(.bd2-grabbing):not(.bd2-measuring) { cursor: pointer; }
 .stage-busy { position: absolute; left: 10px; bottom: 8px; z-index: 3; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: rgba(0, 0, 0, .55); color: #fff; pointer-events: none; }
 
 /* boarddd/view2d's STAGE_CSS, verbatim (the CSP refuses the <style> it would inject; unit.test.mjs keeps it in sync) */
@@ -241,6 +256,8 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .stage-wrap.paper .bd2-overlay .focus-dim { fill: var(--paper); fill-opacity: .72; }
 .bd2-overlay .focus-box { fill: none; stroke: var(--hl); stroke-width: 3px; }
 .bd2-overlay .focus-name { fill: var(--hl); font: 700 14px system-ui, sans-serif; paint-order: stroke; stroke: #000; stroke-width: 4px; }
+.bd2-overlay .hover-box, .bd2-overlay .hover-area { fill: rgba(255, 255, 255, .22); stroke: #fff; stroke-width: 1.5px; }
+.bd2-overlay .hover-line { fill: none; stroke: #fff; stroke-opacity: .55; stroke-linecap: round; stroke-linejoin: round; vector-effect: none; } /* as wide as the track */
 .bd2-overlay .net-wire { fill: none; stroke: #ff8a00; stroke-opacity: .6; stroke-width: 7px; stroke-linecap: round; stroke-linejoin: round; }
 .bd2-overlay .net-pin { fill: #ff8a00; fill-opacity: .75; stroke: none; }
 .bd2-overlay .net-label { fill: #ff8a00; fill-opacity: .18; stroke: #ff8a00; stroke-opacity: .7; stroke-width: 1.5px; }
@@ -258,7 +275,7 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .legend { display: flex; gap: 6px 14px; font-size: 12px; margin-top: 6px; flex-wrap: wrap; }
 .legend:empty { display: none; }
 .key::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px; }
-.key.removed::before { background: rgb(225, 40, 40); } .key.added::before { background: rgb(30, 175, 70); } .key.common::before { background: rgba(128, 128, 128, .5); } .key.net-key::before { background: var(--key); }
+.key.removed::before { background: rgb(225, 40, 40); } .key.added::before { background: rgb(30, 175, 70); } .key.common::before { background: rgba(128, 128, 128, .5); } .key.net-key::before { background: var(--key); } .key.net-key.dashed::before { background: repeating-linear-gradient(90deg, var(--key) 0 4px, transparent 4px 7px); width: 18px; height: 4px; vertical-align: 2px; } .key.no-model::before { border: 1px dashed currentColor; }
 
 /* change list */
 .change-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
@@ -280,11 +297,15 @@ h1 { font-size: 20px; margin: 4px 0 12px; }
 .empty-li { padding: 6px 2px; }
 
 /* layer panel */
+.layer-head { display: flex; gap: 6px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.layer-head h3 { margin: 0; }
+.layer-head .seg-btn { font-size: 12px; padding: 2px 8px; }
 .presets { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
 .layer-list { list-style: none; margin: 0; padding: 0; }
 .layer-row { display: flex; align-items: center; gap: 5px; padding: 1px 2px; border-radius: 4px; }
 .layer-row.focus { background: var(--accent-soft); }
 .layer-name { flex: 1; min-width: 0; text-align: left; font: inherit; font-size: 12.5px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.layer-name:has(wbr) { white-space: normal; line-height: 1.2; } /* F.Cu-In1.Cu: in two lines rather than cut off */
 .layer-name:hover { text-decoration: underline; }
 .swatch { width: 10px; height: 10px; border-radius: 2px; background: #888; display: inline-block; flex: none; }
 

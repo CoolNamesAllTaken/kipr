@@ -177,9 +177,19 @@ for (const p of review.projects || []) {
     await visit('layout', `${h}/layout?view=top&mode=side`);
     for (const v of await segments('Board view')) {
       await single.locator(`.seg[aria-label="Board view"] .seg-btn[data-mode="${v}"]`).click();
-      await settle(single);
-      check(await single.locator(`.seg[aria-label="Board view"] .seg-btn[data-mode="${v}"]`).getAttribute('aria-selected') === 'true', `${p.slug} layout: view ${v}`);
-      await shot(`${p.slug}-layout-view-${v}`);
+      for (const s of [...await segments('Board side')].reverse()) for (const look of v === 'layers' ? await segments('Layer look') : [null]) {
+        const want = [['Board view', v], ['Board side', s], ...(look ? [['Layer look', look]] : [])];
+        for (const [label, m] of want) await single.locator(`.seg[aria-label="${label}"] .seg-btn[data-mode="${m}"]`).click();
+        await settle(single);
+        for (const [label, m] of want) check(await single.locator(`.seg[aria-label="${label}"] .seg-btn[data-mode="${m}"]`).getAttribute('aria-selected') === 'true', `${p.slug} layout: ${label} ${m}`);
+        await shot(`${p.slug}-layout-${want.map(([, m]) => m).join('-')}`);
+      }
+      // what is on the board, where there is any
+      for (const box of v === 'real' ? await single.locator('.show-bar input:enabled').all() : []) {
+        const what = await box.getAttribute('data-show');
+        await changes(single, STAGE, `${p.slug} layout: ${what} on the board`, async () => { await box.check(); await single.waitForFunction(() => !document.querySelector('.loading-parts'), null, { timeout: 60000 }); await settle(single); });
+        await box.uncheck();
+      }
     }
     await single.locator('.view-box button', { hasText: /^Copper$/ }).first().click();
     await settle(single);

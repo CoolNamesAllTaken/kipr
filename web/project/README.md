@@ -39,27 +39,41 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   highlights it; a moved item is highlighted at `base_bbox_mm` / `head_bbox_mm` on the base / head pane.
   Without itemised changes the ink diff's changed areas are listed instead. `at` zooms to and outlines a
   point (4 mm box) or box in sheet mm; the grid findings of the ERC/DRC tab link here with it.
-- **Layout** (`…/layout[/<layer>]?view=top|bottom|layers&mode=…&c=…&at=x,y`): gerbers rendered with
-  boarddd/gerber. Top / bottom are realistic faces (`addBoardLayers`: substrate,
-  finish in mask openings, mask, silk clipped, transparent holes; bottom mirrored); Layers stacks the
-  checked layers in KiCad colours (presets All / Front / Back / Copper / Changed). Diff shows the selected
-  layer's red/green diff (`analyzeLayerDiff` + `renderLayerDiff`) over the dimmed board. Same
-  compare modes as the schematic, change list with zoom, a measure tool (Δx, Δy, distance in mm), cursor
-  readout in board mm. Renders are re-done at a higher resolution after zooming in. DRC rows link here with
-  `at=x,y`. The frame is the board; documentation layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are
-  ticked in Layers, or diffed, widen it to their `extent_mm` (notes often sit beside the board), and
-  Fit fits that frame. The layer list reads top to bottom (F.*, In1.Cu, In2.Cu, …, B.*); paint order is
-  its reverse. Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff).
+- **Layout** (`…/layout[/<layer>]?view=real|layers&side=top|bottom&mode=…&c=…&at=x,y`): gerbers rendered with
+  boarddd/gerber, in two views (`v`). Both show the side looked at (`s`); from below everything is mirrored, as on the
+  board itself.
+  - *Real*: the board as it is made (`addBoardLayers`: substrate, finish in mask openings, mask, silk clipped, transparent
+    holes), without a layer menu. *Parts* and *Solder paste* put those on it (`show=parts,paste`; remembered per browser):
+    the parts are their 3D models seen straight from above or below (`parts2d.js`, `pcba3d/parts.js`), loaded when first
+    switched on; one without a model is a dashed outline.
+  - *Layers*: the ticked layers in KiCad colours (`on=F.Cu,B.Cu`, `all`, `none`; presets All / Front / Back / Copper /
+    Changed), *Opaque*, the near side in front, or *X-ray* (`x`, `look=xray`), each layer see-through.
+  - Addresses from before these views still open: `view=top|bottom` is Real, with a layer that layer in Layers.
+
+  Diff compares in Real everything of the side that differs (also solder paste and blind holes that aren't on show; what
+  has no drawing is named in a note), in Layers the selected layer (`analyzeLayerDiff` + `renderLayerDiff`),
+  over the dimmed board. Same compare modes as the schematic, change list with zoom, a measure tool (Δx, Δy, distance in
+  mm), cursor readout in board mm (over the stage). Renders are re-done at a higher resolution after zooming in. DRC rows link here with
+  `at=x,y`; a change or link turns to the side and view its layer can be seen in. The frame is the board; documentation
+  layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are ticked in Layers, or diffed, widen it to their `extent_mm` (notes
+  often sit beside the board), and Fit fits that frame. The layer list reads top to bottom (F.*, In1.Cu, In2.Cu, …, B.*).
+  Without WebGL2, or from file://, it shows the per-layer SVG exports instead (with a pixel diff), without parts.
+  The pointer names and outlines what a click selects: a pad, via, track or zone (its net) or a part, whatever lies on
+  top (`boardHits`): on a layer its tracks before its zone; in the X-ray the tracks, pads and vias of all layers before
+  the planes. Another click on the same spot goes on to what lies below (`clickThrough`), also to what one doesn't see.
   A selected part is outlined and the rest dimmed; one on the other side turns the board over. A selected net is drawn
-  over the dimmed board (`layoutsel.js`): this side amber, other layers blue; in Layers in the layers' colours; in Diff its
-  own removed / added / unchanged copper. Its geometry comes from the gerbers' own net attributes (`copper.js`), drawn with
+  over the dimmed board (`layoutsel.js`), always along its whole length: in full where the picture shows it, as dashes
+  where it runs under the board (Real), behind the layer in front (Opaque) or on a layer that isn't ticked. Real: this
+  side amber, other layers blue; Layers: the layers' colours, with a legend; Diff: its own removed / added / unchanged
+  copper. Planes are drawn first and faint, tracks at least 2.4 px wide with a dark rim, so that nothing hides or fades
+  them. Its geometry comes from the gerbers' own net attributes (`copper.js`), drawn with
   a 2D canvas, so it needs no extra data and works without WebGL2.
-- **Selected layer** (click a layer name, `↑` / `↓` up / down the list stopping at the ends, or `[` / `]`
+- **Selected layer** (in Layers: click a layer name, `↑` / `↓` up / down the list stopping at the ends, or `[` / `]`
   wrapping; `…/layout/<layer>` in the URL): every compare mode
   shows that one layer, base vs head (side by side, onion, swipe, head / base only; Diff its diff), in its
-  KiCad colour on a dark ground, the same per-layer gerber render as Diff, without the realistic face.
-  Top / Bottom / Layers clear the selection and show that board view again (no layer in the URL);
-  picking a layer selects one again. The flip of the board view stays (from Bottom, layers are mirrored).
+  KiCad colour on a dark ground. Clicking the name again, or ticking a box, shows the ticked layers.
+- **3D, X-ray** (`x`, `xray=1`; the switch is beside a selected net): the board becomes see-through and the net's copper
+  shows on every layer (`pcba3d/README.md`).
 - **View state survives navigation** (`viewstate.js`): picking another layer or sheet changes only that.
   The compare mode, the onion / swipe slider, the ticked layers, Boxes, the measure tool and the zoom
   region (the same KiCad-mm region, re-rendered for the new layer; a doc layer that widens the frame

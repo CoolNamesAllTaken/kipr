@@ -218,6 +218,8 @@ export function parseCopper(text) {
       x = nx; y = ny;
     } else {
       const word = text.slice(i, end);
+      const g = /^G0*([123])(?=[XYIJ])/.exec(word); // "G01X…D01*": the mode and a coordinate in one
+      if (g) { mode = +g[1]; i += g[0].length; continue; }
       const d = /^(?:G54)?D(\d+)$/.exec(word);
       if (d) { endTrack(); if (+d[1] >= 10) ap = apertures.get(+d[1]) || null; } else if (/^G0?1$/.test(word)) mode = 1; else if (/^G0?2$/.test(word)) mode = 2; else if (/^G0?3$/.test(word)) mode = 3;
       else if (word === 'G36') { endTrack(); region = []; } else if (word === 'G37') { endContour(); region = null; } else if (/^M0?2$/.test(word)) break;
@@ -271,41 +273,78 @@ export function segmentDistance(x, y, x1, y1, x2, y2) {
   return Math.hypot(x - x1 - t * dx, y - y1 - t * dy);
 }
 
-function touches(it, x, y, slack) {
-  const b = it.box;
-  if (x < b[0] - slack || x > b[2] + slack || y < b[1] - slack || y > b[3] + slack) return false;
-  if (it.kind === 'zone') return inPolygon(it.pts, x, y);
+/** How far a point is from an object's copper, mm; 0 on it. */
+function distanceTo(it, x, y) {
+  let d = Infinity;
+  const near = (v) => { if (v < d) d = v; };
+  const edges = (p, ox = 0, oy = 0) => { for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) near(segmentDistance(x, y, p[j] + ox, p[j + 1] + oy, p[i] + ox, p[i + 1] + oy)); };
+  if (it.kind === 'zone') { if (inPolygon(it.pts, x, y)) return 0; edges(it.pts); return d; }
   if (it.kind === 'track') {
-    for (let i = 0; i + 3 < it.pts.length; i += 2) if (segmentDistance(x, y, it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3]) <= it.width / 2 + slack) return true;
-    return false;
+    for (let i = 0; i + 3 < it.pts.length; i += 2) near(segmentDistance(x, y, it.pts[i], it.pts[i + 1], it.pts[i + 2], it.pts[i + 3]) - it.width / 2);
+    return Math.max(d, 0);
   }
-  const px = x - it.x; const py = y - it.y;
-  return it.ap.circles.some(([cx, cy, r]) => Math.hypot(px - cx, py - cy) <= r + slack)
-    || it.ap.lines.some(([x1, y1, x2, y2, w]) => segmentDistance(px, py, x1, y1, x2, y2) <= w / 2 + slack)
-    || it.ap.polys.some((p) => inPolygon(p, px, py));
+  for (const [cx, cy, r] of it.ap.circles) near(Math.hypot(x - it.x - cx, y - it.y - cy) - r);
+  for (const [x1, y1, x2, y2, w] of it.ap.lines) near(segmentDistance(x, y, it.x + x1, it.y + y1, it.x + x2, it.y + y2) - w / 2);
+  for (const p of it.ap.polys) { if (inPolygon(p, x - it.x, y - it.y)) return 0; edges(p, it.x, it.y); }
+  return Math.max(d, 0);
 }
 
 const HIT_ORDER = { pad: 0, via: 0, track: 1, zone: 2 };
-/** The object with a net under a point: a pad or via before a track before a zone; null: none. */
-export function hitCopper(items, x, y, slack = 0) {
-  let best = null;
+/** The objects with a net under a point, [{item, d}], `d` how far beside it (up to `slack`): what is right there
+ * first (a pad or via, a track, a zone), then the nearest beside it. Only vias and tracks are thin enough to be missed:
+ * beside a pad is the part it belongs to. */
+export function hitsCopper(items, x, y, slack = 0) {
+  const out = [];
   for (const it of items) {
-    if (!it.net || (best && HIT_ORDER[it.kind] >= HIT_ORDER[best.kind])) continue;
-    if (touches(it, x, y, slack)) best = it;
-    if (best && HIT_ORDER[best.kind] === 0) break;
+    const b = it.box; const s = it.kind === 'zone' || it.kind === 'pad' ? 0 : slack;
+    if (!it.net || x < b[0] - s || x > b[2] + s || y < b[1] - s || y > b[3] + s) continue;
+    const d = it.kind === 'zone' ? (inPolygon(it.pts, x, y) ? 0 : Infinity) : distanceTo(it, x, y);
+    if (d <= s) out.push({ item: it, d });
   }
-  return best;
+  const rank = (h) => (h.item.kind === 'zone' ? 2 : h.d > 0 ? 1 : 0);
+  return out.sort((a, b) => rank(a) - rank(b) || a.d - b.d || HIT_ORDER[a.item.kind] - HIT_ORDER[b.item.kind]);
 }
+/** The object with a net under a point: the first of hitsCopper(); null: none. */
+export function hitCopper(items, x, y, slack = 0) { return hitsCopper(items, x, y, slack)[0]?.item || null; }
 
 // --- drawing
+
+/** Tracks joined where one ends and the next begins: [{width, pts}]. A line's dashes run on through its corners. */
+export function trackLines(items) {
+  const tracks = items.filter((it) => it.kind === 'track');
+  const ends = new Map(); // "x,y,width" -> the tracks that end there
+  const key = (it, i) => `${it.pts[i].toFixed(4)},${it.pts[i + 1].toFixed(4)},${it.width}`;
+  for (const it of tracks) for (const i of [0, it.pts.length - 2]) { const k = key(it, i); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(it); }
+  const used = new Set();
+  const out = [];
+  const turned = (pts) => { const r = []; for (let i = pts.length - 2; i >= 0; i -= 2) r.push(pts[i], pts[i + 1]); return r; };
+  /** The rest of a line from its end: on while exactly one other track goes on there. */
+  const follow = (pts, width) => {
+    for (;;) {
+      const k = key({ pts, width }, pts.length - 2);
+      const at = ends.get(k) || [];
+      const next = at.length === 2 ? at.find((it) => !used.has(it)) : null;
+      if (!next) return pts;
+      used.add(next);
+      const on = key(next, 0) === k ? next.pts : turned(next.pts);
+      for (let i = 2; i < on.length; i++) pts.push(on[i]);
+    }
+  };
+  for (const it of tracks) {
+    if (used.has(it)) continue;
+    used.add(it);
+    out.push({ width: it.width, pts: follow(turned(follow([...it.pts], it.width)), it.width) });
+  }
+  return out;
+}
 
 const drawn = new WeakMap(); // items list -> its paths, made once
 
 function pathsOf(items) {
   let p = drawn.get(items);
   if (p) return p;
-  p = { solid: new Path2D(), zones: new Path2D(), strokes: new Map() };
-  const stroke = (w) => { const k = w.toFixed(4); if (!p.strokes.has(k)) p.strokes.set(k, new Path2D()); return p.strokes.get(k); };
+  p = { solid: new Path2D(), zones: new Path2D(), strokes: new Map(), tracks: new Map() };
+  const stroke = (w, of = p.strokes) => { const k = w.toFixed(4); if (!of.has(k)) of.set(k, new Path2D()); return of.get(k); };
   const poly = (path, q, ox = 0, oy = 0) => {
     path.moveTo(q[0] + ox, q[1] + oy);
     for (let i = 2; i < q.length; i += 2) path.lineTo(q[i] + ox, q[i + 1] + oy);
@@ -313,31 +352,49 @@ function pathsOf(items) {
   };
   for (const it of items) {
     if (it.kind === 'zone') poly(p.zones, it.pts);
-    else if (it.kind === 'track') {
-      const s = stroke(it.width);
-      s.moveTo(it.pts[0], it.pts[1]);
-      for (let i = 2; i < it.pts.length; i += 2) s.lineTo(it.pts[i], it.pts[i + 1]);
-    } else {
+    else if (it.kind !== 'track') {
       for (const [x, y, r] of it.ap.circles) { p.solid.moveTo(it.x + x + r, it.y + y); p.solid.arc(it.x + x, it.y + y, r, 0, 2 * Math.PI); }
       for (const q of it.ap.polys) poly(p.solid, q, it.x, it.y);
       for (const [x1, y1, x2, y2, w] of it.ap.lines) { const s = stroke(w); s.moveTo(it.x + x1, it.y + y1); s.lineTo(it.x + x2, it.y + y2); }
     }
   }
+  for (const { width, pts } of trackLines(items)) {
+    const s = stroke(width, p.tracks);
+    s.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) s.lineTo(pts[i], pts[i + 1]);
+  }
   drawn.set(items, p);
   return p;
 }
 
-/** Fill `items` with a CSS colour on a 2D context mapped to mm (y up); zones at `zoneAlpha` of it. */
-export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55 } = {}) {
+/**
+ * Fill `items` with a CSS colour on a 2D context mapped to mm (y up).
+ *   zones, copper   draw the zones, at `zoneAlpha` of `alpha`, and all the rest (false: leave them out)
+ *   minWidth        mm: thinner tracks are drawn this wide, so that they can be seen from afar
+ *   grow            mm: everything but the zones wider by this (a rim under the copper itself)
+ *   dash            mm: tracks as dashes of about this length
+ */
+export function paintCopper(ctx, items, color, { alpha = 1, zoneAlpha = 0.55, zones = true, copper = true, minWidth = 0, grow = 0, dash = 0 } = {}) {
   if (!items.length) return;
   const p = pathsOf(items);
   ctx.save();
   ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  ctx.globalAlpha = alpha * zoneAlpha;
-  ctx.fill(p.zones);
-  ctx.globalAlpha = alpha;
-  ctx.fill(p.solid);
-  for (const [w, s] of p.strokes) { ctx.lineWidth = +w; ctx.stroke(s); }
+  if (zones) {
+    ctx.globalAlpha = alpha * zoneAlpha;
+    ctx.fill(p.zones);
+  }
+  if (copper) {
+    ctx.globalAlpha = alpha;
+    ctx.fill(p.solid);
+    if (grow) { ctx.lineWidth = grow; ctx.stroke(p.solid); }
+    for (const [w, s] of p.strokes) { ctx.lineWidth = +w + grow; ctx.stroke(s); }
+    for (const [w, s] of p.tracks) {
+      const wide = Math.max(+w, minWidth);
+      if (dash) { const d = Math.max(dash, 2 * wide); ctx.setLineDash([d, 0.7 * d]); ctx.lineCap = 'butt'; }
+      ctx.lineWidth = wide + grow;
+      ctx.stroke(s);
+    }
+  }
   ctx.restore();
 }
 
@@ -398,11 +455,17 @@ export function createCopper(layers, read) {
   return {
     layers: copper,
     layer,
-    /** [{layer, items}] of a net on a side, only the layers that have some. */
-    async net(name, side) {
+    /** [{layer, lines}] of a side: every track with a net, by layer (trackLines). */
+    async tracks(side) {
+      const out = [];
+      for (const l of copper) out.push({ layer: l, lines: trackLines((await layer(l, side)).items.filter((it) => it.net)) });
+      return out;
+    },
+    /** [{layer, items}] of a net on a side, only the layers that have some; `among`: the layers to read (all). */
+    async net(name, side, among = copper) {
       const key = plainName(name);
       const out = [];
-      for (const l of copper) {
+      for (const l of among) {
         const items = (await layer(l, side)).nets.get(key);
         if (items) out.push({ layer: l, items });
       }

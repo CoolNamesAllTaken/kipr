@@ -114,6 +114,20 @@ export function createKiprStage(v2, wrap, { box, origin = [0, 0], flip = false, 
   } });
   const redraw = () => { overlay.invalidate(); names.invalidate(); };
 
+  // what the pointer is over: a pad, via or track (copper.js, in the world's frame) or a part's box
+  let hover = null; // {pane, item, box}
+  const hovered = stage.addOverlay({ space: 'world', className: 'hover', draw: (g, ctx) => {
+    if (!hover || hover.pane !== ctx.pane) return;
+    if (hover.box && !hover.item) rect(g, ctx, hover.box, 'hover-box');
+    const it = hover.item;
+    if (!it) return;
+    const line = (pts) => pts.reduce((d, v, i) => d + (i % 2 ? ` ${v}` : `${i ? 'L' : 'M'}${v}`), '');
+    if (it.kind === 'track') { ctx.svg('path', { class: 'hover-line', d: line(it.pts), 'stroke-width': it.width }, g); return; }
+    for (const [x, y, r] of it.ap.circles) ctx.svg('circle', { class: 'hover-area', cx: it.x + x, cy: it.y + y, r }, g);
+    for (const p of it.ap.polys) ctx.svg('path', { class: 'hover-area', d: `${line(p.map((v, i) => v + (i % 2 ? it.y : it.x)))}Z` }, g);
+    for (const [x1, y1, x2, y2, w] of it.ap.lines) ctx.svg('path', { class: 'hover-line', d: line([it.x + x1, it.y + y1, it.x + x2, it.y + y2]), 'stroke-width': w }, g);
+  } });
+
   /** The focus boxes of a pane: its side's; where both sides share the pane, all of them (equal ones once). */
   function focusBoxes(side) {
     if (side === 'base' || side === 'head') return focus[side] || [];
@@ -176,6 +190,8 @@ export function createKiprStage(v2, wrap, { box, origin = [0, 0], flip = false, 
     setMarks(list) { marks = list || []; overlay.invalidate(); },
     /** Dim everything but the boxes of a selected part ({base: [boxes], head: [boxes], label}); null: nothing. */
     setFocus(v) { focus = v && (v.base?.length || v.head?.length) ? v : null; redraw(); },
+    /** Outline what the pointer is over in one pane ({pane, item | box}); null: nothing. */
+    setHover(v) { if (!v && !hover) return; hover = v || null; hovered.invalidate(); },
     /** Mark a net's wires, pins and labels on a sheet ({base: [places], head: [places], now: box}, found.js); null: none. */
     setWires(v) { wires = v && (v.base?.length || v.head?.length) ? v : null; overlay.invalidate(); },
     /** Wash out `boxes` except `holes` (KiCad boxes), e.g. moved items under an ink diff; null: none. */

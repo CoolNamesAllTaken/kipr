@@ -25,6 +25,7 @@ p/<slug>/sch/{base,head}/<sheet id>.svg      kicad-cli schematic SVG per sheet (
 p/<slug>/pcb/{base,head}/<Layer>.gbr         Gerber X2 per enabled layer, name = layer id with "." -> "_" (F_Cu.gbr)
 p/<slug>/pcb/{base,head}/<Layer>.svg         kicad-cli per-layer SVG (page mode, no drawing sheet)
 p/<slug>/pcb/{base,head}/PTH.drl, NPTH.drl   Excellon drill, plated / non-plated, mm, absolute origin
+p/<slug>/pcb/{base,head}/F_Cu-In1_Cu.drl     the same for blind and buried vias, one per pair of layers
 p/<slug>/pcb/{base,head}/board.gbrjob        Gerber job file (its FilesAttributes[].Path point at the renamed files)
 p/<slug>/pcb/{base,head}/pos.csv             placement file (kicad-cli csv, mm, both sides)
 p/<slug>/3d/{base,head}.glb                  board + component models (optional: .step with --step)
@@ -194,10 +195,12 @@ is listed), or when the rendered SVGs differ.
             "gerber_origin_mm": [0, 0],
             "thickness_mm": 1.6, "copper_layers": 4,
             "mask_color": "green", "silk_color": "white", "finish": "ENIG",   // from the stackup, lower-cased; null if unset
-            "base": {"size_mm": […], "origin_mm": […], "thickness_mm": 1.6, "copper_layers": 4},   // per side
+            "base": {"size_mm": […], "origin_mm": […], "thickness_mm": 1.6, "copper_layers": 4,   // per side
+                     "copper_z_mm": {"B.Cu": [0, 0.035], "In1.Cu": […], …}},   // see Depth; null without a stackup
             "head": {…}},
   "layers": [{
-    "id": "F.Cu",                       // KiCad canonical layer name; "PTH" / "NPTH" for drill files
+    "id": "F.Cu",                       // KiCad canonical layer name; "PTH" / "NPTH" / "F.Cu-In1.Cu" for drill files
+    "span": ["F.Cu", "In1.Cu"],         // drill files of blind and buried vias only: from the first to the last layer
     "kind": "copper",                   // copper | mask | paste | silk | outline | fab | courtyard | adhesive | user | drill
     "side": "top",                      // top | bottom | inner | none
     "status": "modified",
@@ -216,11 +219,16 @@ is listed), or when the rendered SVGs differ.
 
 Layers are every layer enabled in the board (copper first in stack order F.Cu, In1.Cu, …, B.Cu; then
 the rest in head order, then base-only layers), followed by
-`PTH` and `NPTH` when the board has such holes. A layer's `status` compares the exported gerber
+`PTH` and `NPTH` when the board has such holes, and one drill layer per pair of layers that blind or buried vias join
+(from the top down). A layer's `status` compares the exported gerber
 (or drill) files ignoring creation dates and the revision in `%TF.ProjectId`; without exports it
 falls back to "some semantic change touches this layer". Files that differ only in the order of
 their objects, aperture numbers or attributes count as unchanged (a regenerated panel): an unchanged copper layer can
 still name its nets and parts differently in base and head.
+
+**Depth.** `board.{base,head}.copper_z_mm` is where each copper layer is in the board: `[bottom, top]` in mm above the
+underside of the lowest copper, from the board's stackup (dielectrics with sublayers count whole, soldermask not at all).
+It is `null` when the board file has no stackup, or one that leaves out a thickness between the outer copper layers.
 
 `PcbChange`:
 
@@ -229,7 +237,7 @@ still name its nets and parts differently in base and head.
  "whats": ["moved", "rotated", "model"],
  "layer": "F.Cu",                        // main layer (a footprint's copper side)
  "layers": ["F.Cu", "F.Mask", "F.SilkS", …],   // every layer the change can alter
- "holes": ["PTH"],                       // drill layers it can alter, if any
+ "holes": ["PTH"],                       // drill layers it can alter, if any (a blind via's: its own)
  "net": "GND",                           // tracks, vias, zones
  "bbox_mm": [x, y, w, h],                // union of base and head
  "base_bbox_mm": […], "head_bbox_mm": […],   // footprints
