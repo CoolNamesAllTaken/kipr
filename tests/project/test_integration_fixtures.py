@@ -141,6 +141,9 @@ def test_bom_netlist_checks_3d(doc):
     assert {"pin": "J1.9", "from": "unconnected-(J1-P9-Pad9)", "to": "GND"} in p["netlist"]["moved_pins"]
     erc = p["checks"]["erc"]
     assert [v["type"] for v in erc["fixed"]] == ["pin_not_connected"] and erc["new"] == []
+    ids = {sh["id"] for sh in p["schematic"]["sheets"]}
+    assert erc["compared"] and all(v["sheet_id"] in ids for k in ("existing", "fixed") for v in erc[k])
+    assert len(erc["existing"]) == erc["head_count"] - len(erc["new"])
     assert p["checks"]["drc"] is not None
     comps = {c["ref"]: c for c in p["pcba3d"]["components"]}
     assert comps["D9"]["status"] == "moved" and comps["C10"]["status"] == "added"
@@ -170,6 +173,11 @@ def test_complex_hierarchy_new_sheet_outline_and_drc(doc):
     nets = {c["net"]: c["status"] for c in p["netlist"]["changes"]}
     assert nets["/status_led/LED_A"] == "added"
     assert [v["type"] for v in p["checks"]["drc"]["new"]] == ["track_width"]
+    (v,) = p["checks"]["drc"]["new"]
+    assert v["items"][0].startswith("Track [/status_led/LED_A] on bottom_copper")  # the board's own name for B.Cu
+    assert (v["side"], v["layer"]) == ("bottom", "B.Cu") and "was" not in v
+    assert {r["title"]: (r["is"], r["in"]) for r in p["changes_once"]["parts"]} == {
+        "D401": ([["added", None, "GREEN"]], ["schematic", "layout"]), "R401": ([["added", None, "1K"]], ["schematic", "layout"])}
     assert p["checks"]["drc"]["fixed"] == []
 
 
@@ -204,12 +212,12 @@ def test_impedance_check(doc):
     assert (r["class"], r["layer"], r["status"]) == ("SE_50_MS", "B.Cu", "changed")
     assert (r["base"]["width"], r["head"]["width"]) == (0.5, 0.4)
     assert r["base"]["model"] == "coated_microstrip" and r["base"]["params"]["h"] == 1.51 and r["head"]["params"]["h"] == 1.2
-    assert set(r["flags"]) == {"width_change", "stackup_shift", "violation"} and r["severity"] == "warn"
+    assert set(r["flags"]) == {"width_change", "stackup_shift", "worse_violation"} and r["severity"] == "bad"  # more of it is out
     assert r["shift_pct"] < -5 and r["head"]["within"] is False
     out = r["head"]["length_out_mm"]
     assert out > 0 and out == r["head"]["length_mm"]  # the whole controlled length is out
-    assert pic["summary"]["impedance"] == {"rows": 1, "violations": 1, "length_out_mm": out, "new_violations": 0,
-                                           "stackup_shifts": 1, "width_changes": 1, "solver": z["solver"]}
+    assert pic["summary"]["impedance"] == {"rows": 1, "violations": 1, "length_out_mm": out, "new_violations": 1,
+                                           "stackup_shifts": 1, "width_changes": 1, "no_result": 0, "solver": z["solver"]}
     ch = proj(doc, "complex_hierarchy")["checks"]["impedance"]
     (r,) = ch["rows"]
     assert (r["class"], r["layer"], r["status"], r["base"]) == ("SE_50_MS", "B.Cu", "added", None)
@@ -252,3 +260,32 @@ def test_panel(doc):
     assert len(drc["fixed"]) == 1
     # the panel's files are not a change of pic_programmer
     assert not [r for r in proj(doc, "pic_programmer")["reasons"] if "panel" in r]
+
+
+def test_erc_of_sub_sheets_and_of_a_sheet_used_twice(tmp_path):
+    """What kicad-cli really writes: the findings of every sheet under "/". Each goes to the sheet it is on."""
+    from kipr.common.kicad_cli import KicadCli
+    from kipr.project import diff_net, sch
+    if subprocess.run(["git", "-C", REPO, "cat-file", "-e", "head:complex_hierarchy/ampli_ht.kicad_sch"], capture_output=True).returncode:
+        pytest.skip("fixtures head predates the complex_hierarchy changes")
+    names = subprocess.run(["git", "-C", REPO, "ls-tree", "--name-only", "head:complex_hierarchy"], capture_output=True, text=True, check=True).stdout.split()
+    files = {n: subprocess.run(["git", "-C", REPO, "show", f"head:complex_hierarchy/{n}"], capture_output=True, text=True, check=True).stdout
+             for n in names if n.endswith((".kicad_sch", ".kicad_pro"))}
+    wire = '\t(wire (pts (xy 25.4 25.4) (xy 30.48 25.4)) (stroke (width 0) (type solid)) (uuid "aaaaaaaa-0000-4000-8000-00000000000{}"))\n'
+    for n, name in enumerate(("ampli_ht", "status_led")):  # a dangling wire on each
+        text = files[f"{name}.kicad_sch"]
+        at = text.rindex(")")
+        files[f"{name}.kicad_sch"] = text[:at] + wire.format(n) + text[at:]
+    for n, text in files.items():
+        (tmp_path / n).write_text(text, encoding="utf-8")
+    ok, msg, _rc = KicadCli(CLI).run(["sch", "erc"], [("--format", "json"), "--severity-all", ("--units", "mm"), ("--output", str(tmp_path / "erc.json"))],
+                                     str(tmp_path / "complex_hierarchy.kicad_sch"), cwd=str(tmp_path))
+    assert ok, msg
+    vs = diff_net.parse_report((tmp_path / "erc.json").read_text(encoding="utf-8"), "erc")
+    diff_net.locate_erc(vs, sch.load_hierarchy(files.get, "complex_hierarchy.kicad_sch", "complex_hierarchy").sheets)
+    on = {n: [v for v in vs if f"aaaaaaaa-0000-4000-8000-00000000000{n}" in v["uuids"]] for n in (0, 1)}
+    assert on[0] and on[1]
+    assert {v["sheet_id"] for v in on[1]} == {"root/status_led"} and not any("sheet_ids" in v for v in on[1])
+    both = {"root/ampli_ht_vertical", "root/ampli_ht_horizontal"}
+    assert {v["sheet_id"] for v in on[0]} <= both
+    assert {v["sheet_id"] for v in on[0]} == both or all(set(v["sheet_ids"]) == both for v in on[0])

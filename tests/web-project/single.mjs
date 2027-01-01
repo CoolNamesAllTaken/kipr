@@ -255,6 +255,7 @@ for (const p of review.projects || []) {
   for (const [t, has] of [['bom', p.bom], ['netlist', p.netlist], ['checks', p.checks]]) {
     if (!has || !part('tables')) continue;
     await visit(t, `${h}/${t}`);
+    while (await single.locator('.findings:not([open]) > summary').count()) await single.locator('.findings:not([open]) > summary').first().click(); // the folded tables too
     const all = single.locator('.seg-btn[data-st="all"]').first();
     if (await all.count()) { await all.click(); used.push(`${p.slug} ${t}: status filter`); }
     // the first table that has rows ("3 of 5" beside its filter); one without a violation has nothing to filter
@@ -275,8 +276,8 @@ for (const p of review.projects || []) {
         if (t === 'bom') check(up !== down, `${p.slug} ${t}: sort`);
       }
     }
-    if (t === 'checks' && await single.locator('.view-box a[title^="Show on"]').count()) {
-      await single.locator('.view-box a[title^="Show on"]').first().click();
+    if (t === 'checks' && await single.locator('.findings[open] a, section.findings a').count()) {
+      await single.locator('.findings[open] a, section.findings a').first().click();
       await settle(single);
       check(/\/(layout|schematic)/.test(single.url()), `${p.slug} checks: show on the board / sheet`);
     }

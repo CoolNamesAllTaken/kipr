@@ -1,0 +1,84 @@
+{
+ "coordinate_units": "mm",
+ "kicad_version": "10.0.7",
+ "sheets": [
+  {
+   "path": "/",
+   "uuid_path": "/10000000-0000-4000-8000-000000000000",
+   "violations": [
+    {
+     "description": "The current configuration does not include the symbol library 't'",
+     "items": [
+      {
+       "description": "Symbol U9 [OUT]",
+       "pos": {
+        "x": 50.8,
+        "y": 76.2
+       },
+       "uuid": "30000000-0000-4000-8000-000000000021"
+      }
+     ],
+     "severity": "warning",
+     "type": "lib_symbol_issues"
+    },
+    {
+     "description": "The current configuration does not include the symbol library 't'",
+     "items": [
+      {
+       "description": "Symbol U8 [IN]",
+       "pos": {
+        "x": 50.8,
+        "y": 127.0
+       },
+       "uuid": "30000000-0000-4000-8000-000000000031"
+      }
+     ],
+     "severity": "warning",
+     "type": "lib_symbol_issues"
+    },
+    {
+     "description": "The current configuration does not include the symbol library 't'",
+     "items": [
+      {
+       "description": "Symbol U2 [IN]",
+       "pos": {
+        "x": 76.2,
+        "y": 50.8
+       },
+       "uuid": "30000000-0000-4000-8000-000000000001"
+      }
+     ],
+     "severity": "warning",
+     "type": "lib_symbol_issues"
+    }
+   ]
+  },
+  {
+   "path": "/a/",
+   "uuid_path": "/10000000-0000-4000-8000-000000000000/20000000-0000-4000-8000-00000000000a",
+   "violations": []
+  },
+  {
+   "path": "/b/",
+   "uuid_path": "/10000000-0000-4000-8000-000000000000/20000000-0000-4000-8000-00000000000b",
+   "violations": [
+    {
+     "description": "Input pin not driven by any Output pins",
+     "items": [
+      {
+       "description": "Symbol U2 Pin 1 [P, Input, Line]",
+       "pos": {
+        "x": 71.12,
+        "y": 50.8
+       },
+       "uuid": "30000000-0000-4000-8000-000000000051"
+      }
+     ],
+     "severity": "error",
+     "type": "pin_not_driven"
+    }
+   ]
+  }
+ ],
+ "source": "twice.kicad_sch"
+}

@@ -10,12 +10,15 @@ import shutil
 import tempfile
 import time
 import traceback
+from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from boarddd.io.kicad import pcb
+from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, export, find, grid, impedance, models, panel, sch, stack
+from . import classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, say, sch, stack
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -52,6 +55,7 @@ class Side:
     model_subs: dict = field(default_factory=dict)  # {path in the board: path used for the export}
     model_counts: dict | None = None
     models_missing: list = field(default_factory=list)  # paths in the board that don't exist
+    unread: bool = False  # the project is in this revision, but could not be checked out
     board: pcb.PcbFile | None = None
     schem: sch.SchematicSet | None = None
     futures: dict = field(default_factory=dict)
@@ -104,6 +108,7 @@ class ProjectReview:
             except Exception as e:  # noqa: BLE001
                 self.err(f"cannot check out {s.name}: {e}")
                 s.root = None
+                s.unread = True
                 continue
             stem = posixpath.splitext(pro)[0]
             s.pro = stem + ".kicad_pro" if os.path.isfile(os.path.join(s.root, stem + ".kicad_pro")) else None
@@ -274,7 +279,8 @@ class ProjectReview:
                 if same is False:
                     sh["status"] = "modified"
                     sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None,
-                                          "detail": "rendered page differs (e.g. page count or text variables in the title block)"})
+                                          "detail": "rendered page differs (e.g. page count or text variables in the title block)",
+                                          "say": say.words("Sheet", "only the drawn page differs, for example the title block")})
                     sh.update(diff_sch.sheet_counts(sh["changes"]))
         return {"sheets": sheets}
 
@@ -534,21 +540,62 @@ class ProjectReview:
                 self.err(f"part and net index of {s.name} failed: {e}")
         return out
 
+    @staticmethod
+    def uuids(s: Side, kind: str) -> set[str] | None:
+        """The uuids of everything in a side's schematic (ERC) or board (DRC); None without the file."""
+        if kind == "erc":
+            return set(diff_net.sheet_uuids(s.schem.sheets)) if s.schem is not None else None
+        return set(re.findall(r'\(uuid "?([0-9a-fA-F-]{36})', s.pcb_text)) if s.pcb_text else None
+
+    @staticmethod
+    def single_parts(s: Side, kind: str) -> set[tuple[str, str]]:
+        """The references that a side's schematic (ERC) or board (DRC) has exactly once, each with what it is."""
+        if kind == "erc":
+            parts = [(sym.ref, f"{sym.lib_id} {sym.value}") for sh in s.schem.sheets for sym in sh.symbols] if s.schem else []
+        else:
+            parts = [(f.ref, f"{getattr(f, 'lib_id', '')} {getattr(f, 'value', '')}") for f in s.board.footprints] if s.board else []
+        refs = Counter(r for r, _what in parts)
+        return {(r, what) for r, what in parts if refs[r] == 1 and r and not r.endswith("?") and what.split(" ")[0]}  # not known what it is: no
+
+    def boards(self) -> tuple | None:
+        """Base's and head's board as the comparison of findings wants them, None when one is missing."""
+        if getattr(self, "_boards", None) is None:
+            try:
+                self._boards = [existing.Board(parse(self.sides[n].pcb_text)) for n in SIDES] if all(self.sides[n].pcb_text for n in SIDES) else []
+            except Exception as e:  # noqa: BLE001  then it is not known, and nothing is called existing for it
+                self.err(f"cannot compare the copper of the boards: {e}")
+                self._boards = []
+        return tuple(self._boards) or None
+
+    def circuits(self) -> tuple:
+        """Base's and head's circuit (existing.circuit), None for one that is not known."""
+        out = []
+        for n in SIDES:
+            s, f = self.sides[n], self.result_file(self.sides[n], "netlist", "netlist.net")
+            text = Path(f).read_text(encoding="utf-8", errors="replace") if f and s.schem is not None else ""
+            out.append(existing.circuit(s.schem.sheets, text) if text else None)
+        return tuple(out)
+
     def checks(self, font_missing=()):
         """ERC/DRC deltas. DRC violations with text in a face from `font_missing` (not available to
-        kicad-cli) get font_dependent: [faces]."""
+        kicad-cli) get font_dependent: [faces]. When only head has a result nothing is called new
+        (diff_net.not_compared)."""
         out = {}
         for kind in ("erc", "drc"):
             parsed, report = {}, {}
-            ok, scaled = True, False
+            unknown, scaled = set(), False
             for s in self.sides.values():
+                if s.unread:
+                    unknown.add(s.name)
+                    report[s.name] = None
+                    continue
                 if s.root is None or (kind == "erc" and not s.sch) or (kind == "drc" and not s.pcb):
                     parsed[s.name] = []
                     report[s.name] = None
                     continue
                 f = self.result_file(s, kind, f"{kind}.json")
                 if f is None:
-                    ok = False
+                    unknown.add(s.name)
                     report[s.name] = None
                     continue
                 report[s.name] = self.copy(f, self.rel("checks", f"{kind}.{s.name}.json"))
@@ -561,13 +608,20 @@ class ProjectReview:
                         page = max(max(x.size_mm) for x in s.schem.sheets)
                         if diff_net.fix_erc_scale(parsed[s.name], page):
                             scaled = True
+                    if kind == "erc":
+                        diff_net.locate_erc(parsed[s.name], s.schem.sheets if s.schem else [])
+                    else:
+                        diff_net.locate_drc(parsed[s.name], s.board)
                 except (ValueError, OSError) as e:
                     self.err(f"cannot read {s.name} {kind.upper()} report: {e}")
-                    ok = False
-            if not ok or all(report[n] is None for n in SIDES):
+                    unknown.add(s.name)
+            if "head" in unknown or all(report[n] is None for n in SIDES):
                 out[kind] = None
                 continue
-            d = diff_net.check_delta(parsed.get("base"), parsed.get("head"))
+            d = diff_net.not_compared(parsed["head"]) if "base" in unknown else diff_net.check_delta(
+                parsed["base"], parsed["head"], base_ids=self.uuids(self.sides["base"], kind), head_ids=self.uuids(self.sides["head"], kind),
+                parts={r for r, _what in self.single_parts(self.sides["base"], kind) & self.single_parts(self.sides["head"], kind)},
+                boards=self.boards if kind == "drc" else None, circuits=self.circuits if kind == "erc" else None)
             d["report"] = report
             if kind == "drc" and font_missing:
                 n = 0
@@ -590,7 +644,8 @@ class ProjectReview:
         """checks.grid: schematic items off the connection grid (see kipr.project.grid)."""
         b, h = self.sides["base"], self.sides["head"]
         try:
-            return grid.check(b.schem, h.schem, self.pdir, self.grid_check, self.grid_mil)
+            unknown = b.schem is None and (b.unread or b.sch is not None)  # base has one that could not be read
+            return grid.check(b.schem, h.schem, self.pdir, self.grid_check, self.grid_mil, base_known=not unknown)
         except Exception as e:  # noqa: BLE001
             self.err(f"schematic grid check failed: {e}")
             return None
@@ -606,7 +661,7 @@ class ProjectReview:
             sides[s.name] = (os.path.join(s.root, s.pcb), pro, s.pcb_text)
         t0 = time.monotonic()
         try:
-            return impedance.check(sides, self.err)
+            return impedance.check(sides, self.err, base_known=not self.sides["base"].unread)
         except Exception as e:  # noqa: BLE001  a review aid: never fail the project
             self.err(f"impedance check failed: {e}")
             return None
@@ -687,8 +742,9 @@ class ProjectReview:
             "layers_changed": sum(1 for ly in (pcbs or {}).get("layers", []) if ly["status"] != "unchanged"),
             "components": comp_count,
             "nets_changed": len((net or {}).get("changes", [])),
-            "erc": {"new": len(checks["erc"]["new"]), "fixed": len(checks["erc"]["fixed"])} if checks.get("erc") else None,
-            "drc": {"new": len(checks["drc"]["new"]), "fixed": len(checks["drc"]["fixed"])} if checks.get("drc") else None,
+            # null also when base has no result to compare with: then nobody knows what is new
+            **{k: {"new": len(checks[k]["new"]), "fixed": len(checks[k]["fixed"])} if checks.get(k) and checks[k]["compared"] else None
+               for k in ("erc", "drc")},
             "grid": {"count": checks["grid"]["count"], "points": checks["grid"]["points"]} if checks.get("grid") else None,
             "impedance": {**checks["impedance"]["count"], "solver": checks["impedance"].get("solver")}
             if checks.get("impedance") else None,
@@ -699,6 +755,7 @@ class ProjectReview:
                     "checks": checks, "fonts": fonts, "info": self.info(), "errors": self.errors,
                     "timings_s": {k: round(v, 3) for k, v in self.timings.items()},
                     "exports": self.export_stats()})
+        doc["changes_once"] = say.once(doc)
         return doc
 
     def info(self):

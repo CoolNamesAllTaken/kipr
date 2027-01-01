@@ -27,6 +27,8 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
+from kipr.project import say
+from kipr.project.ci.common import why_text
 from kipr.project.site import confined_file, load_json, SLUG_RE
 
 try:
@@ -315,20 +317,31 @@ def table(headers, rows, cls="") -> str:
     return f'<div class="tw"><table class="{cls}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>{more}'
 
 
+def news(row) -> str:
+    """One difference of a say (kipr.project.say): what, before and after."""
+    of, b, h = row
+    pair = " → ".join(x for x in (f"<del>{esc(b)}</del>" if b else "", f"<ins>{esc(h)}</ins>" if h else "") if x)
+    return " ".join(x for x in (f'<span class="muted">{esc(of)}</span>' if of else "", pair) if x)
+
+
 def change_rows(changes) -> list:
     rows = []
     for c in lst(changes):
         c = d(c)
         bb = c.get("bbox_mm")
         where = ", ".join(f"{x:g}" for x in bb[:2]) if isinstance(bb, list) and len(bb) == 4 and all(num(x) is not None for x in bb) else ""
-        delta = f"{esc(fmt(c.get('base')))} → {esc(fmt(c.get('head')))}" if ("base" in c or "head" in c) else ""
         kind = " ".join(str(x) for x in (c.get("kind"), c.get("feature")) if x)  # outline feature (panels): tabs | frame
-        rows.append([esc(kind), esc(c.get("ref") or c.get("net") or ""), esc(c.get("what")),
-                     esc(c.get("layer") or ""), delta, esc(fmt(c.get("detail")) if c.get("detail") else ""), esc(where)])
+        s = say.of_change(c)
+        what = ", ".join(news(x) for x in s["is"])
+        what += "".join(f'<div>{"−" if sign == "-" else "+"} <{"del" if sign == "-" else "ins"}>{esc(t)}</{"del" if sign == "-" else "ins"}></div>' for sign, t in s["lines"])
+        if s["more_lines"]:
+            what += f'<div class="muted">and {s["more_lines"]} more changed lines</div>'
+        fields = "; ".join(f"{esc(k)}: {esc(b or '—')} → {esc(h or '—')}" for k, b, h in s["fields"])
+        rows.append([esc(kind), esc(s["title"]), what, esc(c.get("layer") or ""), esc(s["note"]) if not fields else f'<span class="small">{fields}</span>', esc(where)])
     return rows
 
 
-CHANGE_HEAD = ["Kind", "Ref", "What", "Layer", "Base → head", "Detail", "At (mm)"]
+CHANGE_HEAD = ["Kind", "Item", "Change", "Layer", "Fields", "At (mm)"]
 
 
 def triple(imgs: Images, slug, base_rel, head_rel, width, crop, mode, bg, alt, quiet=None) -> str:
@@ -514,15 +527,19 @@ def bom_section(bom) -> str:
     minor = [r for r in allrows if r.get("minor")]
     if not bom:
         return ""
-    def val(r, side, k):
-        return d(r.get(side)).get(k)
+    def delta(r, k, words=lambda v: v):
+        b, h = d(r.get("base")), d(r.get("head"))
+        b, h = [("" if words(x.get(k)) in (None, "~") else str(words(x.get(k)))) if x else "" for x in (b, h)]
+        return esc(h) if b == h else news(["", b, h])
+
     trs = []
     for r in rows:
         refs = ", ".join(str(x) for x in lst(r.get("refs"))) or str(r.get("key") or "")
-        v = f"{esc(fmt(val(r, 'base', 'value')))} → {esc(fmt(val(r, 'head', 'value')))}"
-        fp = f"{esc(fmt(val(r, 'base', 'footprint')))} → {esc(fmt(val(r, 'head', 'footprint')))}"
-        trs.append([status_badge(r.get("status")), esc(refs), v, fp, esc(", ".join(str(x) for x in lst(r.get("what"))))])
-    out = "<h3>BOM changes</h3>" + table(["Status", "Refs", "Value", "Footprint", "What"], trs)
+        both = bool(d(r.get("base")) and d(r.get("head")))
+        dnp = delta(r, "dnp", lambda v: "DNP" if v is True else "populated" if both and d(r["base"]).get("dnp") != d(r["head"]).get("dnp") else "")
+        trs.append([status_badge(r.get("status")), esc(refs), delta(r, "value"), dnp, delta(r, "mpn"), delta(r, "footprint"),
+                    esc(", ".join(str(x) for x in lst(d(r.get("fields_changed")).get("significant"))))])
+    out = "<h3>BOM changes</h3>" + table(["Status", "Ref", "Value", "DNP", "Part number", "Footprint", "Other fields"], trs)
     if minor:  # only fields that don't name the part (cost, description, ...): not counted
         keys = sorted({k for r in minor for k in lst(d(r.get("fields_changed")).get("minor"))})
         out += (f'<details class="minor"><summary><span class="b s-minor">minor</span> {len(minor)} row(s): '
@@ -540,32 +557,47 @@ def netlist_section(nl) -> str:
     return "<h3>Netlist changes</h3>" + table(["Status", "Net", "Pins added", "Pins removed"], trs)
 
 
+def finding_rows(items, state: str) -> list:
+    rows = []
+    for v in (d(x) for x in lst(items)):
+        pos = v.get("pos_mm")
+        at = ", ".join(f"{x:g}" for x in pos) if isinstance(pos, list) and len(pos) == 2 and all(num(x) is not None for x in pos) else ""
+        faces = [f for f in lst(v.get("font_dependent")) if isinstance(f, str)]
+        fd = (f' <span class="b s-modified" title="text in a font that was not available ({esc(", ".join(faces))})">'
+              'font-dependent</span>') if faces else ""
+        rows.append([status_badge(state), esc(v.get("severity")), f"<code>{esc(v.get('type'))}</code>{fd}", esc(v.get("description")) + (f'<div class="muted">{esc(why_text(v)).capitalize()}: {esc(v.get("was"))}</div>' if v.get("was") else ""),
+                     esc("; ".join(str(x) for x in lst(v.get("items")))), esc(" ".join(str(x) for x in (at, v.get("sheet") or v.get("layer") or v.get("side")) if x))])
+    return rows
+
+
 def checks_section(checks) -> str:
     out = []
+    head = ["", "Severity", "Type", "Description", "Items", "Where"]
     for kind, label in (("drc", "DRC"), ("erc", "ERC")):
         c = d(d(checks).get(kind))
         if not c:
             continue
-        rows = []
-        for st, items in (("new", c.get("new")), ("fixed", c.get("fixed"))):
-            for v in (d(x) for x in lst(items)):
-                pos = v.get("pos_mm")
-                at = ", ".join(f"{x:g}" for x in pos) if isinstance(pos, list) and len(pos) == 2 and all(num(x) is not None for x in pos) else ""
-                faces = [f for f in lst(v.get("font_dependent")) if isinstance(f, str)]
-                fd = (f' <span class="b s-modified" title="text in a font that was not available ({esc(", ".join(faces))})">'
-                      'font-dependent</span>') if faces else ""
-                rows.append([status_badge(st), esc(v.get("severity")), f"<code>{esc(v.get('type'))}</code>{fd}", esc(v.get("description")),
-                             esc("; ".join(str(x) for x in lst(v.get("items")))), esc(at + (f" {v.get('sheet')}" if v.get("sheet") else ""))])
+        if c.get("compared") is False:  # nobody knows which are new
+            out.append(f'<h3>{label} <span class="muted">{esc(fmt(c.get("head_count")))} findings, new or old not known: base has no {label} result</span></h3>'
+                       + table(head, finding_rows(c.get("unsorted"), "unknown")))
+            continue
         out.append(f"<h3>{label} <span class=\"muted\">{esc(fmt(c.get('base_count')))} → {esc(fmt(c.get('head_count')))}</span></h3>"
-                   + table(["", "Severity", "Type", "Description", "Items", "Where"], rows))
+                   + table(head, finding_rows(c.get("new"), "new") + finding_rows(c.get("fixed"), "fixed")))
+        old = finding_rows(c.get("existing"), "existing")
+        n = max(len(old), (num(c.get("head_count")) or 0) - len(lst(c.get("new"))))
+        if n:
+            out.append(f'<details class="minor"><summary>{n:g} existing finding{"" if n == 1 else "s"}</summary>'
+                       + (table(head, old) if old else '<p class="muted">Not listed in this review.</p>') + "</details>")
     out.append(grid_section(d(checks).get("grid")))
     out.append(impedance_section(d(checks).get("impedance")))
     return "\n".join(out)
 
 
-IMP_FLAGS = {"new_violation": ("new", "out of tolerance, new"), "violation": ("modified", "out of tolerance"),
+IMP_FLAGS = {"new_violation": ("new", "out of tolerance, new"), "violation": ("modified", "out of tolerance"), "worse_violation": ("new", "out of tolerance, worse"), "no_result": ("modified", "no result"), "unsorted_violation": ("modified", "out of tolerance"),
              "fixed": ("fixed", "back in tolerance"), "stackup_shift": ("modified", "stackup change"),
              "width_change": ("modified", "width/gap change"), "target_change": ("modified", "target changed")}
+
+IMP_WHY = {"net": "out of tolerance, another net", "unsure": "out of tolerance, may not be new"}
 
 
 def impedance_section(z) -> str:
@@ -604,7 +636,7 @@ def impedance_section(z) -> str:
     for r in rows:
         t, b, h = d(r.get("target")), d(r.get("base")), d(r.get("head"))
         side = h or b
-        flags = "".join(f' <span class="b s-{IMP_FLAGS[x][0]}">{esc(IMP_FLAGS[x][1])}</span>'
+        flags = "".join(f' <span class="b s-{IMP_FLAGS[x][0]}">{esc(IMP_WHY.get(str(r.get("why")), "out of tolerance, worse") if x == "worse_violation" else IMP_FLAGS[x][1])}</span>'
                         for x in lst(r.get("flags")) if x in IMP_FLAGS)
         if num(r.get("shift_pct")) is not None:
             flags += f' <span class="muted">stackup alone {num(r.get("shift_pct")):+.1f} %</span>'
@@ -709,6 +741,7 @@ main{max-width:1500px;margin:0 auto;padding:16px}a{color:var(--accent)}code{font
 h1{font-size:20px;margin:0 0 4px}h2{font-size:18px;margin:0 0 8px}h3{font-size:15px;margin:18px 0 6px}h4{font-size:14px;margin:14px 0 6px}
 .muted{color:var(--muted)}.small{font-size:12px}.card{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px 16px;margin:14px 0}
 .note{background:var(--chg-bg);padding:6px 10px;border-radius:6px}.tw{overflow-x:auto}
+del{color:var(--del)}ins{color:var(--add);text-decoration:none}
 table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:3px 8px;border-bottom:1px solid var(--border);vertical-align:top}
 th{color:var(--muted);font-size:12px}.b{display:inline-block;padding:0 7px;border-radius:10px;font-size:11px;font-weight:600;line-height:18px}
 .s-added,.s-fixed{background:var(--add-bg);color:var(--add)}.s-removed,.s-deleted,.s-new{background:var(--del-bg);color:var(--del)}

@@ -13,7 +13,7 @@ and as reusable GitHub Actions workflows.
 | Finds | changed symbols, footprints and 3D models | projects whose schematic, board, lib tables, project libraries or 3D models changed |
 | Shows | before / after / diff renders per layer, 3D previews | schematic sheet diffs, per-layer layout diffs rendered from the gerbers, a 3D PCBA diff |
 | Checks | KLC-style and deterministic checks, optionally KiCad's KLC checker | semantic diffs of components, footprints, tracks, zones, outline, BOM and netlist; new and fixed ERC/DRC violations |
-| On a PR | sticky comment, inline review, check run, GitHub Pages preview | sticky comment with a summary table, annotations on new ERC/DRC violations, artifacts |
+| On a PR | sticky comment, inline review, check run, GitHub Pages preview | sticky comment with each change said once and the new findings, annotations on new ERC/DRC violations, artifacts |
 | Docs | [docs/library.md](docs/library.md) | [docs/project.md](docs/project.md), data contract [docs/CONTRACT-project.md](docs/CONTRACT-project.md) |
 
 ## Project review

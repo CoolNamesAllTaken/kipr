@@ -15,8 +15,10 @@ import {
   mergeParams, sameSize, stepItem, rememberRoute, routeFor, layerNote, sheetNote, layoutView, layoutParams,
 } from '../../web/project/js/viewstate.js';
 import { safeUrl, assetUrl, commitUrl, blobUrl, bbox, parseViewBox, cellText, parseAtParam } from '../../web/project/js/util.js';
-import { matchesQuery, statusCounts, sheetSpotHash, gridGroups, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
-import { parseCopper, plainName, macroValue, hitCopper, hitsCopper, trackLines, itemsBox, groupItems, createCopper, sameCopper } from '../../web/project/js/copper.js';
+import { matchesQuery, statusCounts, dnpWords, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
+import { sheetSpotHash, sheetIdOf, boardSpotOf, findingsOf, openCount, impedanceState, gridState } from '../../web/project/js/findings.js';
+import { sayOf, sayText } from '../../web/project/js/say.js';
+import { parseCopper, plainName, macroValue, hitCopper, itemsBox, groupItems, createCopper, sameCopper, hitsCopper, trackLines } from '../../web/project/js/copper.js';
 import { buildFound, searchFound, foundEntry, onlySide, otherName, placesOf, entryDetail, missingText } from '../../web/project/js/found.js';
 import { netPaint, netNote, boardHit, boardHits, clickThrough, hitText, netId } from '../../web/project/js/layoutsel.js';
 import { sheetHit } from '../../web/project/js/sheetsel.js';
@@ -289,7 +291,7 @@ test('changes: description', () => {
 });
 
 test('app: summary chips, tab counts, project list hygiene', () => {
-  const p = { summary: { sheets_changed: 2, layers_changed: 0, components: { added: 1, moved: 3 }, nets_changed: 'x', erc: { new: 0 }, drc: { new: 2 } },
+  const p = { checks: { drc: { new: [{}, {}], existing: [{}], head_count: 3 } }, summary: { sheets_changed: 2, layers_changed: 0, components: { added: 1, moved: 3 }, nets_changed: 'x', erc: { new: 0 }, drc: { new: 2 } },
     bom: { rows: [{ status: 'added' }, { status: 'unchanged' }, null] } };
   assert.deepEqual(summaryChips(p.summary).map(([k, v]) => `${k}${v}`), ['sch2', '+1', 'mv3', 'DRC2']);
   assert.equal(tabCount(p, 'schematic'), 2);
@@ -317,9 +319,7 @@ test('app: panels and boards without a schematic', () => {
   assert.equal(chips[1][2], 'panel changes: 2 fiducials, 1 mousebite group');
 });
 
-test('grid findings: per-sheet groups and links to the spot on the sheet', () => {
-  const items = [{ sheet: 'root', ref: 'U1' }, { sheet: 'root/power', text: '+3V3' }, { sheet: 'root', ref: 'R1' }, 'junk'];
-  assert.deepEqual(gridGroups(items).map((g) => [g.sheet, g.items.length]), [['root', 2], ['root/power', 1]]);
+test('findings: links to the spot on a sheet', () => {
   assert.equal(sheetSpotHash('demo', 'root/power', [198.73, 128.73, 2.54, 2.54], [200, 130]),
     '#/p/demo/schematic/root%2Fpower?at=198.73,128.73,2.54,2.54');
   assert.equal(sheetSpotHash('demo', 'root', 'junk', [200, 130]), '#/p/demo/schematic/root?at=200,130');
@@ -329,6 +329,127 @@ test('grid findings: per-sheet groups and links to the spot on the sheet', () =>
   assert.equal(parseAtParam('1,2,0,3'), null);
   assert.equal(parseAtParam('1,2,3'), null);
   assert.equal(parseAtParam('1e3,2'), null);
+});
+
+// --- findings: what is new, what is not, and what nobody knows -------------------------------------------
+
+const V = (over) => ({ severity: 'error', type: 'clearance', description: 'd', items: [], pos_mm: [10, 20], ...over });
+const PROJ = (checks, over = {}) => ({ slug: 'p', checks, schematic: { sheets: [{ id: 'root', title: 'main' }, { id: 'root/pic_sockets', title: 'Sockets' }, { id: 'root/a' }, { id: 'root/a-2' }] },
+  pcb: { layers: [{ id: 'F.Cu' }, { id: 'In1.Cu' }, { id: 'B.Cu' }] }, ...over });
+
+test('findings: an ERC finding opens its sheet at its spot', () => {
+  const p = PROJ({ erc: { compared: true, head_count: 2, new: [V({ sheet: '/pic_sockets/' }), V({ sheet: '/x/', sheet_id: 'root/pic_sockets' })] } });
+  for (const f of findingsOf(p).list) assert.equal(f.where.href, '#/p/p/schematic/root%2Fpic_sockets?at=10,20');
+  // KiCad lists the findings of every sheet under "/": an older review that says no more doesn't say which
+  assert.equal(sheetIdOf(p, { sheet: '/' }), null);
+  assert.equal(sheetIdOf({ schematic: { sheets: [{ id: 'root' }] } }, { sheet: '/' }), 'root');
+  const twice = findingsOf(PROJ({ erc: { new: [V({ sheet: '/', sheet_id: 'root', sheet_ids: ['root', 'root/pic_sockets'] }), V({ sheet: '/' })] } })).list;
+  assert.deepEqual(twice.map((f) => f.where.text), ['sheet main or Sockets (same file)', 'sheet not known']);
+  assert.equal(sheetIdOf(p, { sheet: '/gone/' }), null);
+  assert.equal(sheetIdOf(p, { sheet: '/a/' }), null); // two sheets have that name
+  assert.equal(sheetIdOf(p, { sheet: '/a/', sheet_id: 'root/a-2' }), 'root/a-2');
+  assert.equal(findingsOf(PROJ({ erc: { new: [V({ sheet: '/gone/' })] } })).list[0].where.href, null); // no link rather than a wrong one
+});
+
+test('findings: a DRC finding opens its side, an inner layer alone, a fixed one in base', () => {
+  const href = (v, state = 'new', ver = 'both') => findingsOf(PROJ({ drc: { compared: true, [state]: [V(v)] } }), ver).list[0].where.href;
+  assert.equal(href({ side: 'bottom', layer: 'B.Cu' }), '#/p/p/layout?at=10,20&view=bottom');
+  assert.equal(href({ side: 'top' }), '#/p/p/layout?at=10,20&view=top');
+  assert.equal(href({ layer: 'In1.Cu' }), '#/p/p/layout/In1.Cu?at=10,20');
+  assert.equal(href({}), '#/p/p/layout?at=10,20'); // both sides
+  assert.equal(href({ items: ['Pad 1 of R7 on B.Cu', 'Track on F.Cu, length 1 mm'] }), '#/p/p/layout?at=10,20&view=bottom'); // an older review
+  assert.equal(href({ side: 'bottom' }, 'fixed'), '#/p/p/layout?at=10,20&view=bottom&ver=base');
+  assert.equal(href({ base_pos_mm: [11, 20] }, 'existing', 'base'), '#/p/p/layout?at=11,20');
+  assert.equal(findingsOf(PROJ({ drc: { new: [V({ pos_mm: null })] } })).list[0].where, null);
+  assert.deepEqual(boardSpotOf({ side: 'x', items: [5] }), { side: null, layer: null });
+});
+
+test('findings: new, existing, fixed and unknown', () => {
+  const p = PROJ({
+    erc: { compared: false, base_count: null, head_count: 5, new: [], fixed: [], unsorted: [V(), V()] },
+    drc: { base_count: 9, head_count: 9, new: [V()], fixed: [V()] }, // an older review: the other 8 are not listed
+    grid: { items: [{ change: 'moved', sheet: 'root' }, { change: 'unchanged', sheet: 'root' }] },
+    impedance: { rows: [{ class: 'A', layer: 'F.Cu', flags: ['violation'], head: { within: false, nets: ['/RF'] }, base: { within: false } }] },
+  });
+  const all = findingsOf(p);
+  assert.deepEqual(all.list.map((f) => `${f.check} ${f.state}`), ['ERC unknown', 'ERC unknown', 'DRC new', 'DRC fixed', 'Grid new', 'Grid existing', 'Impedance existing']);
+  assert.deepEqual(all.unlisted, { ERC: { state: 'unknown', n: 3 }, DRC: { state: 'existing', n: 8 } });
+  assert.deepEqual([all.noBase, all.missing], [['ERC'], []]);
+  assert.equal(openCount(p), 7); // 2 + 3 unknown, 1 DRC, 1 grid: what was there before does not count
+  assert.ok(findingsOf(p, 'base').list.every((f) => ['existing', 'fixed'].includes(f.state)));
+  assert.ok(findingsOf(p, 'head').list.every((f) => f.state !== 'fixed'));
+  assert.deepEqual(findingsOf(PROJ({})).missing, ['ERC', 'DRC']);
+  assert.deepEqual(findingsOf(PROJ({}, { schematic: null })).missing, ['DRC']); // a panel has no ERC to miss
+  assert.deepEqual(findingsOf({ slug: 'x', checks: 5 }).list, []);
+});
+
+test('findings: a worse one is new, with what base said; a result that head lost is a state of its own', () => {
+  const worse = { flags: ['worse_violation'], class: 'A', layer: 'F.Cu', base: { within: false, Z: 61.3, length_out_mm: 10 }, head: { within: false, Z: 85.2, length_out_mm: 30, nets: ['/A', '/B'], nets_out: [{ net: '/B' }] } };
+  const p = PROJ({
+    drc: { compared: true, head_count: 1, new: [V({ description: 'actual 0.05 mm', was: 'actual 0.15 mm', base: { severity: 'warning', description: 'actual 0.15 mm', pos_mm: [1, 2] } })], existing: [], fixed: [] },
+    impedance: { rows: [worse, { flags: ['no_result'], class: 'B', layer: 'F.Cu', base: { within: true, Z: 50 }, head: { within: null, error: 'no gap' } }] },
+  });
+  const { list } = findingsOf(p);
+  assert.deepEqual(list.map((f) => [f.state, f.was]), [['new', 'actual 0.15 mm'], ['new', '61.3 Ω, 10.0 mm out of tolerance'], ['noresult', '50.0 Ω']]);
+  assert.deepEqual(list[1].nets, ['/B']); // the net that is out, not all of the class
+  assert.match(list[2].text, /no result in head \(no gap\)/);
+  assert.equal(openCount(p), 3);
+  const base = findingsOf(p, 'base').list; // base has its own words
+  assert.deepEqual(base.map((f) => [f.check, f.severity, f.text, f.was]).slice(0, 1), [['DRC', 'warning', 'actual 0.15 mm', '']]);
+  assert.deepEqual(base.map((f) => f.state), ['existing', 'existing']);
+  // an older review only has the figures
+  const old = (b, h) => impedanceState({ flags: ['violation'], base: { within: false, ...b }, head: { within: false, ...h } });
+  assert.equal(old({ worst_deviation_pct: 20 }, { worst_deviation_pct: -30 }), 'new');
+  assert.equal(old({ length_out_mm: 3 }, { length_out_mm: 9 }), 'new');
+  assert.equal(old({ nets: ['a'] }, { nets: ['a', 'b'] }), 'new');
+  assert.equal(old({ worst_deviation_pct: 20, nets: ['a'] }, { worst_deviation_pct: 20, nets: ['a'] }), 'existing');
+  assert.equal(impedanceState({ flags: [], base: { within: true }, head: { within: null } }), 'noresult');
+});
+
+test('findings: why one is not called existing, and where base has an existing one', () => {
+  const z = (flags, why, head = {}) => ({ flags, why, class: 'A', layer: 'F.Cu', base: { within: false, Z: 61.3, length_out_mm: 10 }, head: { within: false, Z: 61.3, nets_out: [], ...head } });
+  const p = PROJ({
+    drc: {
+      compared: true, head_count: 5, fixed: [], new: ['worse', 'changed', 'unsure', undefined].map((why) => V({ was: 'x', why })).concat(V({ why: 'constructor', was: 'x' })),
+      existing: [V({ pos_mm: [1, 2], base_pos_mm: [1, 42] }), V({ pos_mm: [1, 2], base_pos_mm: [1, 2.5] }), V({ base_pos_mm: 'x' })],
+    },
+    impedance: { rows: [z(['worse_violation'], 'net'), z(['violation', 'no_result'], null, { segments: [{}, { error: 'too thin' }] }), z(['worse_violation', 'no_result'], 'worse')] },
+  });
+  const { list } = findingsOf(p);
+  assert.deepEqual(list.filter((f) => f.state === 'new').map((f) => f.why), ['worse', 'changed', 'unsure', 'worse', 'worse', 'net', 'worse']);
+  assert.deepEqual(list.filter((f) => f.state === 'existing').map((f) => f.away), [40, 0.5, 0]);
+  assert.deepEqual(list.filter((f) => f.state === 'noresult').map((f) => f.text), ['on F.Cu: no result in head for a part of it (too thin)']);
+});
+
+test('findings: impedance and grid are only new when base was looked at', () => {
+  const out = { within: false };
+  assert.equal(impedanceState({ flags: ['new_violation'], head: out, base: null }), 'new');
+  assert.equal(impedanceState({ flags: ['new_violation'], head: out, base: { within: true } }), 'new');
+  assert.equal(impedanceState({ flags: ['new_violation'], head: out, base: { within: null } }), 'unknown');
+  assert.equal(impedanceState({ flags: ['unsorted_violation'], head: out }), 'unknown');
+  assert.equal(impedanceState({ flags: ['violation'], head: out }), 'existing');
+  assert.equal(impedanceState({ flags: ['fixed'], head: { within: true } }), 'fixed');
+  assert.equal(impedanceState({ flags: ['width_change'], head: { within: true } }), null);
+  assert.deepEqual([gridState({}, { change: 'added' }), gridState({}, { change: 'unchanged' }), gridState({ compared: false }, { change: 'added' })], ['new', 'existing', 'unknown']);
+});
+
+// --- the words of a change --------------------------------------------------------------------------------
+
+test('say: the backend\'s words, wrong types dropped; an older entry has none', () => {
+  const s = sayOf({ say: { title: 'R7', is: [['', '10K DNP', '4.7K'], ['footprint', 'A', 'B'], ['moved', null, null], 'x', [1, 2, 3], ['a']], lines: [['+', 'l'], ['*', 'x'], ['-', null]], note: 5, more_lines: -1 } });
+  assert.equal(sayText(s), 'R7 10K DNP → 4.7K, footprint A → B, moved, + l');
+  assert.deepEqual([s.note, s.moreLines, s.fields], ['', 0, []]);
+  assert.equal(sayText(sayOf({ say: { title: 'C1', is: [['added', null, '1u']] } })), 'C1 added 1u');
+  for (const c of [null, {}, { say: 'x' }, { say: { title: 3 } }]) assert.equal(sayOf(c), null);
+  assert.deepEqual(Object.keys(describeChange({ say: { title: 'R1' }, layer: 'B.Cu' })), ['title', 'detail', 'say', 'where']);
+});
+
+test('BOM: DNP in words', () => {
+  assert.deepEqual(dnpWords({ base: { dnp: true }, head: { dnp: false } }), ['DNP', 'populated']);
+  assert.deepEqual(dnpWords({ base: { dnp: false }, head: { dnp: true } }), ['populated', 'DNP']);
+  assert.deepEqual(dnpWords({ base: { dnp: true }, head: { dnp: true } }), ['DNP', 'DNP']);
+  assert.deepEqual(dnpWords({ base: null, head: { dnp: true } }), ['', 'DNP']);
+  assert.deepEqual(dnpWords({ base: {}, head: {} }), ['', '']);
 });
 
 // --- boxes toggle --------------------------------------------------------------------------------------
@@ -789,6 +910,7 @@ test('found: parts of the board, the BOM and the schematic; nets named ones firs
   assert.deepEqual(placesOf(f.nets.get('GND'), 'both').map((p) => p.sheet), ['root/power', 'root']);
   assert.deepEqual(placesOf(f.nets.get('GND'), 'base'), []);
   assert.equal(foundEntry(f, { kind: 'net', id: '/VPP/MCLR' }).id, '/VPP{slash}MCLR');
+  assert.deepEqual(['A{slash}B{comma}', '~{slash}', '~{RESET}', 'DATA[3]'].map(plainName), ['A/B,', '~{slash}', '~{RESET}', 'DATA[3]']); // as kipr/project/names.py
   assert.equal(netId(f, '/VPP/MCLR'), '/VPP{slash}MCLR');
   assert.equal(foundEntry(f, null), null);
   assert.doesNotThrow(() => buildFound(null, { base: { parts: 'x', nets: [1], sheets: 3 }, head: 'y' }));

@@ -147,8 +147,19 @@ boxes and wiring that only moved, with every pin on a net of the same name, are 
 schematic view's smart diff (default; the move-arrows button or `s` switches to the raw diff,
 remembered per browser, `smart=0` in the URL) outlines them faintly, washes them out of the ink
 diff and lists them in one collapsed "moved" group; the sheet list and counts leave out sheets with
-nothing else. A moved symbol whose value or connections changed stays a change. The report and PR
-comment use the smart diff (moved items collapsed and counted).
+nothing else. A moved symbol whose value or connections changed stays a change. The report uses the
+smart diff too (moved items collapsed and counted); the PR comment leaves them out.
+
+**In the words of a reviewer.** A change is one line: "R7 10K DNP → 4.7K", with the part number below and the other
+fields behind *Show fields*. Of an edited text only the lines that changed are shown. The change lists, the report and the
+PR comment take these words from one place ([contract](CONTRACT-project.md#say)). The BOM has a DNP column
+("DNP → populated"), and a reference in it leads to the part on the board.
+
+**New findings first.** The ERC/DRC tab starts with the findings the PR adds (ERC, DRC, grid, impedance), or says that there
+are none. A finding that base has too and that got worse is among the new ones, with what base said; so is one that may or may not be the same as in base
+([the rule](CONTRACT-project.md#existing)). What is as bad as before is folded into
+one line, what the PR fixed into another; a check that has a result in base and none in head is a line of its own. A finding opens its sheet, or its side of the
+board, at its place. When base has no result for a check, its findings are listed as "may be new or old" instead.
 
 The 3D view shows the board with its soldermask in every mode; *Soldermask* takes it off (laminate and bare copper).
 The board from the gerbers has two more options in the toolbar, remembered per browser: solder
@@ -216,8 +227,9 @@ Rows are flagged when they are **newly out of tolerance** (🔴), when a **stack
 more (computed on the base geometry, so it shows what the stackup alone did), and when the **width or gap**
 changed. It never fails the run: fabs hold ±10 %, and Er at frequency, pressed thickness and mask thickness usually
 matter more than the solver. The results are in `checks.impedance` ([contract](CONTRACT-project.md#impedance)),
-the summary (`Z out / checked`), the ERC/DRC tab of the viewer (symbols, every width group and the inputs in
-tooltips), the report, the PR comment (one line plus the flagged rows) and the ping.
+the report's summary (`Z out / checked`), the ERC/DRC tab of the viewer (rows out of tolerance among the findings, with
+links to their nets; the whole table with every width group and the inputs in tooltips below), the report, the PR comment
+(new ones, the others counted) and the ping (new ones).
 
 ### Fonts
 
@@ -276,7 +288,7 @@ without ever running PR code.
    PRIVILEGED: pull-requests: write, actions: read. No secrets, no checkout.
    Runs from the caller's DEFAULT BRANCH, so the kipr ref comes from merged code.
    resolve-pr (PR number verified via the API) → downloads only project-review.json (data)
-   → sticky comment with the summary table and links to the run's artifacts.
+   → sticky comment: each change once, new findings, links to the run's artifacts.
 ```
 
 There is no GitHub Pages preview (internal is private): the comment links to the artifacts of
@@ -445,7 +457,9 @@ Preview the comment for a local review: `kipr project ci make-comment --data rev
 | `kipr/project/discover.py` | changed projects, dependencies, checkout |
 | `kipr/project/export.py` | kicad-cli jobs, export cache, file-name mapping |
 | `boarddd.io.kicad.pcb` (`load`), `kipr/project/sch.py` | s-expression models of boards (boarddd's KiCad reader) and schematic hierarchies |
-| `kipr/project/diff_pcb.py`, `diff_sch.py`, `diff_net.py` | semantic diffs, BOM, netlist, ERC/DRC deltas |
+| `kipr/project/diff_pcb.py`, `diff_sch.py`, `diff_net.py` | semantic diffs, BOM, netlist, reading the ERC/DRC reports |
+| `kipr/project/names.py` | names in files and in KiCad's reports: one form for both |
+| `kipr/project/existing.py` | the one rule by which a finding is called existing: ERC/DRC deltas, impedance |
 | `kipr/project/grid.py` | schematic connection grid check (`checks.grid`) |
 | `kipr/project/impedance.py` | controlled-impedance check (`checks.impedance`, boarddd's KiCad reader, field solver and closed-form models) |
 | `kipr/project/ci/` | GitHub glue (above) |
