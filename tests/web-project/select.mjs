@@ -413,7 +413,9 @@ await part('list', async () => {
   await settle(page);
   l = await changeList();
   same([l.head, l.on, l.ticked], ['12 changes, 1 reviewed', 'U1', ['R2']], 'e marks a change as reviewed and goes to the next one');
-  await row('U5').locator('input').check();
+  await row('U5').locator('input').focus();
+  await page.keyboard.press('Space');
+  same(await page.evaluate(() => [document.activeElement.type, document.activeElement.closest('.change-row')?.querySelector('.change-title').textContent]), ['checkbox', 'U5'], 'the keyboard stays on the row');
   check(/2 of 12 reviewed/.test(await page.locator('.item-link.active').innerText()), 'the project list counts along');
   await page.reload();
   await settle(page);

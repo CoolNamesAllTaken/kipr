@@ -20,9 +20,23 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
 ## Views
 
 - **Projects** (`#/`): every changed project with summary counts (sheets, layers, components +/−/moved/
-  changed, nets, new ERC/DRC, off-grid schematic items), review-level errors. Sidebar list with the same chips and a filter.
+  changed, nets, new ERC/DRC, off-grid schematic items), review-level errors. Beside it, and beside every project, a list
+  with how much of each is reviewed, and a filter. A review of one project opens it, without this page.
 - **Project** (`#/p/<slug>/<tab>[/<item>]?<params>`): tabs Schematic, Layout, 3D PCBA, BOM, Netlist, ERC/DRC,
-  each with a change count; export problems (`errors`) in a collapsible notice; "Copy link".
+  each with the number of changes it shows, in the one header line with the version, the search and "Copy link"; export
+  problems (`errors`) and replaced fonts in one line of notices.
+- **Change list** (`changelist.js`; contract "ChangeList"): on the left of every tab the same list, each change once, in
+  the backend's words (`say.js`: before and after, part number, an edited text's changed lines; the other fields behind
+  *Show fields* of the picked one). Picking a change (`change=<id>`) shows it in the tab that is open, zoomed and outlined, or opens
+  one that can show it; picked again, its next place. It stays picked from tab to tab. `n` / `p` go through all of it and
+  on to the next project. Routing and the like is folded into one line ("260 tracks rerouted"), which `n` opens; quiet
+  lines (refills without a visible change, moved items, minor differences) it passes by. Long lists have a filter.
+  - A tick marks a change as reviewed (`e`, or *Mark as reviewed*, ticks it and goes to the next one that isn't). Ticks are kept in the
+    browser per pull request (`reviewed.js`), by the change's id: a change that a later push alters starts unticked.
+  - A tab opens on the first change that is not reviewed, on its sheet or its side of the board, unless the address says
+    what to show (a view, a spot, a part, a zoom).
+- **Copy link** (`place.js`): the address, where it opens for others, too. In a review file it is the pull request, the
+  place in words, and a code; pasted into the review (anywhere on the page) the code goes to the place.
 - **Version** (*Compare / Base / Head* beside the tabs, key `c`, `ver=base|head`; `version.js`): both versions in the
   view's own compare mode, or one alone, in every tab. Schematic, layout and 3D then show that side only, without
   the compare modes; the BOM, the netlist and ERC/DRC list all of that version. A project with one version
@@ -33,14 +47,13 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   one version or not in the view on show, what the other version calls a renumbered part, and leads to it in the schematic, layout and 3D; in the schematic it steps
   through a net's places. A pick from the list brings it into view, a click on it (copper, part, wire, symbol) does not
   move anything. `Esc` clears it.
-- **Schematic** (`…/schematic/<sheet id>?mode=side|diff|onion|swipe&c=<change>&at=x,y[,w,h]`): sheet list with status and
+- **Schematic** (`…/schematic/<sheet id>?mode=side|diff|onion|swipe&at=x,y[,w,h]`): a menu of the sheets with status and
   change counts; side by side with synced pan/zoom, red/green ink diff (removed/added ink, unchanged dimmed),
-  onion skin (opacity slider), swipe. The change list (`sheets[].changes`) zooms to each `bbox_mm` and
-  highlights it, in the backend's words (`say.js`: before and after, part number, an edited text's changed lines; the
-  other fields behind *Show fields*); a moved item is highlighted at `base_bbox_mm` / `head_bbox_mm` on the base / head pane.
-  Without itemised changes the ink diff's changed areas are listed instead. `at` zooms to and outlines a
+  onion skin (opacity slider), swipe. The picked change is highlighted at its `bbox_mm`, a moved item at
+  `base_bbox_mm` / `head_bbox_mm` on the base / head pane.
+  Without itemised changes the ink diff's changed areas are the places of the sheet's entry. `at` zooms to and outlines a
   point (4 mm box) or box in sheet mm; the ERC and grid findings of the ERC/DRC tab link here with it.
-- **Layout** (`…/layout[/<layer>]?view=real|layers&side=top|bottom&mode=…&c=…&at=x,y`): gerbers rendered with
+- **Layout** (`…/layout[/<layer>]?view=real|layers&side=top|bottom&mode=…&at=x,y`): gerbers rendered with
   boarddd/gerber, in two views (`v`). Both show the side looked at (`s`); from below everything is mirrored, as on the
   board itself.
   - *Real*: the board as it is made (`addBoardLayers`: substrate, finish in mask openings, mask, silk clipped, transparent
@@ -48,12 +61,12 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
     the parts are their 3D models seen straight from above or below (`parts2d.js`, `pcba3d/parts.js`), loaded when first
     switched on; one without a model is a dashed outline.
   - *Layers*: the ticked layers in KiCad colours (`on=F.Cu,B.Cu`, `all`, `none`; presets All / Front / Back / Copper /
-    Changed), *Opaque*, the near side in front, or *X-ray* (`x`, `look=xray`), each layer see-through.
+    Changed; the menu lists the layers that differ, the others behind *All layers*), *Opaque*, the near side in front, or *X-ray* (`x`, `look=xray`), each layer see-through.
   - Addresses from before these views still open: `view=top|bottom` is Real, with a layer that layer in Layers.
 
   Diff compares in Real everything of the side that differs (also solder paste and blind holes that aren't on show; what
   has no drawing is named in a note), in Layers the selected layer (`analyzeLayerDiff` + `renderLayerDiff`),
-  over the dimmed board. Same compare modes as the schematic, change list with zoom, a measure tool (Δx, Δy, distance in
+  over the dimmed board. Same compare modes as the schematic, a measure tool (Δx, Δy, distance in
   mm), cursor readout in board mm (over the stage). Renders are re-done at a higher resolution after zooming in. DRC findings link here with
   `at=x,y` and `view=` the side they are on, or with their inner layer; a change or link turns to the side and view its layer can be seen in. The frame is the board; documentation
   layers (fab, Dwgs/Cmts/Eco/User.N, Margin) that are ticked in Layers, or diffed, widen it to their `extent_mm` (notes
@@ -89,11 +102,13 @@ python3 OUT/serve.py                          # 127.0.0.1, random port, opens th
   changes in the schematic and layout views (every compare mode) and the 3D Markers. Hidden, a selected
   change still zooms there and flashes its outline for a second.
 - The schematic / layout stages and the 3D view fill the window below the toolbars (`fillViewport` in
-  util.js sets `--fill-h`, min 360 px); the side and change columns scroll on their own. Narrow screens
-  (≤ 760 px) get a fixed-height stage and page scroll.
+  util.js sets `--fill-h`, min 360 px); the change list and the layer menu scroll on their own. On a narrow screen
+  (≤ 760 px) the drawing is on top and the change list under it, one row to swipe.
 - **3D PCBA**: mounts `pcba3d/index.js` (`mountPcba3d(el, project, baseUrl, options) -> {destroy()}`), or from
   file:// the prebuilt `pcba3d/pcba3d.bundle.js`; a placeholder when the module is missing. Once the
-  module has loaded its data, `.pcba3d-host[data-ready]` holds its error count (the browser tests wait on it).
+  module has loaded its data, `.pcba3d-host[data-ready]` holds its error count (the browser tests wait on it). Once loaded it
+  is kept while another tab is open (`park()` / `resume()`) and freed when another project opens. The address holds the
+  compare mode (`mode=overlay|highlight`) and, once it was moved by hand, the camera (`cam=`: position, target and up, mm).
 - **BOM / Netlist**: filter box (all terms must match), status filter, sortable columns; base → head values as del/ins.
   Filters are in the URL (`q`, `st`). A reference in the BOM opens the part in the layout, or in the schematic when it is
   not on the board.
@@ -105,7 +120,7 @@ Every render of a sheet or board frames an explicit box in KiCad mm (never "fit"
 change boxes and the measure tool all share one coordinate system: sheet SVG viewBox = sheet mm, PCB SVG
 viewBox = board mm, gerber (x, y) = (kicad_x − gx, gy − kicad_y) with `board.gerber_origin_mm` = (gx, gy).
 
-Keyboard: `1`–`6` tabs, `c` compare / base / head, `/` find a part or net, `j`/`k` project, `[`/`]` previous / next layer (in any compare mode) or sheet; mode and zoom stay, `n`/`p` change, `m` compare mode,
+Keyboard: `1`–`6` tabs, `c` compare / base / head, `/` find a part or net, `j`/`k` project, `[`/`]` previous / next layer (in any compare mode) or sheet; mode and zoom stay, `n`/`p` change, `e` mark as reviewed, `m` compare mode,
 `v` board view, `f` fit, `r` measure, `t` theme, `Esc` clear, `?` help. `/` is the table's filter in the BOM and the netlist, the
 project filter in the ERC/DRC tab and the overview. (A second `/` can't lead from the search on to the project filter: net names begin with it.) Dark/light follows the
 system until toggled (remembered per browser; `data-theme` on `<html>`, which `pcba3d/` reads too).

@@ -37,7 +37,7 @@ export function createSchematicView(project, container, ctx) {
     container.append(el('div', { class: 'empty' }, project.schematic ? 'No sheets in this schematic.' : 'No schematic in this project (or it was not exported).'));
     return { destroy() {} };
   }
-  let sheet = pickSheet(sheets, ctx.route.item);
+  let sheet = pickSheet(sheets, ctx.changes.ahead('schematic')?.sheet ?? ctx.route.item);
   let sheetView = null;
   let found = null; // the project's parts and nets, once read
   let destroyed = false;

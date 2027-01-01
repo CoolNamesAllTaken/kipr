@@ -129,6 +129,20 @@ tab and tool works as from `serve.py`. The PR comment links to it first. A revie
 of a file are nearly the same, so they are packed together with zstd, whose window reaches from one to the other. The file holds the
 boards themselves: whoever has it can read them.
 
+### One change list
+
+On the left of every tab is the same list: each change once, however many sheets, layers or views it shows in. A click shows it
+in the tab that is open, and it stays picked in the others; `n` and `p` go through the whole review, project by
+project. A tick marks a change as reviewed (`e` ticks it and goes on), kept in your browser for this pull request; when a later push alters a change, its tick
+is gone. The viewer opens on the first change that isn't reviewed.
+
+What needs no look is folded into one line at the end: "2 zones refilled, no visible change", items that only moved. KiCad fills zones
+again on every save; a refill is listed by itself when its edge moved visibly, or when it touches something else or comes closer to another
+net ([the rule](CONTRACT-project.md#pcb)). Hundreds of rerouted tracks are one line, too, which opens.
+
+*Copy link* in a review file copies the pull request's address and a code. Whoever has the same review pastes it there and
+is at the same place.
+
 ### One version, parts and nets
 
 Beside the tabs, *Compare / Base / Head* shows both versions (each view's own
@@ -146,12 +160,12 @@ compares each sheet's connectivity (named by the netlist) instead: symbols, labe
 boxes and wiring that only moved, with every pin on a net of the same name, are `move_only`. The
 schematic view's smart diff (default; the move-arrows button or `s` switches to the raw diff,
 remembered per browser, `smart=0` in the URL) outlines them faintly, washes them out of the ink
-diff and lists them in one collapsed "moved" group; the sheet list and counts leave out sheets with
+diff and folds them into one line of the change list; the sheet list and counts leave out sheets with
 nothing else. A moved symbol whose value or connections changed stays a change. The report uses the
 smart diff too (moved items collapsed and counted); the PR comment leaves them out.
 
 **In the words of a reviewer.** A change is one line: "R7 10K DNP → 4.7K", with the part number below and the other
-fields behind *Show fields*. Of an edited text only the lines that changed are shown. The change lists, the report and the
+fields behind *Show fields*. Of an edited text only the lines that changed are shown. The change list, the report and the
 PR comment take these words from one place ([contract](CONTRACT-project.md#say)). The BOM has a DNP column
 ("DNP → populated"), and a reference in it leads to the part on the board.
 

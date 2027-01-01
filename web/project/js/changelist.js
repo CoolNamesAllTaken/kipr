@@ -187,6 +187,7 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     prevBtn.disabled = nextBtn.disabled = !all.length;
     const shown = plain.filter(matches);
     const top = body.scrollTop;
+    const focus = focused();
     clear(list); clear(folds);
     list.append(...shown.map(row));
     folds.append(...data.groups.filter((g) => !(g.key === 'moved' && !smartOn())).map(renderFold).filter(Boolean));
@@ -195,11 +196,24 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     markBtn.hidden = !active || !current || !all.includes(current);
     markBtn.textContent = current && done(current) ? 'Mark as not reviewed' : 'Mark as reviewed';
     notKept.hidden = reviewed.kept;
+    focus?.();
+  }
+  /** The rows are made anew: what gives the keyboard's focus back to the same row, null when it is elsewhere. */
+  function focused() {
+    const f = document.activeElement;
+    if (!body.contains(f)) return null;
+    const id = f.closest('.change-row')?.dataset.id;
+    const group = f.closest('.change-fold')?.querySelector('.change-group')?.dataset.group;
+    const tick = f.matches('input');
+    return () => {
+      const li = id ? [...body.querySelectorAll('.change-row')].find((x) => x.dataset.id === id) : [...body.querySelectorAll('.change-fold')].find((x) => x.querySelector('.change-group').dataset.group === group);
+      li?.querySelector(tick ? ':scope > input' : id ? '.change' : 'summary')?.focus({ preventScroll: true });
+    };
   }
 
   function tell() { for (const fn of [...listeners]) fn(); }
 
-  /** Show an entry: picked again, its next place. `quietly`: as it was before (from the URL). */
+  /** Show an entry; picked again: its next place. `go: false`: in the view that is opening, whichever has it. */
   function pick(e, { place = null, go: open = true } = {}) {
     const again = active && e === current;
     const here = e.places[tab()] || [];
@@ -258,6 +272,13 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
       if (tabsOf(current).includes(view)) bring = false;
       return { entry: current, place: places[at % Math.max(places.length, 1)] || null, bring: b };
     },
+    /** Where the view that opens now is about to go: a place, or null when it stays as it was left. */
+    ahead(view) {
+      if (!active || !current) return null;
+      const places = current.places[view] || [];
+      if (!tabsOf(current).includes(view)) return peek?.places[view]?.[0] || null;
+      return bring ? places[at % Math.max(places.length, 1)] || null : null;
+    },
     /** Go there again, or in the view that opens next. */
     askBring() { bring = active; },
     get entry() { return active ? current : null; },
@@ -274,9 +295,12 @@ export function createChanges(project, { tab, go, further, reviewed, changed }) 
     firstTab() { const e = listed().find((x) => !done(x)) || listed()[0]; return e ? tabsOf(e).find((t) => t !== 'bom') || null : null; },
     /** A drawing that differs without a known change: where it differs, once that is measured. */
     setRegions(view, item, boxes) {
+      if (!boxes.length) return;
       for (const e of data.items) {
         const p = e.places[view]?.[0];
-        if (p && !p.change && (p.sheet ?? p.layer) === item) { e.places[view] = boxes.map((b) => ({ ...p, box: b })); if (e === current && active) { bring = true; tell(); } }
+        if (!p || p.change || p.box || (p.sheet ?? p.layer) !== item) continue; // known already
+        e.places[view] = boxes.map((b) => ({ ...p, box: b }));
+        if (e === current && active) { bring = true; tell(); }
       }
     },
     params: () => ({ change: active && current ? current.id : null }),
