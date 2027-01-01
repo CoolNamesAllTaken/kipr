@@ -56,8 +56,8 @@ export function createPcba3dView(project, container, ctx) {
       found = f;
       if (destroyed) return;
       applySelection();
-      applyChange();
-      if (ctx.route.params.cam) h?.setCamera?.(ctx.route.params.cam);
+      const went = applyChange();
+      if (ctx.route.params.cam && !went) h?.setCamera?.(ctx.route.params.cam);
     });
   };
   if (OFFLINE) {
@@ -126,13 +126,14 @@ export function createPcba3dView(project, container, ctx) {
     if (move && b) handle.focusNet(b, outside.length === 1 ? outside[0] : null);
   }
 
-  /** The picked change: its part, selected and gone to. */
+  /** The picked change: its part, selected and, when it is asked for, gone to (then true). */
   function applyChange() {
-    if (parked) { missed = true; return; }
-    if (!handle?.view || !found || destroyed || selection()) return;
+    if (parked) { missed = true; return false; }
+    if (!handle?.view || !found || destroyed || selection()) return false;
     const now = ctx.changes.now('pcba3d');
-    if (now?.entry.ref && handle.focus(now.entry.ref, { frame: now.bring })) return;
+    if (now?.entry.ref && handle.focus(now.entry.ref, { frame: now.bring })) return now.bring;
     handle.clearSelection();
+    return false;
   }
 
   /** Only the outer layers can be seen on the 3D board: say so when the net has copper elsewhere (the X-ray shows it). */

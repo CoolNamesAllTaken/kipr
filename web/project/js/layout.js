@@ -142,19 +142,21 @@ export function createLayoutView(project, container, ctx) {
   if (noGl && hasGerbers) { note.hidden = false; note.textContent = noGl; }
   if (!hasGerbers) { note.hidden = false; note.textContent = 'No gerbers in this export; showing the per-layer SVGs.'; }
 
-  // --- the boxes around the changes: those the list shows one by one (routing, attributes and minor differences are
-  // folded there), without the refills nobody can see
+  // --- the boxes around the changes: not around what the list folds away as bulk (routing, attributes) or as not worth
+  // a look (refills nobody can see, minor differences)
   const toItem = (c) => ({ what: c.what, box: bbox(c.bbox_mm), sides: bbox(c.base_bbox_mm) || bbox(c.head_bbox_mm) ? { base: bbox(c.base_bbox_mm), head: bbox(c.head_bbox_mm) } : null, layer: typeof c.layer === 'string' ? c.layer : null, layers: arr(c.layers).concat(arr(c.holes)).filter((x) => typeof x === 'string') });
   const allChanges = arr(pcb.changes).filter(obj);
-  const changeItems = allChanges.filter((c) => !c.minor && !['routing', 'properties', 'minor'].includes(c.group) && obj(c.refill)?.quiet !== true).map(toItem);
+  const quiet = new Set(ctx.changes.data.groups.filter((g) => g.quiet || g.key === 'properties' || g.key === 'routing').map((g) => g.key));
+  const folded = new Set(ctx.changes.data.items.filter((x) => quiet.has(x.group) || (x.group && ['track', 'via'].includes(x.kind))).flatMap((x) => x.places.layout.map((p) => p.change)));
+  const changeItems = allChanges.filter((c) => !folded.has(c)).map(toItem);
 
   /** Show the picked change: on its side of the board or its layer, zoomed to it and outlined. */
-  async function applyChange(zoom = true) {
+  function applyChange() {
     if (!stage) return;
     const now = ctx.changes.now('layout');
     const place = now?.place;
     if (!place) { stage.highlight(null); return; }
-    if (now.bring && zoom) {
+    if (now.bring) {
       if (place.layer) showLayer(layers.find((x) => x.id === place.layer));
       if (place.box) stage.zoomTo(grow(place.box, Math.max(4, Math.max(place.box.w, place.box.h) * 0.4))); // with what is around it
       pushRoute();
