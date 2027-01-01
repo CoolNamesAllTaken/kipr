@@ -1,12 +1,13 @@
 // One version at a time, the soldermask, and finding parts and nets, in every view.
 //
 //   node select.mjs --site OUT [--mode http|single] [--browser chromium|firefox|webkit [--executable FILE]] [--shots DIR]
-//                   [--only version,find,findings,changes,list,names,views,3d,kept,xray,planes]     (OUT: make_mock.py --site)
+//                   [--only version,find,findings,changes,list,ticks,folds,places,names,views,3d,kept,xray,planes]     (OUT: make_mock.py --site)
 // version: Compare / Base / Head beside the tabs shows one pane without the compare modes, stays from tab to
 //   tab and is in the URL (ver=); a project with one version shows that one; the tables list that version.
 // list: the one change list beside every view: opens on the first change, stays the same from tab to tab, n and p go
-//   through all of it, ticks are kept and fall off a change that was altered, folded lines, filter, Copy link and
-//   pasting, one header line, the drawing's share of a laptop's window, and a phone.
+//   through all of it. ticks: they are kept and fall off a change that was altered; one header line and the drawing's
+//   share of a laptop's window. folds: folded lines, filter. places: an address that is being opened wins, Copy link and
+//   pasting, and a phone.
 // kept: the 3D view is the same one after another tab, its mode and camera are in the address, and it is freed when
 //   another project opens.
 // find: "Find part or net" by reference, value and net name, with the keyboard; a part is outlined and named, the
@@ -107,7 +108,9 @@ const AMBER = [255, 194, 26]; const BLUE = [77, 184, 255];
 
 async function part(name, fn) {
   if (only && !only.has(name)) return;
+  const from = Date.now(); const [n, bad] = [checks, problems.length];
   try { await fn(); } catch (e) { problems.push(`${name}: stopped: ${e.message.split('\n')[0]}`); await shot(`${name}-stopped`).catch(() => {}); }
+  console.log(`  ${name}: ${checks - n} checks, ${problems.length - bad} problems, ${Math.round((Date.now() - from) / 1000)} s`);
 }
 
 await part('version', async () => {
@@ -395,7 +398,7 @@ await part('list', async () => {
   // n goes through all of it, into the view that can show the change, and on to the next project
   await open(`${P}/layout?view=real&side=top`);
   const seen = [];
-  for (let k = 0; k < names.length; k++) { await page.keyboard.press('n'); await settle(page); seen.push([(await changeList()).on, page.url().split('/')[5].split('?')[0].split('%')[0]]); }
+  for (let k = 0; k < names.length; k++) { await page.keyboard.press('n'); await settle(page); seen.push([(await changeList()).on, /#\/p\/[^/]+\/(\w+)/.exec(page.url())?.[1]]); }
   same(seen.map(([x]) => x), names, 'n goes through the whole list');
   same([seen.find(([x]) => x === 'U5')[1], seen.find(([x]) => x === 'zone')[1]], ['schematic', 'layout'], 'a change the open view does not have opens the one that has it');
   await page.keyboard.press('n');
@@ -405,7 +408,11 @@ await part('list', async () => {
   await settle(page);
   same([/demo_board/.test(page.url()), (await changeList()).on], [true, names.at(-1)], 'and p back again');
 
-  // ticks: kept in the browser, one key ticks and goes on
+});
+
+await part('ticks', async () => {
+  let l;
+  // kept in the browser, one key ticks and goes on
   await open(`${P}/schematic/root`);
   await row('R2').locator('.change').click();
   await settle(page);
@@ -460,7 +467,10 @@ await part('list', async () => {
   await page.evaluate(() => localStorage.removeItem('kipr.reviewed'));
   same(await storedTicks(), 0, 'nothing is kept without ticks');
 
-  // folded lines
+});
+
+await part('folds', async () => {
+  let l;
   await open('#/p/planes/layout?view=layers&side=top');
   l = await changeList();
   same([l.head, l.names, l.folds], ['263 changes, 0 reviewed', ['R1', 'R10', 'GND zone'], ['260 tracks rerouted', '2 zones refilled, no visible change']], 'many of a kind are one line, the refill that came closer to another net is not');
@@ -489,6 +499,9 @@ await part('list', async () => {
   await page.locator('.changes-tools input[type=checkbox]').uncheck();
   await row('R1').locator('input').uncheck();
 
+});
+
+await part('places', async () => {
   // another address while the view is still writing its own (the zoom, once it has settled): the new one wins
   await open(`${P}/layout?view=real&side=top`);
   for (const wait of [0, 120, 190, 210]) {

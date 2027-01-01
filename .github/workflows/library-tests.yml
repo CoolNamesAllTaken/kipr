@@ -16,6 +16,7 @@ on:
       - "kipr/project/classify.py"
       - "kipr/project/diff_pcb.py"
       - "kipr/project/diff_sch.py"
+      - "kipr/project/fingerprint.py"
       - "kipr/project/geom.py"
       - "kipr/project/sch.py"
       - "kipr/project/stack.py"
