@@ -333,7 +333,7 @@ old ones. `refill` judges a zone of which only the copper differs (`kipr/project
 see. Never when an edge moved by more than 0.02 mm or 0.1 mm² differ in all, when the copper falls into other pieces or has other
 holes (`pieces: [before, after]`; then nothing else is measured), touches other pads, tracks or vias of its net (`contacts: true`), or comes closer to copper of another
 net, by more than the 0.002 mm of rounding (`closer: [net, mm before, mm after]`). Quiet refills get no box in the viewer and one
-line together. Measuring takes seconds on a large board; of refills with more than 60,000 changed edges in all, the rest is
+line together. Measuring takes seconds on a large board; of refills with more than 200,000 changed edges in all, the rest is
 listed without (`unmeasured: true`, "too many edges moved to compare them").
 
 **Minor changes.** Two footprint differences don't change the assembled board and are marked

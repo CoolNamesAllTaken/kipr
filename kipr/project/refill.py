@@ -23,7 +23,7 @@ VISIBLE_MM = 0.02  # an edge that moved less can't be seen, nor made
 NOISE_MM = 0.002  # distances within the rounding of the edges' arcs
 VISIBLE_MM2 = 0.1  # all differences of a zone together
 WINDOW_MM = 1.0  # how far around a changed edge other copper counts
-MAX_EDGES = 60_000  # changed edges of a board's refills that are measured, about a minute
+MAX_EDGES = 200_000  # changed edges of a board's refills that are measured: under half a minute
 MAX_TEXT = 40_000_000  # characters: not worth the minutes on a larger board
 
 _ZONE = re.compile(r"^([ \t]*)\(zone\b", re.M)
