@@ -137,8 +137,7 @@ def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
     whats, details = [], []
     pads = graphics = False
     if getattr(b, "text", b) != getattr(h, "text", h):  # else the same word for word
-        (bp, bg), (hp, hg) = board.looks(b), board.looks(h)
-        pads, graphics = bp != hp, bg != hg
+        pads, graphics = board.looks_changed(b, h)
     same_body = not pads and not graphics
     if b.lib_id != h.lib_id:
         if lib_name(b.lib_id)[1] == lib_name(h.lib_id)[1] and b.side == h.side and same_body:

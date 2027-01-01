@@ -10,9 +10,12 @@ of it is wanted: where its texts stand, which the items don't say.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 
+import numpy as np
 from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import Atom, Node, dumps, parse
 
@@ -202,25 +205,150 @@ _JUDGED = {"at", "layer", "attr", "locked", "model", "descr", "tags", "version",
            "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "fp_bbox", "fields_autoplaced"}
 
 
-def looks(f) -> tuple[str, str]:
-    """(pads, everything else drawn or set) of a footprint beside what diff_pcb.fp_whats looks at: where its texts stand and
-    how, clearances, thermal reliefs, ..."""
-    n = node(f)
-    if n is None:
-        return f.pads_key, f.graphics_key
+# of a footprint's items, those that KiCad writes in the board's frame and not in the footprint's
+_ON_BOARD = {"zone", "dimension", "point", "image", "barcode"}
+_PLACES = {"at", "xy", "start", "mid", "end", "center"}
+_TURNS = {"pad", "barcode"}  # and those with an angle of their own; a text's is the same upside down
+_CLOSED = {"fp_poly", "fp_rect", "fp_text_box", "table_cell"}
+SAME_PLACE = 1e-5  # mm; KiCad rounds each place to 0.000001 after a turn
+_QUOTED_OR_NUMBER = re.compile(r'"(?:[^"\\]|\\.)*"|(?<=[ (])-?\d+(?:\.\d+)?(?:e-?\d+)?(?=[ )])')
+
+
+def looks_changed(b, h) -> tuple[bool, bool]:
+    """Whether (the pads, anything else drawn or set) of a footprint differ beside what diff_pcb.fp_whats looks at: where its
+    texts stand and how, clearances, keepouts, ... All of it in the footprint's own frame: that it was moved or turned is no
+    change of its drawing."""
+    if node(b) is None or node(h) is None:
+        return b.pads_key != h.pads_key, b.graphics_key != h.graphics_key
+    moved = (b.x, b.y, b.rot) != (h.x, h.y, h.rot)
+    (bp, bo), (hp, ho) = _look(b, moved), _look(h, moved)
+    return not _alike(bp, hp), not _alike(bo, ho)
+
+
+def _look(f, moved: bool) -> tuple[list[str], list[str]]:
     pads, others = [], []
-    for c in _seen(n, LINKS):
+    at = node(f).child("at")
+    place = tuple((at.nums() + [0, 0, 0])[:3]) if at is not None else (f.x, f.y, f.rot)  # f's own are rounded to 0.0001 mm
+    for c in _seen(node(f), LINKS):
         if c.name == "pad":
-            at = (c.child("at").nums() + [0, 0, 0])[:3] if c.child("at") is not None else [0, 0, 0]
-            pads.append(f"{normal(c, drop={'at'})} {round(at[0], 6)} {round(at[1], 6)} {round((at[2] - f.rot) % 360, 4)}")
+            pads.append(_own(place, c))
         elif c.name in ("property", "fp_text"):
-            if c.child("at") is not None and not _hidden(c):  # its value is compared as a field; only its angle is the board's
-                at = (c.child("at").nums() + [0, 0, 0])[:3]
-                text = c.arg(1, "") if c.name == "fp_text" and c.arg(0) == "user" else ""
-                others.append(f"{str(c.arg(0)).capitalize() if c.name == 'fp_text' else c.arg(0)} {text} {normal(Node([Atom('text'), *c.children()]), drop={'at'})} {round(at[0], 6)} {round(at[1], 6)} {round((at[2] - f.rot) % 180, 4)}")
+            if c.child("at") is not None and not _hidden(c):  # its value is compared as a field
+                name = str(c.arg(0)).capitalize() if c.name == "fp_text" else str(c.arg(0))
+                text = [c.arg(1, "")] if c.name == "fp_text" and c.arg(0) == "user" else []
+                others.append(_own(place, Node([Atom("text"), name, *text, *c.children()])))
         elif c.name not in _JUDGED or c.name.startswith("fp_"):
-            others.append(normal(c) or "")
-    return "\n".join(sorted(pads)), "\n".join(sorted(x for x in others if x))
+            if moved and c.name == "zone":  # a fill is cut out anew where the part stands now
+                c = Node([x for x in c if not (isinstance(x, Node) and x.name.startswith("fill") and x.name != "fill")])
+            others.append(_own(place, c))
+    return pads, [x for x in others if x]
+
+
+def _from_one_corner(pts: Node) -> Node:
+    """A closed outline, begun at the corner that lies farthest in one direction: KiCad begins where the part's last turn put it."""
+    ends = [(x if x.name == "xy" else x.child("start") or x).nums() for x in pts.children()]
+    if not ends or any(len(e) < 2 for e in ends):
+        return pts
+    first = min(range(len(ends)), key=lambda i: ends[i][0] + 0.6180339 * ends[i][1])  # no edge on a grid runs across that
+    return Node([pts[0], *pts.children()[first:], *pts.children()[:first]])
+
+
+def _numbers(name: str, *values: float) -> Node:
+    return Node([Atom(name), *(Atom(f"{v:.6f}") for v in values)])
+
+
+def _own(place, c: Node) -> str:
+    """An item of a footprint in the footprint's own frame, in one form."""
+    if c.name == "dimension":
+        c = _dimension(c)
+    at, board_s = c.child("at"), c.name in _ON_BOARD
+    fx, fy, rot = place
+
+    def own(x: float, y: float) -> tuple[float, float]:
+        return geom.rotate(x - fx, y - fy, -rot) if board_s else (x, y)
+
+    def angle(a: float, full: int) -> float:
+        return round(round((a - rot) % full, 4) % full, 4)
+
+    def to(n: Node, top=False) -> Node:
+        if n.name in _PLACES and len(n.nums()) >= 2:
+            x, y, *turn = n.nums()
+            return _numbers(n.name, *own(x, y), *([angle(turn[0], 180)] if turn else []))
+        if n.name == "across":  # a direction
+            return _numbers(n.name, *geom.rotate(*n.nums()[:2], -rot))
+        two = {x.name: x.nums() for x in n.children() if x.name in ("start", "end")} if n.name in ("fp_rect", "fp_text_box", "table_cell") else {}
+        out = [to(x) if isinstance(x, Node) else x for x in n if not (top and x is at) and not (len(two) == 2 and isinstance(x, Node) and x.name in two)]
+        if len(two) == 2:  # turned by an odd angle KiCad writes its four corners
+            (x0, x1), (y0, y1) = (sorted(v) for v in zip(two["start"][:2], two["end"][:2]))
+            r = (n.nums("radius") or [0])[0]
+            k = r * (1 - math.sqrt(0.5))
+            corners = ((x0, y0, 1, 1), (x1, y0, -1, 1), (x1, y1, -1, -1), (x0, y1, 1, -1))
+            if r:  # and a rounded one as four arcs
+                ends = [((x, y + v * r), (x + k * u, y + v * k), (x + u * r, y))[::u * v] for x, y, u, v in corners]
+                out = [x for x in out if not (isinstance(x, Node) and x.name == "radius")]
+                out.append(Node([Atom("pts"), *(Node([Atom("arc"), *(_numbers(name, *q) for name, q in zip(("start", "mid", "end"), e))]) for e in ends)]))
+            else:
+                out.append(Node([Atom("pts"), *(_numbers("xy", x, y) for x, y, *_ in corners)]))
+        if n.name == "fp_rect":
+            out[0] = Atom("fp_poly")
+        if n.name in _CLOSED:
+            out = [_from_one_corner(x) if isinstance(x, Node) and x.name == "pts" else x for x in out]
+        return Node(out)
+    stands = ""
+    if at is not None:
+        x, y, a = (at.nums() + [0, 0, 0])[:3]
+        stands = " {:.6f} {:.6f} {} ".format(*own(x, y), 0 if c.name in ("image", "point") else angle(a, 360 if c.name in _TURNS else 180))
+    text = normal(to(c, True))
+    return f"{text}{stands}" if text or stands else ""
+
+
+def _dimension(c: Node) -> Node:
+    """Without what KiCad makes from the rest each time it opens the board: the measured value and where it stands."""
+    style = c.child("style") or Node()
+    kind, mode, along = (str(x.arg(0)) if x is not None else "" for x in (c.child("type"), style.child("text_position_mode"), style.child("keep_text_aligned")))
+    out = []
+    upright = str((c.child("orientation") or Node([Atom("")])).arg(0, 0)).split(".")[0] == "1"
+    for x in c:
+        name = x.name if isinstance(x, Node) else ""
+        if name == "gr_text":
+            measured, by_hand = kind in ("aligned", "orthogonal"), mode.split(".")[0] == "2"
+            x = Node([y if not isinstance(y, Node) or y.name != "at" else _numbers("at", *y.nums()[:2 if along else 3]) for y in x
+                      if not measured or y is x[0] or isinstance(y, Node) and (y.name != "at" or by_hand)])
+        elif name == "orientation":
+            continue
+        elif name == "height" and kind == "orthogonal":  # along x or y of the board
+            x = _numbers("across", *((x.nums()[0], 0.0) if upright else (0.0, x.nums()[0])))
+        out.append(x)
+    return Node(out)
+
+
+def _alike(a: list[str], b: list[str]) -> bool:
+    """Whether two lists of items are the same but for KiCad's rounding."""
+    if len(a) != len(b):
+        return False
+    one, two = Counter(a), Counter(b)
+    left: tuple[dict, dict] = {}, {}
+    for side, only in zip(left, (one - two, two - one)):
+        for x in only.elements():
+            numbers: list[float] = []
+
+            def take(m):
+                if m[0][0] == '"':
+                    return m[0]
+                numbers.append(float(m[0]))
+                return "#"
+            side.setdefault(_QUOTED_OR_NUMBER.sub(take, x), []).append(numbers)
+    if {k: len(v) for k, v in left[0].items()} != {k: len(v) for k, v in left[1].items()}:
+        return False
+    for k, mine in left[0].items():
+        other = np.array(left[1][k], float).reshape(len(mine), -1)
+        free = np.ones(len(mine), bool)
+        for x in np.array(mine, float).reshape(len(mine), -1):
+            at = np.flatnonzero(free & np.all(np.abs(other - x) <= SAME_PLACE, axis=1))
+            if not len(at):
+                return False
+            free[at[0]] = False
+    return True
 
 
 def expand(text: str, values: dict[str, str]) -> tuple[str, bool]:
