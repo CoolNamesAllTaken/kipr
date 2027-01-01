@@ -3,7 +3,7 @@
 ```sh
 cd tests/web-project && npm install          # playwright (dev only)
 source /workspace/projects/kipr-tools/bin/pw-env   # fleet container: Chromium libraries + args
-bash run_all.sh [--quick] [--real OUT] [--part served|file]   # everything below, or one half as CI does; SHOTS=dir keeps the screenshots
+bash run_all.sh [--quick] [--real OUT] [--part served|file|hostile]   # everything below, or one part as CI does; SHOTS=dir keeps the screenshots
 ```
 
 | file | what |

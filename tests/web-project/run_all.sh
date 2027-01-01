@@ -1,10 +1,10 @@
 #!/bin/bash
 # Every test of the project viewer, site builder and report.
 #
-#     bash tests/web-project/run_all.sh [--quick] [--real OUT] [--part served|file]
+#     bash tests/web-project/run_all.sh [--quick] [--real OUT] [--part served|file|hostile]
 #
-# --part: only one half, so that CI runs them side by side. served: unit tests, site and report, every browser test
-# over http; file: the viewer opened from disk and as one file, and hostile data. Without it: everything.
+# --part: only one of them, so that CI runs them side by side. served: unit tests, site and report, every browser test
+# over http; file: the viewer opened from disk and as one file; hostile: a pull request's hostile data. Without it: everything.
 #
 # Needs node 22, Python 3.11 (+ Pillow and cairosvg for the report images) and, for the browser
 # tests, playwright (`npm install` in this directory) with a Chromium that can start. On the fleet
@@ -20,7 +20,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --quick) quick="--quick" ;;
         --real) real="$2"; shift ;;
-        --part) part="$2"; shift; case "$part" in served|file) ;; *) echo "--part served|file" >&2; exit 2 ;; esac ;;
+        --part) part="$2"; shift; case "$part" in served|file|hostile) ;; *) echo "--part served|file|hostile" >&2; exit 2 ;; esac ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -29,7 +29,7 @@ work=$(mktemp -d)
 shots=${SHOTS:-$work/shots}
 mock="$work/mock"
 
-if [ "$part" != file ]; then
+if [ -z "$part" ] || [ "$part" = served ]; then
 echo "== node unit tests"
 node --test "$here/unit.test.mjs"
 echo "== python: site builder + report"
@@ -38,7 +38,7 @@ fi
 echo "== mock OUT + site + report"
 python3 "$here/make_mock.py" --out "$mock" --site
 (cd "$root" && python3 -m kipr.project.report --out "$mock")
-if [ "$part" != file ]; then
+if [ -z "$part" ] || [ "$part" = served ]; then
 echo "== screenshots (http)"
 node "$here/screens.mjs" --site "$mock" --shots "$shots/http" $quick
 echo "== view state kept across layers / sheets (mode, slider, zoom, boxes; back / forward, reload, tabs)"
@@ -48,7 +48,7 @@ node "$here/select.mjs" --site "$mock" --shots "$shots/select"
 echo "== stage fills the window (1920x1080, 2560x1440, 390x844)"
 node "$here/stage_height.mjs" --site "$mock" --shots "$shots/stage"
 fi
-if [ "$part" != served ]; then
+if [ -z "$part" ] || [ "$part" = file ]; then
 echo "== screenshots (file://, like an unzipped artifact)"
 node "$here/screens.mjs" --site "$mock" --shots "$shots/file" --mode file --quick
 node "$here/persist.mjs" --site "$mock" --mode file
@@ -58,6 +58,8 @@ node "$here/screens.mjs" --site "$mock" --shots "$shots/single" --mode single --
 node "$here/persist.mjs" --site "$mock" --mode single
 node "$here/single.mjs" --site "$mock" --shots "$shots/single-used"
 node "$here/select.mjs" --site "$mock" --mode single
+fi
+if [ -z "$part" ] || [ "$part" = hostile ]; then
 echo "== xss"
 node "$here/xss_check.mjs" --site "$mock" --mode both
 fi
