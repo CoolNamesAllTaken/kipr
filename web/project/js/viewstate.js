@@ -74,7 +74,7 @@ export function stepItem(list, cur, d, wrap = false) {
 
 // Params that are not a tab's own state: these are the same for every view (boxes.js, version.js, selection.js,
 // mask.js, xray.js); at= is a one-off "zoom here" from a link.
-const NOT_REMEMBERED = new Set(['boxes', 'at', 'ver', 'part', 'net', 'mask', 'xray']);
+const NOT_REMEMBERED = new Set(['boxes', 'at', 'ver', 'part', 'net', 'change', 'mask', 'xray']);
 
 /** Remember a project tab's route (item + params) in `mem` (a Map), so going back to that tab restores it. */
 export function rememberRoute(mem, r) {
@@ -103,6 +103,7 @@ export function layerNote(layer, mode, { bothSides = true, solo = true, version 
     return bothSides && only && only !== version ? `${id} is only in ${only}.` : null;
   }
   const diff = mode === 'diff';
+  if (layer.refilled === true) return `Zones of ${id} were filled again. No visible change.`;
   if (layer.status === 'unchanged') return `${id} is identical in base and head${diff ? ': the diff shows no changes' : ''}.`;
   if (bothSides && layer.status === 'added') return `${id} is only in head: ${diff ? 'all of it shows as added' : 'the base side is empty'}.`;
   if (bothSides && layer.status === 'removed') return `${id} is only in base: ${diff ? 'all of it shows as removed' : 'the head side is empty'}.`;
@@ -123,4 +124,16 @@ export function sheetNote(sheet, mode, { hasBase = true, hasHead = true, bothSid
   }
   if (mode === 'diff' && sheet.status === 'unchanged') return 'This sheet is identical in base and head: the diff shows no changes.';
   return null;
+}
+
+/**
+ * What a diff says about how much differs: "top: 3 changed areas on F.Cu, F.Paste", "B.Cu: 2 zones refilled, no visible
+ * change". Never a zero: the change list beside it may have a change there that no drawing shows. `on`: [{id, count}]
+ * of the layers compared, `refills`: zones on them that were only filled again, `names`: say which layers.
+ */
+export function areasText(what, on, { refills = 0, names = false } = {}) {
+  const n = on.reduce((a, l) => a + l.count, 0);
+  const zones = refills ? `${refills} zone${refills === 1 ? '' : 's'} refilled, no visible change` : '';
+  if (!n) return zones ? `${what}: ${zones}` : '';
+  return [`${what}: ${n} changed area${n === 1 ? '' : 's'}${names ? ` on ${on.filter((l) => l.count).map((l) => l.id).join(', ')}` : ''}`, zones].filter(Boolean).join(' · ');
 }

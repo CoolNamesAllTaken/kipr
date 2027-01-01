@@ -18,7 +18,7 @@ from boarddd.io.kicad import pcb
 from boarddd.io.kicad.sexpr import parse
 
 from .. import __version__
-from . import classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, grid, impedance, models, panel, say, sch, stack
+from . import areas, board as board_file, changelist, classify, diff_net, diff_pcb, diff_sch, discover, existing, export, find, fingerprint, grid, impedance, models, panel, refill, say, sch, stack, unsaid
 from ..common import fonts as fonts_mod
 from ..common import kicad_cli as kicad_cli_mod
 from ..common.git import Git
@@ -210,7 +210,7 @@ class ProjectReview:
                     if s.pcb_text is None:
                         with open(os.path.join(s.root, s.pcb), encoding="utf-8", errors="replace") as fh:
                             s.pcb_text = fh.read()
-                    s.board = pcb.load(s.pcb_text)
+                    s.board = board_file.load(s.pcb_text)
                 except Exception as e:  # noqa: BLE001
                     self.err(f"cannot parse {s.name} board {s.pcb}: {e}")
             if s.sch:
@@ -274,15 +274,66 @@ class ProjectReview:
                     if f:
                         path = self.copy(os.path.join(r.dir, f), self.rel("sch", side, sh["id"] + ".svg"))
                 sh[side] = path
-            if sh["status"] == "unchanged" and sh["base"] and sh["head"]:
-                same = export.same_content(os.path.join(self.out, sh["base"]), os.path.join(self.out, sh["head"]))
-                if same is False:
-                    sh["status"] = "modified"
-                    sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None,
-                                          "detail": "rendered page differs (e.g. page count or text variables in the title block)",
-                                          "say": say.words("Sheet", "only the drawn page differs, for example the title block")})
-                    sh.update(diff_sch.sheet_counts(sh["changes"]))
+            if sh["base"] and sh["head"]:
+                self.drawn_page(sh)
         return {"sheets": sheets}
+
+    def drawn_page(self, sh: dict) -> None:
+        """A page also shows what is not in its file: how many pages there are, the project's text variables, the drawing
+        sheet. Says which of them differ, or that the page does and nobody knows why."""
+        plots = [os.path.join(self.out, sh[n]) for n in SIDES]
+        if export.same_content(*plots) is not False:
+            return
+        b, h = self.page_inputs("base", sh["id"]), self.page_inputs("head", sh["id"])
+        rows = diff_pcb._rows(b, h)
+        if not rows and sh["changes"]:
+            return  # they say it
+        # the same on every sheet: one entry. All that differs, also what `rows` has no room for
+        fp = [[k, b.get(k), h.get(k)] for k in sorted({*b, *h}) if b.get(k) != h.get(k)] if rows else [export.content(f) for f in plots]
+        only_number = bool(rows) and all(r[0].startswith("page") for r in rows)  # "2 of 5" -> "2 of 6"
+        sh["changes"].append({"kind": "other", "what": "modified", "bbox_mm": None, **({"minor": True} if only_number else {}),
+                              "detail": "rendered page differs (e.g. page count or text variables in the title block)",
+                              "say": say.make("Sheet", rows or [["only the drawn page differs", None, None]]),
+                              "_fp": fingerprint.of("page", fp)})
+        sh["status"] = "modified"
+        sh.update(diff_sch.sheet_counts(sh["changes"]))
+
+    @staticmethod
+    def project_file(s) -> dict:
+        try:
+            data = json.loads(Path(s.root, s.pro).read_text(encoding="utf-8", errors="replace")) if s.pro else {}
+        except (OSError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def text_variables(self, s) -> dict[str, str]:
+        var = self.project_file(s).get("text_variables")
+        return {str(k): str(v) for k, v in var.items()} if isinstance(var, dict) else {}
+
+    def page_inputs(self, side: str, sheet_id: str) -> dict[str, str]:
+        """{what: value} of what a schematic page shows that is not in the sheet's file."""
+        s = self.sides[side]
+        sheets = s.schem.sheets if s.schem else []
+        me = next((x for x in sheets if x.id == sheet_id), None)
+        if me is None:
+            return {}
+        out = {"page number": me.page, "pages": str(len(sheets))}
+        data = self.project_file(s)
+        name = (data.get("schematic") or {}).get("page_layout_descr_file") if isinstance(data.get("schematic"), dict) else None
+        frame = ""
+        if isinstance(name, str) and name:
+            path = discover.resolve(name, self.pdir)  # None: outside the repository
+            try:
+                frame = Path(s.root, path).read_text(encoding="utf-8", errors="replace") if path else ""
+            except OSError:
+                pass
+            out["drawing sheet"] = name + (f" ({fingerprint.of(frame)[:6]})" if frame else "")
+        var = self.text_variables(s)
+        text = "\n".join([frame, *(x.raw for x in [*me.symbols, *me.elements, *me.subsheets]), *(t for _, t in me.rest)])
+        for _ in range(3):  # a variable in a variable
+            text += "\n".join(v for k, v in var.items() if f"${{{k}}}" in text)
+        out |= {f"${{{k}}}": v or "empty" for k, v in var.items() if f"${{{k}}}" in text}
+        return out
 
     def pcb_section(self, changes):
         b, h = self.sides["base"], self.sides["head"]
@@ -350,6 +401,8 @@ class ProjectReview:
         present = {s.name: {ly["name"] for ly in s.board.layers} if s.board else set() for s in (b, h)}
         spans = {s.name: self._blind_spans(s, files.get(s.name)) for s in (b, h)}
         layers = []
+        said = None
+        origin = board.get("gerber_origin_mm") or (0, 0)
 
         def entry(lid, kind, side, sources):
             st_sem = lid in touched
@@ -369,6 +422,25 @@ class ProjectReview:
             e["status"] = status
             e["semantic_changes"] = sum(1 for c in changes if lid in (c.get("layers") or [])
                                         or lid in (c.get("holes") or []))
+            if status == "modified":
+                here = [c for c in changes if lid in (c.get("layers") or []) and not c.get("minor")]
+                quiet = [c for c in here if (c.get("refill") or {}).get("quiet")]
+                at = None
+                if sources("base") and sources("head"):
+                    skip = frozenset().union(*(x.get(lid, ()) for c in quiet for x in c.get("_edges", ())))
+                    plots = [os.path.join(self.out, sources(sn)) for sn in SIDES]
+                    try:
+                        bits = areas.differences(*plots)
+                        at = areas.places(bits and [x for x in bits if x.edge not in skip], origin)
+                        nonlocal said
+                        said = said or unsaid.Said(changes, self.zones, [s.board for s in self.sides.values() if s.board is not None])
+                        e["_left"] = unsaid.layer(said, lid, bits, lambda: [export.content(f) for f in plots], origin)
+                    except OSError:
+                        pass
+                if at is not None:
+                    e["areas"] = at
+                if quiet and (len(quiet) == len(here) if at is None else not at["count"]):
+                    e["refilled"] = True  # its zones were filled again, nobody can see where
             if kind in pcb.DOC_KINDS:
                 # notes and drawings often sit outside the board: where they are, for the frame and report crop
                 ext = []
@@ -697,11 +769,17 @@ class ProjectReview:
         kind, pinfo = self.kind()
         pcb_changes, components = [], []
         if b.board is not None or h.board is not None:
+            for s in (b, h):
+                if s.board is not None:
+                    stem = s.pcb.rsplit("/", 1)[-1].removesuffix(".kicad_pcb") if s.pcb else ""
+                    board_file.resolve(s.board, {"FILENAME": stem + ".kicad_pcb", "PROJECTNAME": stem} | self.text_variables(s))
             empty = pcb.PcbFile([], [], {}, [], [], [], {}, None, {}, None, {})
             pcb_changes, components = diff_pcb.diff_boards(b.board or empty, h.board or empty)
             if kind == "panel":
                 pcb_changes, components = panel.annotate(pcb_changes, components, b.board or empty, h.board or empty)
                 pcb_changes = diff_pcb.sort_changes(pcb_changes)
+            self.zones = [refill.Zones(s.pcb_text) if s.board is not None and s.pcb_text else None for s in (b, h)] if any(c.get("_zone") for c in pcb_changes) else None
+            refill.annotate(pcb_changes, b.pcb_text, h.pcb_text, self.err, self.zones)
         self.timings["diff"] = time.monotonic() - t1
         self.wait_exports()
         t2 = time.monotonic()
@@ -756,6 +834,8 @@ class ProjectReview:
                     "timings_s": {k: round(v, 3) for k, v in self.timings.items()},
                     "exports": self.export_stats()})
         doc["changes_once"] = say.once(doc)
+        doc["change_list"] = changelist.build(doc)
+        changelist.strip(doc)
         return doc
 
     def info(self):
@@ -790,7 +870,7 @@ def run(repo: str, base: str, head: str, out: str, patterns=None, kicad_cli: str
         jobs: int = 4, cache_dir: str | None = None, step: bool = False, glb: bool = True,
         repo_url: str | None = None, no_export: bool = False, fast_checks: bool = False, log=print,
         significant_fields: str | None = None, grid_check: str = "changed", grid_mil: float = 50.0,
-        font_dirs=(), fetch_fonts: bool = True, font_cache: str | None = None) -> dict:
+        font_dirs=(), fetch_fonts: bool = True, font_cache: str | None = None, pr_number: int | None = None) -> dict:
     """`significant_fields`: see kipr.project.classify (None = the defaults). `grid_check`:
     changed | all | off, `grid_mil`: the schematic connection grid (see kipr.project.grid).
     `font_dirs`: font files for kicad-cli; `fetch_fonts`: download faces that are still missing
@@ -804,14 +884,14 @@ def run(repo: str, base: str, head: str, out: str, patterns=None, kicad_cli: str
     try:
         return _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb, repo_url,
                     no_export, fast_checks, log, cfg, grid_check, grid_mil, list(font_dirs or ()), fetch_fonts,
-                    font_cache)
+                    font_cache, pr_number)
     finally:
         classify.set_active(prev)
 
 
 def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb, repo_url, no_export,
          fast_checks, log, cfg, grid_check="changed", grid_mil=50.0, font_dirs=(), fetch_fonts=True,
-         font_cache=None) -> dict:
+         font_cache=None, pr_number=None) -> dict:
     git = Git(repo)
     shas = {"base": git.rev(base), "head": git.rev(head)}
     os.makedirs(out, exist_ok=True)
@@ -837,6 +917,7 @@ def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb,
         "base": {"sha": shas["base"], "ref": base, "short": shas["base"][:7]},
         "head": {"sha": shas["head"], "ref": head, "short": shas["head"][:7]},
         "repo": {"url": url, "blob": f"{url}/blob/{{sha}}/{{path}}" if url else None},
+        "pr": pr_number,
         "projects": [],
         "errors": top_errors,
     }
@@ -878,7 +959,7 @@ def _run(repo, base, head, out, patterns, kicad_cli, jobs, cache_dir, step, glb,
                 traceback.print_exc()
                 doc["projects"].append({"slug": slug, "name": proj.name, "path": proj.path, "status": proj.status,
                                         "kind": None, "panel": None, "summary": None, "schematic": None, "pcb": None, "pcba3d": None,
-                                        "bom": None, "netlist": None, "find": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
+                                        "bom": None, "netlist": None, "find": None, "change_list": None, "checks": {"erc": None, "drc": None, "grid": None, "impedance": None}, "fonts": None,
                                         "errors": pr.errors + [f"internal error: {e!r}"]})
     finally:
         if exporter:

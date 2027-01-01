@@ -78,7 +78,7 @@ jobs:
           if-no-files-found: ignore
 
   viewer-file:
-    # the other half of the viewer's browser tests, beside `unit`: together they take longer than a job may
+    # the viewer's browser tests, beside `unit` and `viewer-hostile`: together they take longer than a job may
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -97,7 +97,7 @@ jobs:
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends fonts-dejavu-core libcairo2
           python -m pip install -q -e ".[test]"
           (cd tests/web-project && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
-      - name: Viewer from disk and as one file, hostile data (tests/web-project/run_all.sh)
+      - name: Viewer from disk and as one file (tests/web-project/run_all.sh)
         env:
           SHOTS: ${{ runner.temp }}/shots/web-project
         run: bash tests/web-project/run_all.sh --part file
@@ -108,6 +108,29 @@ jobs:
           path: ${{ runner.temp }}/shots
           retention-days: 7
           if-no-files-found: ignore
+
+  viewer-hostile:
+    # hostile data in every view, three ways: a job of its own, `viewer-file` has no time left for it
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends fonts-dejavu-core libcairo2
+          python -m pip install -q -e ".[test]"
+          (cd tests/web-project && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+      - name: Hostile data (tests/web-project/run_all.sh)
+        run: bash tests/web-project/run_all.sh --part hostile
 
   kicad:
     runs-on: ubuntu-latest

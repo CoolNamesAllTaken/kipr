@@ -11,13 +11,16 @@ import { selection, select, selectionKey, takeMove, onSelection } from './select
 import { loadFound, foundEntry } from './found.js';
 import { layerList, brightColor } from './board.js';
 import { xrayShown, setXray, onXray } from './xray.js';
+import { debounce } from './util.js';
 import { createCopper, paintCopper, plainName, trackLines } from './copper.js';
 import { NET_COLORS, netBounds, boardHits, clickThrough, hitText, netId } from './layoutsel.js';
 
 export function createPcba3dView(project, container, ctx) {
   const host = el('div', { class: 'pcba3d-host' });
   container.append(host);
-  const stopFill = fillViewport(host, { watch: [ctx.head] });
+  let stopFill = fillViewport(host, { watch: [ctx.head] });
+  let parked = false; // another tab is open: nothing moves here until one comes back
+  let missed = false; // something was picked meanwhile
   let stops = [];
   let handle = null;
   let destroyed = false;
@@ -30,21 +33,34 @@ export function createPcba3dView(project, container, ctx) {
     onSelect: (ref, { frame }) => select(ref ? { kind: 'part', id: ref } : null, { bring: frame }),
     onBoard: (at) => { boardClick(at); },
     onHint: (at) => boardHint(at),
+    onView: () => writeView(),
+    mode: ctx.route.params.mode,
+    parts: false, // the change list is beside it
   };
+  // the address names the compare mode and where one looks from, once it was moved by hand
+  const writeView = debounce(() => { if (!destroyed && !parked && handle?.view) ctx.setRoute({ params: { mode: handle.mode === 'side' ? null : handle.mode, cam: handle.camera() } }); }, 250);
   host.append(el('div', { class: 'loading' }, 'Loading 3D view…'));
+  let version = null; // that the module shows
+  function setVersion(v) { version = v; handle?.setVersion?.(v); }
   const mount = async (mod) => {
     clear(host);
     const h = await mod.mountPcba3d(host, project, baseUrl, options);
     if (destroyed) { h?.destroy?.(); return; }
     handle = h;
-    h?.setVersion?.(versionOf(project)); // picked while the module was loading
+    setVersion(versionOf(project)); // picked while the module was loading
     stops = [syncToggle(host, 'markers', { get: boxesShown, set: setBoxesShown, on: onBoxes }), syncToggle(host, 'mask', { get: maskShown, set: setMaskShown, on: onMask }),
-      onSelection(() => { applySelection(); }), onXray((on) => { h?.setXray?.(on); noteNet(); })];
+      onSelection(() => { applySelection(); }), onXray((on) => { h?.setXray?.(on); noteNet(); }), ctx.changes.on(() => { applyChange(); })];
     h?.setXray?.(xrayShown());
     host.viewer3d = h; // for tests and scripts
     markReady(host, h);
     // the parts are there once the models are
-    Promise.all([loadFound(project), h?.ready]).then(([f]) => { found = f; applySelection(); });
+    Promise.all([loadFound(project), h?.ready]).then(([f]) => {
+      found = f;
+      if (destroyed) return;
+      applySelection();
+      const went = applyChange();
+      if (ctx.route.params.cam && !went) h?.setCamera?.(ctx.route.params.cam);
+    });
   };
   if (OFFLINE) {
     loadOfflineBundle().then(async (mod) => {
@@ -75,6 +91,7 @@ export function createPcba3dView(project, container, ctx) {
   const outer = (side) => copper.layers.find((l) => l.side === side) || null;
 
   async function applySelection() {
+    if (parked) { missed = true; return; }
     if (!handle?.view || !found || destroyed) return;
     const mine = ++token;
     const sel = selection();
@@ -83,7 +100,7 @@ export function createPcba3dView(project, container, ctx) {
     if (sel?.kind !== 'net') {
       if (shownNet) { handle.setNet(null); shownNet = null; netNow = null; ctx.setNote?.(null); }
       if (sel && entry && Object.values(entry.sides).some((s) => s?.boards.length)) handle.focus(sel.id, { frame: move });
-      else handle.clearSelection();
+      else if (!ctx.changes.entry) handle.clearSelection();
       return;
     }
     const id = entry?.id ?? sel.id;
@@ -109,6 +126,16 @@ export function createPcba3dView(project, container, ctx) {
     const outside = ['top', 'bottom'].filter((f) => shown.some((s) => on(s, f).length));
     const b = netBounds(...shown.map((s) => nets[s]));
     if (move && b) handle.focusNet(b, outside.length === 1 ? outside[0] : null);
+  }
+
+  /** The picked change: its part, selected and, when it is asked for, gone to (then true). */
+  function applyChange() {
+    if (parked) { missed = true; return false; }
+    if (!handle?.view || !found || destroyed || selection()) return false;
+    const now = ctx.changes.now('pcba3d');
+    if (now?.entry.ref && handle.focus(now.entry.ref, { frame: now.bring })) return now.bring;
+    handle.clearSelection();
+    return false;
   }
 
   /** Only the outer layers can be seen on the 3D board: say so when the net has copper elsewhere (the X-ray shows it). */
@@ -156,10 +183,26 @@ export function createPcba3dView(project, container, ctx) {
   }
 
   return {
-    destroy() { destroyed = true; stopFill(); for (const s of stops) s(); try { handle?.destroy?.(); } catch { /* module teardown errors are not ours */ } },
+    destroy() { destroyed = true; writeView.cancel(); stopFill(); for (const s of stops) s(); try { handle?.destroy?.(); } catch { /* module teardown errors are not ours */ } },
     focusRef(ref) { handle?.focus?.(ref); },
     /** Compare, or base / head alone (version.js): the camera and the selection stay. */
-    setVersion(v) { handle?.setVersion?.(v); applySelection(); },
+    setVersion(v) { setVersion(v); applySelection(); },
+    onParams(p) {
+      if (p.mode && p.mode !== handle?.mode) handle?.setMode?.(p.mode);
+      if (p.cam && p.cam !== handle?.camera?.()) handle?.setCamera?.(p.cam);
+    },
+    /** Another tab opens: the loaded boards stay, nothing is drawn. */
+    park() { parked = true; missed = false; writeView.cancel(); stopFill(); },
+    /** Back in the tab: as it was, with what was picked or switched meanwhile. */
+    resume(context) {
+      ctx = context;
+      parked = false;
+      stopFill = fillViewport(host, { watch: [ctx.head] });
+      if (handle && versionOf(project) !== version) setVersion(versionOf(project)); // only what is different: each draws the boards again
+      if (handle?.mode && ctx.route.params.mode && ctx.route.params.mode !== handle.mode) handle.setMode(ctx.route.params.mode);
+      noteNet();
+      if (missed) { applySelection(); applyChange(); }
+    },
     onKey(e) {
       if (e.key === 'b') { toggleBoxes(); return true; }
       if (e.key === 'x' && selection()?.kind === 'net') { setXray(!xrayShown()); return true; }

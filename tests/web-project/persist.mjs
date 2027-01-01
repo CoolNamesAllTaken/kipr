@@ -15,7 +15,7 @@
 // work from a layer checkbox, are ignored in the filter input and with Shift, and do not scroll the page.
 import fs from 'node:fs';
 import path from 'node:path';
-import { serve, launch, settle, args, singleFile, alone } from './harness.mjs';
+import { serve, launch, settle, args, singleFile, alone, pickSheet, allLayers } from './harness.mjs';
 
 const a = args(process.argv.slice(2), { shots: '', mode: 'http' });
 if (!a.site) { console.error('usage: node persist.mjs --site OUT [--shots DIR]'); process.exit(2); }
@@ -127,6 +127,7 @@ async function layout() {
   // --- layout -----------------------------------------------------------------------------------------
   await page.goto(`${base}${P}/layout/F.Cu?view=top&mode=swipe`);
   await stable();
+  await allLayers(page);
   await setSlider(0.3);
   await zoomIn();
   await page.keyboard.press('b'); // boxes off
@@ -268,7 +269,7 @@ async function schematic() {
   check(s0.mode === 'swipe' && s0.sw === '0.3' && s0.z, `schematic setup: ${JSON.stringify(s0)}`);
   const sheetIds = ['root/power', 'root/connectors', 'root/sensors'];
   for (const id of sheetIds) {
-    await page.locator('.side-item', { has: page.locator(`.side-name[title="${id}"]`) }).click();
+    await pickSheet(page, id);
     await stable();
     const sh = await snapshot();
     same(`schematic click ${id}`, s0, sh, id);
@@ -297,6 +298,7 @@ async function arrows() {
   // --- ↑ / ↓: up / down the layer list, stopping at the ends; the selection, render and URL follow -------
   await page.goto(`${base}${P}/layout?view=layers&mode=side`);
   await stable();
+  await allLayers(page);
   // window listeners run after the viewer's (document) one: did it prevent the default (scrolling)?
   const probe = () => page.evaluate(() => {
     window.__prevented = null;
@@ -341,7 +343,7 @@ async function arrows() {
   await page.locator('.layer-row input[type=checkbox]').nth(order.length - 1).click();
   await press('ArrowUp', order.at(-3), 'ArrowUp from a checkbox');
   // typing in the filter: ignored, not prevented
-  await page.locator('#sidebar input').focus();
+  await page.locator('#sidebar .filter input').focus();
   await page.keyboard.press('ArrowDown');
   await stable();
   check((await snapshot()).item === order.at(-3), 'arrows: ArrowDown in the filter input changed the layer');

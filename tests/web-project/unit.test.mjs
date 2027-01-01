@@ -14,6 +14,8 @@ import {
 import {
   mergeParams, sameSize, stepItem, rememberRoute, routeFor, layerNote, sheetNote, layoutView, layoutParams,
 } from '../../web/project/js/viewstate.js';
+import { areasText } from '../../web/project/js/viewstate.js';
+import { areasOf } from '../../web/project/js/board.js';
 import { safeUrl, assetUrl, commitUrl, blobUrl, bbox, parseViewBox, cellText, parseAtParam } from '../../web/project/js/util.js';
 import { matchesQuery, statusCounts, dnpWords, impedanceSideTitle, impedanceOf } from '../../web/project/js/tables.js';
 import { sheetSpotHash, sheetIdOf, boardSpotOf, findingsOf, openCount, impedanceState, gridState } from '../../web/project/js/findings.js';
@@ -27,6 +29,9 @@ import { selection, select, takeMove, setPlace, placeNow, selectionFromParams, s
 import { faceOf, pickDiffLayer, parseAt } from '../../web/project/js/layout.js';
 import { pickSheet } from '../../web/project/js/schematic.js';
 import { describeChange } from '../../web/project/js/changes.js';
+import { changesOf, sequence, countIn, isQuiet } from '../../web/project/js/changelist.js';
+import { createReviewed, reviewKey } from '../../web/project/js/reviewed.js';
+import { isShared, pullUrl, placeCode, placeText, routeIn } from '../../web/project/js/place.js';
 import { summaryChips, tabCount, projectsOf, tabsOf, kindTitle } from '../../web/project/js/app.js';
 
 // --- route ---------------------------------------------------------------------------------------
@@ -294,13 +299,114 @@ test('app: summary chips, tab counts, project list hygiene', () => {
   const p = { checks: { drc: { new: [{}, {}], existing: [{}], head_count: 3 } }, summary: { sheets_changed: 2, layers_changed: 0, components: { added: 1, moved: 3 }, nets_changed: 'x', erc: { new: 0 }, drc: { new: 2 } },
     bom: { rows: [{ status: 'added' }, { status: 'unchanged' }, null] } };
   assert.deepEqual(summaryChips(p.summary).map(([k, v]) => `${k}${v}`), ['sch2', '+1', 'mv3', 'DRC2']);
-  assert.equal(tabCount(p, 'schematic'), 2);
-  assert.equal(tabCount(p, 'pcba3d'), 4);
-  assert.equal(tabCount(p, 'bom'), 1);
   assert.equal(tabCount(p, 'checks'), 2);
+  assert.equal(tabCount(p, 'netlist'), 0);
+  assert.equal(tabCount({ summary: { nets_changed: 3 } }, 'netlist'), 3);
   const list = projectsOf({ projects: [{ slug: 'b', status: 'added' }, { slug: 'a', status: 'modified' }, { slug: 'a' }, { slug: '../x' }, { slug: '<img>' }, null, 'x'] });
   assert.deepEqual(list.map((x) => x.slug), ['a', 'b']);
   assert.deepEqual(projectsOf(null), []);
+});
+
+/** A project with one part in both files, a text, routing and a quiet refill. */
+const listed = () => ({
+  slug: 'demo',
+  schematic: { sheets: [{ id: 'root', title: 'Main', changes: [{ kind: 'symbol', ref: 'R7', what: 'value', bbox_mm: [1, 2, 3, 4] }, { kind: 'text', bbox_mm: [9, 9, 1, 1] }, { kind: 'symbol', ref: 'C1', move_only: true }] }, { id: 'root/a', title: 'Amp', changes: [{ kind: 'text', bbox_mm: [8, 8, 1, 1] }] }] },
+  pcb: { changes: [{ kind: 'footprint', ref: 'R7', layer: 'B.Cu', layers: ['B.Fab'], holes: ['PTH'], bbox_mm: [5, 6, 1, 1], head_bbox_mm: [5, 6, 1, 1] }, { kind: 'zone', layer: 'B.Cu', refill: { quiet: true } }, { kind: 'track', layer: 'F.Cu' }] },
+  pcba3d: { components: [{ ref: 'R7' }, { ref: 'U1' }] }, bom: { rows: [{ refs: ['R7'], status: 'changed' }, { refs: ['C1'], status: 'unchanged' }] },
+  change_list: {
+    items: [{ id: 'aa', kind: 'part', ref: 'R7', say: { title: 'R7', is: [['', '10k', '4k7']] }, sch: [['root', 0]], pcb: [0] },
+      { id: 'bb', kind: 'text', say: { title: 'Text' }, sch: [['root', 1], ['root/a', 0]] }, { id: 'cc', kind: 'zone', say: { title: 'GND zone' }, group: 'refill', pcb: [1] },
+      { id: 'dd', kind: 'track', say: { title: '/SDA' }, group: 'track rerouted', pcb: [2] }, { id: 'ee', kind: 'part', ref: 'C1', say: { title: 'C1' }, group: 'moved', sch: [['root', 2]] }],
+    groups: { 'track rerouted': { label: '1 track rerouted', quiet: false }, refill: { label: '1 zone refilled, no visible change', quiet: true }, moved: { label: '1 item moved, same connections', quiet: true } },
+  },
+});
+
+test('change list: entries with their places, folded lines, and what one goes through', async () => {
+  const { setSmart, resetSmart } = await import('../../web/project/js/smart.js');
+  const p = listed();
+  const { items, groups } = changesOf(p);
+  assert.equal(changesOf(p).items, items); // read once: the same entries everywhere
+  assert.deepEqual([items[0].places.schematic[0].sheet, items[0].places.schematic[0].box, items[0].places.layout[0].layer, items[0].places.layout[0].layers, items[0].places.layout[0].sides],
+    ['root', { x: 1, y: 2, w: 3, h: 4 }, 'B.Cu', ['B.Fab', 'PTH'], { base: null, head: { x: 5, y: 6, w: 1, h: 1 } }]);
+  assert.deepEqual(items.map((x) => x.where), ['', 'Main and 1 more', 'B.Cu', 'F.Cu', '']);
+  assert.deepEqual(groups.map((g) => [g.key, isQuiet(g)]), [['track rerouted', false], ['refill', true], ['moved', true]]);
+  assert.deepEqual(sequence(changesOf(p)).map((x) => x.id), ['aa', 'bb', 'dd']); // quiet ones need no look
+  assert.deepEqual(['schematic', 'layout', 'pcba3d', 'bom', 'checks'].map((t) => countIn(p, t)), [2, 2, 1, 1, 0]);
+  setSmart(false);
+  assert.deepEqual(sequence(changesOf(p)).map((x) => x.id), ['aa', 'bb', 'dd', 'ee']); // the raw diff counts moves
+  resetSmart();
+});
+
+test('change list: a layer that differs by itself has its places, and what is elsewhere is named', () => {
+  const p = listed();
+  const list = (more) => changesOf({ ...p, change_list: { items: [{ id: 'aa', kind: 'layer', say: { title: 'Layer F.Cu', is: [['also differs in 2 places', null, null]] }, layer: 'F.Cu', ...more }], groups: {}, elsewhere: more.elsewhere } });
+  const at = (more) => list(more).items[0].places.layout.map((x) => [x.layer, x.box]);
+  assert.deepEqual(at({ boxes: [[1, 2, 3, 4], [5, 6, 1, 1]] }), [['F.Cu', { x: 1, y: 2, w: 3, h: 4 }], ['F.Cu', { x: 5, y: 6, w: 1, h: 1 }]]);
+  for (const boxes of [undefined, 'x', [], [null, 'x', [1, 2], ['a', 1, 1, 1]]]) assert.deepEqual(at({ boxes }), [['F.Cu', null]]);
+  const label = '<img src=x onerror=alert(1)>';
+  assert.deepEqual(list({ elsewhere: [{ tab: 'netlist', label: '3 nets changed' }, { tab: 'javascript:alert(1)', label }, { tab: 'checks' }, 5, null] }).elsewhere, [{ tab: 'netlist', label: '3 nets changed' }, { tab: null, label }]);
+  for (const elsewhere of [undefined, 'x', 5, {}]) assert.deepEqual(list({ elsewhere }).elsewhere, []);
+});
+
+test('change list: a review without one, and hostile ones', () => {
+  const old = { ...listed(), change_list: undefined };
+  const { items, groups } = changesOf(old);
+  assert.equal(items.length, 7);
+  assert.deepEqual(groups.map((g) => g.key), ['moved']);
+  assert.ok(new Set(items.map((x) => x.id)).size >= 5 && items.every((x) => /^x[0-9a-f]+$/.test(x.id)));
+  for (const list of ['x', 5, [], { items: 'x' }, { items: [null, 5, 'x', {}, { id: {}, sch: [5, ['nope', 0], ['root', 99], ['root', 'x']], pcb: ['x', -1, 99], group: '__proto__', say: 5 }], groups: [null] }]) {
+    const p = { ...listed(), change_list: list };
+    for (const e of changesOf(p).items) assert.ok(typeof e.id === 'string' && typeof e.say.title === 'string' && Array.isArray(e.say.is) && (e.group === null || e.group === 'moved'));
+    assert.ok(sequence(changesOf(p)).length >= 0);
+  }
+  assert.deepEqual(changesOf({}).items, []);
+});
+
+const memory = (start = {}) => { const m = new Map(Object.entries(start)); return { m, getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }; };
+
+test('reviewed: ticks are kept per pull request', () => {
+  const review = { repo: { url: 'https://github.com/o/r' }, pr: 12, head: { ref: 'x' } };
+  assert.equal(reviewKey(review), 'https://github.com/o/r|#12');
+  assert.equal(reviewKey({ ...review, pr: null }), 'https://github.com/o/r|x'); // the commit is not in it: a later push keeps the ticks
+  const s = memory();
+  const a = createReviewed(reviewKey(review), s);
+  let told = 0;
+  const stop = a.on(() => { told++; });
+  a.set(['demo:1', 'demo:2'], true); a.set(['demo:2'], false); stop(); a.set(['demo:3'], true);
+  assert.deepEqual([a.has('demo:1'), a.has('demo:2'), told, a.kept], [true, false, 2, true]);
+  assert.deepEqual([createReviewed(reviewKey(review), s).has('demo:1'), createReviewed('another', s).has('demo:1')], [true, false]);
+  for (let i = 0; i < 70; i++) createReviewed(`r${i}`, s).set(['x'], true);
+  assert.equal(Object.keys(JSON.parse(s.m.get('kipr.reviewed'))).length, 60); // it does not grow for ever
+});
+
+test('reviewed: a page that may not store, or holds junk, still ticks', () => {
+  for (const s of [null, { getItem() { throw new Error('no'); }, setItem() { throw new Error('no'); } }, memory({ 'kipr.reviewed': '{"k":{"ids":"x"}}' }), memory({ 'kipr.reviewed': '[[' })]) {
+    const a = createReviewed('k', s);
+    a.set(['demo:1'], true);
+    assert.ok(a.has('demo:1'));
+    assert.equal(a.kept, !!s?.m);
+  }
+});
+
+test('place: what is copied, and what a pasted text goes to', () => {
+  assert.deepEqual([{ protocol: 'https:', hostname: 'x.github.io' }, { protocol: 'http:', hostname: '127.0.0.1' }, { protocol: 'file:' }, { protocol: 'about:' }].map(isShared), [true, false, false, false]);
+  const review = { repo: { url: 'https://github.com/o/r/' }, pr: 12 };
+  assert.equal(pullUrl(review), 'https://github.com/o/r/pull/12');
+  for (const bad of [{ ...review, pr: '12/../x' }, { ...review, pr: 0 }, { pr: 3 }, { repo: { url: 'javascript:alert(1)' }, pr: 3 }, null]) assert.equal(pullUrl(bad), null);
+  const route = { slug: 'demo', tab: 'layout', item: 'In1.Cu', params: { mode: 'side', view: 'layers', z: '1,2,3' } };
+  assert.equal(placeCode(route), '#/p/demo/layout/In1.Cu?view=layers&z=1,2,3');
+  assert.equal(placeCode({ ...route, params: { ...route.params, change: 'abcd', ver: 'base' } }), '#/p/demo/layout?change=abcd&ver=base');
+  const text = placeText(review, { ...route, params: { change: 'abcd' } }, ['demo', 'Layout', 'R7', null]);
+  assert.deepEqual(text.split('\n'), ['https://github.com/o/r/pull/12', 'demo, Layout, R7', 'To open this place, paste this line into the review: #/p/demo/layout?change=abcd']);
+  const known = (slug) => slug === 'demo';
+  assert.equal(routeIn(`see ${text} please`, known), '#/p/demo/layout?change=abcd');
+  for (const other of ['R7', '', null, '#/p/else/layout', 'https://x.y/#/', '#/p/<img src=x>']) assert.equal(routeIn(other, known), null);
+  assert.equal(routeIn('#/p/demo/javascript:alert(1)', known), '#/p/demo'); // only what a route can be
+});
+
+test('layout: a layer that was only refilled says so', () => {
+  assert.equal(layerNote({ id: 'B.Cu', status: 'modified', refilled: true }, 'diff'), 'Zones of B.Cu were filled again. No visible change.');
+  assert.equal(layerNote({ id: 'B.Cu', status: 'modified' }, 'diff'), null);
 });
 
 test('app: panels and boards without a schematic', () => {
@@ -1068,6 +1174,50 @@ test('layout: under a point first the traces, behind planes too, then planes; cl
   const run = { kind: 'net', id: 'RUN', item: track('RUN', 0), layer: I };
   assert.equal(hitText({ kind: 'net', id: 'GND', item: plane('GND'), layer: F }, null, 'head', run), 'Zone · net GND · F.Cu · click again for net RUN');
   assert.equal(hitText(run, null, 'head', { kind: 'net', id: 'GND' }), 'Track · net RUN · In1.Cu · 0.2 mm');
+});
+
+test('layout: a part as large as the board does not stand before what one means', async () => {
+  const track = (net, y) => ({ kind: 'track', net, pts: [0, y, 10, y], width: 0.2, box: [-0.1, y - 0.1, 10.1, y + 0.1] });
+  const plane = (net) => ({ kind: 'zone', net, pts: [0, -5, 10, -5, 10, 5, 0, 5], box: [0, -5, 10, 5] });
+  const on = { 'F.Cu': [plane('GND')], 'In1.Cu': [track('RUN', 0)] };
+  const copper = { layer: async (l) => ({ items: on[l.id] || [] }) };
+  const [F, I] = CU;
+  const part = (id, box) => [id, { id, sides: { base: null, head: { boards: [{ side: 'top', box }] } } }];
+  const small = { x: 4, y: -1, w: 2, h: 2 }; const all = { x: -50, y: -50, w: 100, h: 100 };
+  const found = { nets: new Map(), parts: new Map([part('LCD1', all), part('BT1', { ...all, w: 90 }), part('R5', small), ...Array.from({ length: 8 }, (_, k) => part(`C${k}`, { x: -50 + 10 * k, y: 40, w: 1, h: 1 }))]) };
+  const ids = async (o) => (await boardHits({ copper, found, side: 'head', layers: [F], below: [I], world: [5, 0], kicad: [5, 0], slack: 0.1, ...o })).map((h) => h.id);
+  const layers = { outlined: false };
+  assert.deepEqual(await ids(layers), ['GND', 'RUN', 'R5', 'BT1', 'LCD1']); // Opaque: what is drawn, the copper below, then the part there, the board-sized ones last
+  assert.deepEqual(await ids({ ...layers, kicad: [5, 3], world: [5, 0] }), ['GND', 'RUN', 'BT1', 'LCD1']); // a trace under a plane: the second click
+  assert.deepEqual(await ids({ ...layers, layers: [F, I], below: [], through: true }), ['RUN', 'GND', 'R5', 'BT1', 'LCD1']); // X-ray: all copper is drawn
+  assert.deepEqual(await ids(), ['R5', 'GND', 'RUN', 'BT1', 'LCD1']); // Real: one sees the part's pads and silkscreen
+  // Real with parts: a body lies over the copper; the board-sized one after the traces, vias and pads in the picture
+  const body = (id, box) => ({ body: { id, side: 'head', box } });
+  on['In1.Cu'].unshift(plane('+3V3')); // one more plane over the trace
+  assert.deepEqual(await ids(layers), ['GND', 'RUN', '+3V3', 'R5', 'BT1', 'LCD1']);
+  on['In1.Cu'].shift();
+  on['F.Cu'].push(track('OPEN', 0));
+  assert.deepEqual(await ids(body('R5', small)), ['R5', 'OPEN', 'GND', 'RUN', 'BT1', 'LCD1']);
+  assert.deepEqual(await ids(body('LCD1', all)), ['OPEN', 'LCD1', 'GND', 'RUN', 'R5', 'BT1']); // what it hides, parts too, comes later
+  // a keypad over four switches, a tenth of the board; a module of the same size with nothing under it
+  const pad = { x: 0, y: -10, w: 10, h: 40 };
+  const board = (...own) => ({ nets: new Map(), parts: new Map([part('J1', { x: -60, y: -60, w: 5, h: 5 }), part('J2', { x: 60, y: 40, w: 5, h: 5 }), ...Array.from({ length: 6 }, (_, k) => part(`C${k}`, { x: -50 + 10 * k, y: 45, w: 1, h: 1 })), part('BIG', pad), ...own]) });
+  const switches = Array.from({ length: 4 }, (_, k) => part(`SW${k}`, { x: 1, y: -9 + 10 * k, w: 8, h: 9.5 }));
+  assert.deepEqual(await ids({ found: board(...switches), ...body('BIG', pad), kicad: [5, 2] }), ['OPEN', 'BIG', 'GND', 'RUN', 'SW1']);
+  assert.deepEqual(await ids({ found: board(), ...body('BIG', pad), kicad: [5, 2] }), ['BIG', 'OPEN', 'GND', 'RUN']);
+  // a board with a handful of parts has none that is large beside the others
+  const few = { nets: new Map(), parts: new Map([part('U1', all), part('R5', small)]) };
+  assert.deepEqual(await ids({ found: few, kicad: [5, 3] }), ['OPEN', 'U1', 'GND', 'RUN']);
+});
+
+test('layout: how much differs is counted in the review, and never said as a zero', () => {
+  assert.deepEqual(areasOf({ status: 'modified', areas: { count: 2, boxes: [[1, 2, 3, 4], ['x', 0, 0, 0]] } }), { count: 2, boxes: [{ x: 1, y: 2, w: 3, h: 4 }] });
+  assert.deepEqual(areasOf({ status: 'unchanged' }), { count: 0, boxes: [] });
+  for (const areas of [undefined, null, 5, 'x', [], { count: -1 }, { count: '3' }, { count: 1.5 }]) assert.equal(areasOf({ status: 'modified', areas }), null);
+  assert.equal(areasText('top', [{ id: 'F.Cu', count: 2 }, { id: 'F.Mask', count: 0 }, { id: 'PTH', count: 1 }], { names: true }), 'top: 3 changed areas on F.Cu, PTH');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 1 }], { refills: 1 }), 'B.Cu: 1 changed area · 1 zone refilled, no visible change');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 0 }], { refills: 2 }), 'B.Cu: 2 zones refilled, no visible change');
+  assert.equal(areasText('B.Cu', [{ id: 'B.Cu', count: 0 }]), ''); // a part's value is in no drawing: the change list has it
 });
 
 test('found: a click on the board or on a sheet', async () => {

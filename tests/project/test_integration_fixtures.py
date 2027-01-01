@@ -83,6 +83,20 @@ def test_json_written_and_only_changed_projects(doc):
     assert [x for x in paths if not os.path.isfile(os.path.join(out, x))] == []
 
 
+def test_the_change_list_accounts_for_everything_and_every_id_is_its_own(doc):
+    for p in doc["projects"]:
+        items = p["change_list"]["items"]
+        assert len({x["id"] for x in items}) == len(items), p["slug"]
+        listed = {tuple(at) for x in items for at in x.get("sch", [])}
+        for sh in (p["schematic"] or {}).get("sheets", []):
+            assert {(sh["id"], i) for i in range(len(sh["changes"]))} <= listed
+            assert sh["status"] == "unchanged" or any(s == sh["id"] for s, _ in listed), (p["slug"], sh["id"])
+        changes = (p["pcb"] or {}).get("changes", [])
+        assert {n for x in items for n in x.get("pcb", [])} == set(range(len(changes)))
+        named = {ly for c in changes for ly in [*c["layers"], *(c.get("holes") or [])]} | {x.get("layer") for x in items}
+        assert [ly["id"] for ly in (p["pcb"] or {}).get("layers", []) if ly["status"] != "unchanged" and ly["id"] not in named] == []
+
+
 def test_schematic_changes(doc):
     p = proj(doc, "pic_programmer")
     sheets = {s["id"]: s for s in p["schematic"]["sheets"]}

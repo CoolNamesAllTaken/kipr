@@ -47543,6 +47543,7 @@ void main() {
       this.selected = { base: /* @__PURE__ */ new Set(), head: /* @__PURE__ */ new Set() };
       this.hovered = null;
       this.disposed = false;
+      this.byHand = false;
       this.pointer = null;
       this.viewer = createViewer(host, { controls: "trackball", preserveDrawingBuffer: true });
       this.renderer = this.viewer.renderer;
@@ -47975,7 +47976,27 @@ void main() {
     }
     /** Look at `box` from a named view direction (or keep the current direction). */
     frame(box, view = null, pad = 1) {
+      this.byHand = false;
       this.viewer.fit(view, box, pad);
+    }
+    /** The camera as "x,y,z, target x,y,z, up x,y,z" in mm: what an address keeps of the view. */
+    cameraText() {
+      const n = (v, d) => v.toArray().map((x) => String(Number(x.toFixed(d))));
+      return [...n(this.camera.position, 1), ...n(this.controls.target, 1), ...n(this.camera.up, 2)].join(",");
+    }
+    setCameraText(text) {
+      const v = String(text).split(",").map(Number);
+      if (v.length !== 9 || !v.every((x) => Number.isFinite(x) && Math.abs(x) < 1e5)) return false;
+      const at = new Vector3(...v.slice(0, 3)), to = new Vector3(...v.slice(3, 6)), up = new Vector3(...v.slice(6));
+      if (at.distanceTo(to) < 0.1 || up.length() < 0.1 || at.clone().sub(to).cross(up).length() < 1e-3) return false;
+      this.camera.position.copy(at);
+      this.controls.target.copy(to);
+      this.camera.up.copy(up.normalize());
+      this.camera.lookAt(to);
+      this.controls.update();
+      this.byHand = true;
+      this.redraw();
+      return true;
     }
     /** Fit the whole board from a preset ('top' | 'bottom' | 'iso' | 'isoBottom' | a view-cube face) or as is. */
     fit(name = null) {
@@ -48296,8 +48317,15 @@ void main() {
     const board = project2?.pcb?.board || null;
     const versionFrom = (v) => v === "base" || v === "head" ? v : "both";
     const root = h("div", { class: "kp3d", "data-mode": options.mode && MODES.includes(options.mode) ? options.mode : "side", "data-version": versionFrom(options.version) });
-    const modeButtons = MODES.map((m) => h("button", { type: "button", "data-mode": m, onclick: () => api.setMode(m) }, MODE_LABELS[m]));
-    const viewButtons = [["top", "Top"], ["bottom", "Bottom"], ["iso", "Iso"], [null, "Fit"]].map(([v, label]) => h("button", { type: "button", title: v ? `${label} view` : "Fit the board", onclick: () => view.fit(v || "iso") }, label));
+    const modeButtons = MODES.map((m) => h("button", { type: "button", "data-mode": m, onclick: () => {
+      api.setMode(m);
+      options.onView?.();
+    } }, MODE_LABELS[m]));
+    const viewButtons = [["top", "Top"], ["bottom", "Bottom"], ["iso", "Iso"], [null, "Fit"]].map(([v, label]) => h("button", { type: "button", title: v ? `${label} view` : "Fit the board", onclick: () => {
+      view.fit(v || "iso");
+      view.byHand = !!v && v !== "iso";
+      options.onView?.();
+    } }, label));
     const toggle = (key, label, on = true, title = null) => h("label", { title }, h("input", {
       type: "checkbox",
       checked: on,
@@ -48346,6 +48374,30 @@ void main() {
       fillSelect
     );
     const boardNote = h("div", { class: "kp3d-board-note", hidden: true });
+    const partsButton = h("button", {
+      type: "button",
+      class: "kp3d-btn",
+      "data-toggle": "parts",
+      "aria-pressed": String(options.parts !== false),
+      title: "List of all parts by what changed",
+      onclick: () => {
+        list.hidden = !list.hidden;
+        partsButton.setAttribute("aria-pressed", String(!list.hidden));
+      }
+    }, "Parts list");
+    const more = h("details", { class: "kp3d-more" }, h("summary", { class: "kp3d-btn" }, "More"), h(
+      "div",
+      { class: "kp3d-more-panel" },
+      toggle("silk", "Silk"),
+      h("div", { class: "kp3d-row" }, "Paste", pasteButton, fillGroup),
+      toggle("markers", "Markers"),
+      h("div", { class: "kp3d-row" }, "Board from", sourceSeg),
+      h("label", { title: "Lift components off the board" }, "Explode", explode)
+    ));
+    const closeMore = (e) => {
+      if (more.open && !more.contains(e.target)) more.open = false;
+    };
+    document.addEventListener("pointerdown", closeMore);
     const toolbar = h(
       "div",
       { class: "kp3d-toolbar" },
@@ -48353,13 +48405,9 @@ void main() {
       h("div", { class: "kp3d-seg", role: "group", "aria-label": "View" }, viewButtons),
       toggle("components", "Components"),
       toggle("board", "Board"),
-      sourceSeg,
       toggle("mask", "Soldermask", options.mask !== false, "Show the soldermask (board from the gerbers); without it: laminate and bare copper"),
-      toggle("silk", "Silk"),
-      pasteButton,
-      fillGroup,
-      toggle("markers", "Markers"),
-      h("label", { title: "Lift components off the board" }, "Explode", explode)
+      more,
+      partsButton
     );
     const maskBox = toolbar.querySelector('[data-toggle="mask"]');
     maskBox.disabled = true;
@@ -48418,7 +48466,7 @@ void main() {
       }
     }, h("span", { class: `kp3d-dot ${s}` }), `${STATUS_LABELS[s]} ${counts[s]}`));
     const rows = h("ul", { class: "kp3d-rows", role: "listbox", "aria-label": "Component changes" });
-    const list = h("aside", { class: "kp3d-list" }, h("div", { class: "kp3d-filters" }, search, chips), rows);
+    const list = h("aside", { class: "kp3d-list", hidden: options.parts === false }, h("div", { class: "kp3d-filters" }, search, chips), rows);
     const status = h("div", { class: "kp3d-status" }, "Loading\u2026");
     root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h("div", { class: "kp3d-body" }, stage, list), status);
     el2.append(root);
@@ -48447,6 +48495,12 @@ void main() {
     view.show.mask = options.mask !== false;
     view.version = root.dataset.version;
     stage.insertBefore(view.canvas, stage.firstChild);
+    const moved = () => {
+      view.byHand = true;
+      options.onView?.();
+    };
+    view.controls.addEventListener?.("end", moved);
+    view.canvas.addEventListener("wheel", moved, { passive: true });
     function themeBackground() {
       const bg = getComputedStyle(stage).backgroundColor;
       if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") view.setBackground(bg);
@@ -48814,6 +48868,16 @@ void main() {
       errors,
       view,
       setBoardSource,
+      get mode() {
+        return root.dataset.mode;
+      },
+      /** Where one looks from as text, null while it is as the view itself has chosen. */
+      camera() {
+        return view.byHand ? view.cameraText() : null;
+      },
+      setCamera(text) {
+        return view.setCameraText(text);
+      },
       setMode(mode) {
         if (!MODES.includes(mode)) return;
         root.dataset.mode = mode;
@@ -48859,8 +48923,8 @@ void main() {
       setNet(n) {
         if (n) select(null);
         net = n || null;
-        if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, "Net on this side", ""], [net.colors.far, "Net inside or on the other side", " dashed"]].map(([c, text, more]) => {
-          const s = h("span", { class: `kp3d-swatch${more}` });
+        if (net?.colors) netLegend.replaceChildren(...[[net.colors.near, "Net on this side", ""], [net.colors.far, "Net inside or on the other side", " dashed"]].map(([c, text, more2]) => {
+          const s = h("span", { class: `kp3d-swatch${more2}` });
           s.style.setProperty("--key", c);
           return h("span", {}, s, text);
         }), whose);
@@ -48912,6 +48976,7 @@ void main() {
         });
         themeObserver.disconnect();
         media?.removeEventListener?.("change", themeBackground);
+        document.removeEventListener("pointerdown", closeMore);
         view.dispose();
         tip.remove();
         el2.replaceChildren();

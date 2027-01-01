@@ -9,7 +9,8 @@
 //   h.setNet({id, base: {top, bottom}, head: {…}, box, face, layers});  // a net's copper: draw(ctx) in mm, y up
 //   h.setXray(true);                          // see through the board to the net's copper on every layer
 //
-// options: baseLabel, headLabel, mode, chips, version, mask, xray; onSelect(ref | null): a part was picked here;
+// options: baseLabel, headLabel, mode, chips, version, mask, xray; parts: false folds the list of parts away;
+// onView(): the camera or the mode was changed by hand (api.mode, api.camera()); onSelect(ref | null): a part was picked here;
 // onBoard({side, face, x, y, layers, slack, clientX, clientY}): the board was clicked (viewer.js pickClient).
 //
 // `project` is one Project of OUT/project-review.json (docs/CONTRACT-project.md); this reads
@@ -130,9 +131,9 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   /* ── DOM ── */
   const versionFrom = (v) => (v === 'base' || v === 'head' ? v : 'both');
   const root = h('div', { class: 'kp3d', 'data-mode': options.mode && MODES.includes(options.mode) ? options.mode : 'side', 'data-version': versionFrom(options.version) });
-  const modeButtons = MODES.map((m) => h('button', { type: 'button', 'data-mode': m, onclick: () => api.setMode(m) }, MODE_LABELS[m]));
+  const modeButtons = MODES.map((m) => h('button', { type: 'button', 'data-mode': m, onclick: () => { api.setMode(m); options.onView?.(); } }, MODE_LABELS[m]));
   const viewButtons = [['top', 'Top'], ['bottom', 'Bottom'], ['iso', 'Iso'], [null, 'Fit']].map(([v, label]) =>
-    h('button', { type: 'button', title: v ? `${label} view` : 'Fit the board', onclick: () => view.fit(v || 'iso') }, label));
+    h('button', { type: 'button', title: v ? `${label} view` : 'Fit the board', onclick: () => { view.fit(v || 'iso'); view.byHand = !!v && v !== 'iso'; options.onView?.(); } }, label));
   const toggle = (key, label, on = true, title = null) => h('label', { title }, h('input', {
     type: 'checkbox', checked: on, 'data-toggle': key,
     onchange: (e) => view.setVisible(key, e.target.checked),
@@ -158,13 +159,19 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   const fillGroup = h('label', { class: 'kp3d-fill', title: 'Filled and capped holes: plated holes up to this drill (board from the gerbers)' },
     FILL_ICON(), fillSelect);
   const boardNote = h('div', { class: 'kp3d-board-note', hidden: true });
+  const partsButton = h('button', { type: 'button', class: 'kp3d-btn', 'data-toggle': 'parts', 'aria-pressed': String(options.parts !== false), title: 'List of all parts by what changed',
+    onclick: () => { list.hidden = !list.hidden; partsButton.setAttribute('aria-pressed', String(!list.hidden)); } }, 'Parts list');
+  const more = h('details', { class: 'kp3d-more' }, h('summary', { class: 'kp3d-btn' }, 'More'), h('div', { class: 'kp3d-more-panel' },
+    toggle('silk', 'Silk'), h('div', { class: 'kp3d-row' }, 'Paste', pasteButton, fillGroup), toggle('markers', 'Markers'), h('div', { class: 'kp3d-row' }, 'Board from', sourceSeg),
+    h('label', { title: 'Lift components off the board' }, 'Explode', explode)));
+  const closeMore = (e) => { if (more.open && !more.contains(e.target)) more.open = false; };
+  document.addEventListener('pointerdown', closeMore);
   const toolbar = h('div', { class: 'kp3d-toolbar' },
     h('div', { class: 'kp3d-seg kp3d-modes', role: 'group', 'aria-label': 'Mode' }, modeButtons),
     h('div', { class: 'kp3d-seg', role: 'group', 'aria-label': 'View' }, viewButtons),
-    toggle('components', 'Components'), toggle('board', 'Board'), sourceSeg,
-    toggle('mask', 'Soldermask', options.mask !== false, 'Show the soldermask (board from the gerbers); without it: laminate and bare copper'), toggle('silk', 'Silk'), pasteButton, fillGroup,
-    toggle('markers', 'Markers'),
-    h('label', { title: 'Lift components off the board' }, 'Explode', explode));
+    toggle('components', 'Components'), toggle('board', 'Board'),
+    toggle('mask', 'Soldermask', options.mask !== false, 'Show the soldermask (board from the gerbers); without it: laminate and bare copper'),
+    more, partsButton);
 
   const maskBox = toolbar.querySelector('[data-toggle="mask"]');
   maskBox.disabled = true;   // until the fab board is there
@@ -209,7 +216,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     },
   }, h('span', { class: `kp3d-dot ${s}` }), `${STATUS_LABELS[s]} ${counts[s]}`));
   const rows = h('ul', { class: 'kp3d-rows', role: 'listbox', 'aria-label': 'Component changes' });
-  const list = h('aside', { class: 'kp3d-list' }, h('div', { class: 'kp3d-filters' }, search, chips), rows);
+  const list = h('aside', { class: 'kp3d-list', hidden: options.parts === false }, h('div', { class: 'kp3d-filters' }, search, chips), rows);
   const status = h('div', { class: 'kp3d-status' }, 'Loading…');
   root.append(toolbar, missingLine(pcba.models?.head?.missing_models), h('div', { class: 'kp3d-body' }, stage, list), status);
   el.append(root);
@@ -237,6 +244,9 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
   view.show.mask = options.mask !== false;
   view.version = root.dataset.version;
   stage.insertBefore(view.canvas, stage.firstChild);
+  const moved = () => { view.byHand = true; options.onView?.(); };
+  view.controls.addEventListener?.('end', moved);
+  view.canvas.addEventListener('wheel', moved, { passive: true });
 
   function themeBackground() {
     const bg = getComputedStyle(stage).backgroundColor;
@@ -582,6 +592,10 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
     errors,
     view,
     setBoardSource,
+    get mode() { return root.dataset.mode; },
+    /** Where one looks from as text, null while it is as the view itself has chosen. */
+    camera() { return view.byHand ? view.cameraText() : null; },
+    setCamera(text) { return view.setCameraText(text); },
     setMode(mode) {
       if (!MODES.includes(mode)) return;
       root.dataset.mode = mode;
@@ -665,6 +679,7 @@ export async function mountPcba3d(el, project, baseUrl, options = {}) {
       for (const t of Object.values(tracks)) t.then((x) => x?.dispose(), () => {});
       themeObserver.disconnect();
       media?.removeEventListener?.('change', themeBackground);
+      document.removeEventListener('pointerdown', closeMore);
       view.dispose();
       tip.remove();
       el.replaceChildren();

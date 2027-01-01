@@ -98,8 +98,13 @@ export function netNote(name, net, paint, { layer = null, version = 'both' } = {
  *   world     the point in the gerbers' frame, kicad: in KiCad mm; at(layer): the point on that layer, when one looks at
  *             the board aslant; faces: the board sides whose parts count, the nearer one first
  *   selected  the id of the selected net: its lines are drawn over all others, so they are what is there
+ *   outlined  whether one sees where the parts are (their pads and silkscreen, on the board as it is made): then a part
+ *             comes before the plane it stands on. Among layers it is not drawn, and comes after the copper
+ *   body      {id, side, box}: the part whose 3D model is drawn there, over all the copper
+ * A part that lies over others (a display, a battery, a keypad) is under every click there: it comes last, or, when its body is drawn, after the
+ * traces, vias and pads of the layer in the picture.
  */
-export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null }) {
+export async function boardHits({ copper, found, side, layers, below = [], through = false, world, kicad, at = null, slack = 0, faces = ['top', 'bottom'], selected = null, outlined = true, body = null }) {
   const sides = [side].flat();
   const exact = (a, b) => (a.d > 0) - (b.d > 0) || (a.d > 0 ? a.d - b.d : 0);
   /** [{things, zones}] of each layer. */
@@ -114,6 +119,7 @@ export async function boardHits({ copper, found, side, layers, below = [], throu
     return out;
   };
   const parts = [];
+  const wide = largeParts(found);
   for (const s of sides) {
     for (const p of found?.parts.values() || []) {
       const boards = p.sides[s]?.boards || [];
@@ -123,25 +129,54 @@ export async function boardHits({ copper, found, side, layers, below = [], throu
         const { x, y, w, h } = b.box;
         if (kicad[0] < x || kicad[0] > x + w || kicad[1] < y || kicad[1] > y + h) continue;
         // the nearer, then the smaller part; of a reference used more than once the copy that is there, not all of them
-        parts.push({ kind: 'part', id: p.id, box: b.box, side: s, depth, area: w * h, copies: boards.length });
+        parts.push({ kind: 'part', id: p.id, box: b.box, side: s, depth, area: w * h, copies: boards.length, large: wide.has(b.box) });
       }
     }
   }
   parts.sort((a, b) => a.depth - b.depth || a.area - b.area || a.copies - b.copies);
+  const small = parts.filter((p) => !p.large);
+  const large = parts.filter((p) => p.large);
+  const drawn = body ? [{ kind: 'part', ...body }] : [];
+  const over = wide.has(body?.box); // drawn, but one means what is under it; it hides the small ones
   const [near, far] = [await nets(layers), await nets(below, true)];
   const all = (list, k) => list.flatMap((l) => l[k]);
   const own = [...all(near, 'things'), ...all(far, 'things')].filter((h) => h.id === selected).map((h) => ({ ...h, hidden: false }));
   const order = [];
-  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...parts, ...all([...near, ...far], 'zones'));
+  if (through) order.push(...all([...near, ...far], 'things').sort(exact), ...(outlined ? small : []), ...all([...near, ...far], 'zones'), ...small, ...large);
   else {
     const k = near.findIndex((l) => l.zones.length);
     const open = k < 0 ? near : near.slice(0, k); // no zone yet: one sees down to the next layer
-    order.push(...all(open, 'things'), ...(k < 0 ? [] : near[k].things), ...parts, ...[...(k < 0 ? [] : near.slice(k)), ...far].flatMap((l) => [...l.things, ...l.zones]));
+    const front = [...all(open, 'things'), ...(k < 0 ? [] : near[k].things)];
+    const under = [...(k < 0 ? [] : near.slice(k + 1)), ...far];
+    // below what one sees: first what one aims at, then the other planes
+    order.push(...(over ? [...front, ...drawn] : [...drawn, ...front]), ...(outlined && !over ? small : []), ...(k < 0 ? [] : near[k].zones), ...all(under, 'things'), ...all(under, 'zones'), ...small, ...large);
   }
   const seen = new Set();
   return [...own, ...order]
     .filter((h) => { const key = `${h.kind}:${h.id}`; return !seen.has(key) && seen.add(key); })
     .map((h) => (h.kind === 'part' ? { kind: h.kind, id: h.id, box: h.box, side: h.side } : { kind: h.kind, id: h.id, item: h.item, layer: h.layer, side: h.side, ...(h.hidden ? { hidden: true } : {}) }));
+}
+
+const larger = new WeakMap();
+/** The boxes of the parts that lie over others: with three or more of their side within them, or over a fifth of all. */
+function largeParts(found) {
+  if (!found) return new Set();
+  if (larger.has(found)) return larger.get(found);
+  const out = new Set();
+  for (const s of ['base', 'head']) {
+    const all = [...found.parts.values()].flatMap((p) => p.sides[s]?.boards || []).filter((b) => b.box);
+    if (all.length < 8) continue; // of a handful of parts none is large beside the others
+    const size = (b) => b.box.w * b.box.h;
+    const span = (lo, len) => Math.max(...all.map((b) => b.box[lo] + b.box[len])) - Math.min(...all.map((b) => b.box[lo]));
+    const whole = span('x', 'w') * span('y', 'h');
+    for (const b of [...all].sort((x, y) => size(y) - size(x)).slice(0, 40)) {
+      const { x, y, w, h } = b.box;
+      const within = all.filter((o) => o !== b && o.side === b.side && Math.abs(o.box.x + o.box.w / 2 - x - w / 2) < w / 2 && Math.abs(o.box.y + o.box.h / 2 - y - h / 2) < h / 2);
+      if (within.length >= 3 || size(b) > 0.2 * whole) out.add(b.box);
+    }
+  }
+  larger.set(found, out);
+  return out;
 }
 
 /** What a click on a point of the board means: the first of boardHits(), or null. */

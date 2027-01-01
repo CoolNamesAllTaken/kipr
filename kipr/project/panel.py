@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 
 from boarddd.io.kicad.pcb import PcbFile as Board, PcbFootprint as Footprint
 
-from . import discover, geom, say
+from . import discover, fingerprint, geom, say
 from .diff_pcb import COPY_NET
 
 NAME_RE = re.compile(r"panel", re.I)
@@ -176,7 +176,8 @@ def _bite_groups(bites: list[dict]) -> list[dict]:
                     "bbox_mm": geom.to_xywh(box), "holes": ["NPTH"], "detail": ", ".join(parts),
                     "say": say.words("Mousebites", ", ".join(parts)),
                     "refs": sorted((c.get("ref") or "?" for c in grp), key=_natural),
-                    **{k: v for k, v in sides.items() if v}})
+                    **{k: v for k, v in sides.items() if v},
+                    "_fp": fingerprint.of("mousebites", sorted(str(c.get("_fp")) for c in grp)), "_of": [x for c in grp for x in c.get("_of") or []]})
     return out
 
 

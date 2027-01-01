@@ -32,6 +32,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
+sys.path.insert(0, str(ROOT))
+from kipr.project import areas, changelist, say  # noqa: E402
 
 # ─── board model ───────────────────────────────────────────────────────────────────────────────
 # KiCad frame, mm, y down. The board: 60 x 40 mm at (100, 70).
@@ -509,7 +511,8 @@ def demo_board(out: Path) -> dict:
         {"kind": "track", "what": "rerouted", "layer": "F.Cu", "bbox_mm": [120, 85, 12, 5], "detail": "net /SDA"},
         {"kind": "zone", "what": "added", "layer": "B.Cu", "bbox_mm": [145, 74, 12, 10], "detail": "GND pour"},
         {"kind": "via", "what": "added", "layer": "B.Cu", "bbox_mm": [125.6, 94.6, 0.8, 0.8]},
-        {"kind": "text", "what": "value changed", "ref": "R2", "detail": "no geometry change"},
+        {"kind": "footprint", "ref": "R2", "what": "value", "whats": ["value"], "layer": "F.Cu", "layers": ["F.Fab"], "bbox_mm": [128.5, 83.3, 3.0, 1.4], "detail": "value 10k -> 4.7k",
+         "say": say.make("R2", [["", "10k DNP", "4.7k"]])},
         {"kind": "footprint", "what": "model_format", "whats": ["model_format"], "ref": "J1", "layer": "F.Cu", "layers": [],
          "bbox_mm": [138.7, 76.7, 2.6, 5.1], "minor": True, "detail": "3D model format .wrl -> .step"},
         {"kind": "footprint", "what": "model_format", "whats": ["model_format"], "ref": "C1", "layer": "F.Cu", "layers": [],
@@ -838,7 +841,16 @@ def planes(out: Path) -> dict:
     p["summary"]["drc"] = {"new": 0, "fixed": 0}
     p["pcb"]["changes"] = [
         {"kind": "footprint", "what": "value", "ref": "R10", "whats": ["value"], "layer": "B.Cu", "layers": ["B.Fab"], "bbox_mm": [148.5, 99.3, 3.0, 1.4], "detail": "value 1k -> 2k"},
-        {"kind": "footprint", "what": "pads", "ref": "R1", "whats": ["pads"], "layer": "F.Cu", "layers": ["F.Cu", "F.Mask", "F.Paste"], "bbox_mm": [103.5, 89.3, 3.0, 1.4], "detail": "pads changed"}]
+        {"kind": "footprint", "what": "pads", "ref": "R1", "whats": ["pads"], "layer": "F.Cu", "layers": ["F.Cu", "F.Mask", "F.Paste"], "bbox_mm": [103.5, 89.3, 3.0, 1.4], "detail": "pads changed"},
+        # KiCad filled two zones again: no visible change; a third came closer to another net
+        *({"kind": "zone", "what": "fill", "whats": ["fill"], "layer": ly, "layers": [ly], "net": "GND", "bbox_mm": [101, 71, 58, 38], "detail": "zone GND: fill", "refill": {"quiet": quiet, "moved_mm": 0.008, "area_mm2": 0.01},
+           "say": say.words("GND zone", "refilled, no visible change" if quiet else "refilled, 0.192 mm from +3V3, before 0.200 mm")} for ly, quiet in (("F.Cu", True), ("B.Cu", True), ("In1.Cu", False))),
+        # and a large reroute
+        *({"kind": "track", "what": "rerouted", "group": "routing", "layer": "In2.Cu", "layers": ["In2.Cu"], "net": f"/D{i}", "bbox_mm": [105 + i % 20, 75 + i // 20, 1, 0.3],
+           "detail": "+1/-1 segments", "say": say.words(f"/D{i}", "track rerouted, same length")} for i in range(260))]
+    for ly in p["pcb"]["layers"]:
+        if ly["id"] == "B.Cu":
+            ly |= {"status": "modified", "refilled": True}
     return p
 
 
@@ -931,12 +943,21 @@ def make(out: Path) -> dict:
         "base": {"sha": "1111111aaaaaaa2222222bbbbbbb3333333ccccc", "ref": "main", "short": "1111111"},
         "head": {"sha": "4444444ddddddd5555555eeeeeee6666666fffff", "ref": "feature/sensors", "short": "4444444"},
         "repo": {"url": "https://github.com/example/boards", "blob": "https://github.com/example/boards/blob/{sha}/{path}"},
+        "pr": 12,
         "projects": [demo_board(out), sensor_breakout(out), old_adapter(out), demo_panel(out), renumbered(out), stacked(out), planes(out)],
         "fonts": {"faces": [{"face": "Poppins", "status": "missing", "files": ["head:boards/demo_board/demo_board.kicad_pcb"],
                              "substitute": "DejaVu Sans Bold"}],
                   "missing": ["Poppins"], "warning": "Font 'Poppins' is not available in CI; …", "errors": [], "checked": True,
                   "fetch": True},
     }
+    for p in review["projects"]:
+        for ly in (p["pcb"] or {}).get("layers", []):
+            plots = [(ly.get(s) or {}).get("gerber") for s in ("base", "head")]
+            at = areas.changed(*(str(out / f) for f in plots)) if ly["status"] == "modified" and all(plots) else None
+            if at:
+                ly["areas"] = at
+        p["change_list"] = changelist.build(p)
+        changelist.strip(p)
     (out / "project-review.json").write_text(json.dumps(review, indent=1))
     return review
 

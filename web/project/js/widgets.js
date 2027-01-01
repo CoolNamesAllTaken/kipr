@@ -42,3 +42,14 @@ export function smartToggle(onChange) {
 export function legend() {
   return [el('span', { class: 'key removed' }, 'removed (base only)'), el('span', { class: 'key added' }, 'added (head only)'), el('span', { class: 'key common' }, 'unchanged')];
 }
+
+/** A button that opens a small panel under it; it closes on a click elsewhere, on Escape and with close(). */
+export function createMenu(label, panel, { title = null, cls = '' } = {}) {
+  const text = el('span', {}, label);
+  const box = el('details', { class: `menu ${cls}` }, el('summary', { class: 'btn', title }, text), el('div', { class: 'menu-panel' }, panel));
+  const away = (e) => { if (box.open && !box.contains(e.target)) box.open = false; };
+  const esc = (e) => { if (e.key === 'Escape' && box.open) { box.open = false; e.stopPropagation(); } };
+  document.addEventListener('pointerdown', away);
+  box.addEventListener('keydown', esc);
+  return { el: box, setLabel(v) { text.replaceChildren(...[v].flat().filter(Boolean)); }, close() { box.open = false; }, stop() { document.removeEventListener('pointerdown', away); } };
+}

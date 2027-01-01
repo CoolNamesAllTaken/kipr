@@ -128,6 +128,7 @@ jobs:
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       KIPR_SPEC: kipr @ git+https://github.com/${{ inputs.kipr-repository }}@${{ inputs.kipr-ref }}
       KIPR_IMPEDANCE_SOLVER: ${{ inputs.impedance-solver }}
+      KIPR_PR: ${{ github.event.pull_request.number }}   # the viewer names the pull request in copied links
       MAX_MB: ${{ inputs.max-artifact-mb }}
       VIEWER_MAX_MB: ${{ inputs.max-viewer-mb }}
     steps:

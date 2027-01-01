@@ -1,4 +1,8 @@
-"""Semantic diff of two parsed boards (see `boarddd.io.kicad.pcb.load`)."""
+"""Semantic diff of two parsed boards (see `kipr.project.board.load`).
+
+Working keys of a change, dropped before the review is written (changelist.strip): `_fp`, what its id is made of
+(fingerprint.py: everything one can see of it, before and after), `_of`, the items themselves (unsaid.py), `_zone`, the
+uuids of a zone before and after (refill.py)."""
 
 from __future__ import annotations
 
@@ -6,7 +10,10 @@ import math
 import re
 from collections import Counter, defaultdict
 
-from . import classify, geom, say, stack
+from . import board, classify, geom, say, stack
+from .normal import normal
+from .fingerprint import of
+from boarddd.io.kicad.sexpr import parse
 from boarddd.io.kicad.pcb import PcbFile as Board, PcbFootprint as Footprint, Zone
 
 MOVE_EPS = 0.001  # mm
@@ -128,7 +135,10 @@ def cu(f: Footprint) -> str:
 
 def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
     whats, details = [], []
-    same_body = b.pads_key == h.pads_key and b.graphics_key == h.graphics_key
+    pads = graphics = False
+    if getattr(b, "text", b) != getattr(h, "text", h):  # else the same word for word
+        pads, graphics = board.looks_changed(b, h)
+    same_body = not pads and not graphics
     if b.lib_id != h.lib_id:
         if lib_name(b.lib_id)[1] == lib_name(h.lib_id)[1] and b.side == h.side and same_body:
             whats.append("footprint_library")
@@ -148,10 +158,10 @@ def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
         whats.append("rotated")
         details.append(f"rotated {b.rot:g}° -> {h.rot:g}°")
     if lib_name(b.lib_id)[1] == lib_name(h.lib_id)[1] and b.side == h.side:
-        if b.pads_key != h.pads_key:
+        if pads:
             whats.append("pads")
             details.append("pads changed")
-        if b.graphics_key != h.graphics_key:
+        if graphics:
             whats.append("graphics")
             details.append("footprint graphics changed")
     if b.value != h.value:
@@ -190,7 +200,7 @@ def fp_whats(b: Footprint, h: Footprint) -> tuple[list[str], list[str]]:
     return whats, details
 
 
-_FP_WORDS = {"pads": "pads changed", "graphics": "drawing changed", "model": "3D model changed", "attributes": "attributes changed",
+_FP_WORDS = {"pads": "pads changed", "graphics": "drawing changed", "model": "3D model changed",
              "footprint_library": "footprint library renamed", "model_format": "3D model format changed"}
 
 
@@ -199,7 +209,10 @@ def _fp_words(b: Footprint, h: Footprint, whats) -> list[str]:
     dr = (h.rot - b.rot + 180) % 360 - 180
     placed = {"moved": f"moved {math.hypot(h.x - b.x, h.y - b.y):.2f} mm", "rotated": f"rotated {abs(dr):g}°",
               "locked": "locked" if h.locked else "unlocked"}
-    return [_FP_WORDS.get(w) or placed[w] for w in whats if w in _FP_WORDS or w in placed]
+    out = []
+    for w in whats:
+        out += say.attributes(*([a for a in f.attrs if a != "dnp"] for f in (b, h))) if w == "attributes" else [x] if (x := _FP_WORDS.get(w) or placed.get(w)) else []
+    return out
 
 
 def _change(kind, what, layers, box, layer=None, **kw):
@@ -207,6 +220,11 @@ def _change(kind, what, layers, box, layer=None, **kw):
          "layers": sorted(set(layers)), "bbox_mm": geom.to_xywh(box)}
     c.update({k: v for k, v in kw.items() if v is not None})
     return c
+
+
+def _print(b: Footprint | None, h: Footprint | None) -> str:
+    """What the id of a footprint's change is made of: the items' fields, and where its texts stand."""
+    return of("footprint", *(None if f is None else [f.ref, f.value, f.lib_id, f.x, f.y, f.rot, f.side, f.fields, f.attrs, f.dnp, f.locked, f.models, board.footprint(f)] for f in (b, h)))
 
 
 def diff_footprints(base: Board, head: Board):
@@ -219,12 +237,12 @@ def diff_footprints(base: Board, head: Board):
     for f in removed:
         changes.append(_change("footprint", "removed", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
-                               base_bbox_mm=geom.to_xywh(f.box), say=say.part(f, None, title=name(f))))
+                               base_bbox_mm=geom.to_xywh(f.box), say=say.part(f, None, title=name(f)), _fp=_print(f, None), _of=[f]))
         components.append(component("removed", f, None, [], name))
     for f in added:
         changes.append(_change("footprint", "added", sorted(f.layers), f.box, layer=cu(f), ref=name(f),
                                detail=f"{f.lib_id} {f.value}", holes=sorted(f.holes) or None,
-                               head_bbox_mm=geom.to_xywh(f.box), say=say.part(None, f, title=name(f))))
+                               head_bbox_mm=geom.to_xywh(f.box), say=say.part(None, f, title=name(f)), _fp=_print(None, f), _of=[f]))
         components.append(component("added", None, f, [], name))
     for b, h in pairs:
         whats, details = fp_whats(b, h)
@@ -244,7 +262,8 @@ def diff_footprints(base: Board, head: Board):
                                ref=name(h) if h.ref else name(b),
                                whats=whats, detail="; ".join(details), holes=holes, minor=minor or None,
                                base_bbox_mm=geom.to_xywh(b.box), head_bbox_mm=geom.to_xywh(h.box),
-                               say=say.part(b, h, _fp_words(b, h, whats), title=name(h) if h.ref else name(b))))
+                               say=say.part(b, h, _fp_words(b, h, whats), title=name(h) if h.ref else name(b)),
+                               _fp=_print(b, h), _of=[b, h]))
         # a different part (value, footprint, part number, pads, ...) is the bigger news than where
         # it sits: "changed" wins over "moved"/"rotated"; minor whats never make a part changed
         real = [w for w in whats if w not in ("moved", "rotated") and w not in classify.MINOR_WHATS]
@@ -308,16 +327,28 @@ def component(status, b: Footprint | None, h: Footprint | None, what, name=lambd
 
 
 def _counter_diff(base_items, head_items):
-    cb, ch = Counter(i.key for i in base_items), Counter(i.key for i in head_items)
+    same = Counter(i.key + i.net for i in base_items) & Counter(i.key + i.net for i in head_items)
+    if same:  # word for word: nothing to read again
+        left = []
+        for items in (base_items, head_items):
+            have, rest = Counter(same), []
+            for i in items:
+                if have[i.key + i.net]:
+                    have[i.key + i.net] -= 1
+                else:
+                    rest.append(i)
+            left.append(rest)
+        base_items, head_items = left
+    cb, ch = Counter(map(board.whole, base_items)), Counter(map(board.whole, head_items))
     removed, added = [], []
     rem, add = cb - ch, ch - cb
     for i in base_items:
-        if rem.get(i.key, 0) > 0:
-            rem[i.key] -= 1
+        if rem.get(board.whole(i), 0) > 0:
+            rem[board.whole(i)] -= 1
             removed.append(i)
     for i in head_items:
-        if add.get(i.key, 0) > 0:
-            add[i.key] -= 1
+        if add.get(board.whole(i), 0) > 0:
+            add[board.whole(i)] -= 1
             added.append(i)
     return removed, added
 
@@ -346,6 +377,21 @@ def diff_items(base: Board, head: Board, gap: float = 1.0):
     return changes
 
 
+def _same_place(grp) -> list:
+    """Rows for tracks or vias that only have other settings now (solder mask, filling, ...), [] when more differs."""
+    old, new = ({it.key.split(" | ")[0]: it for s, it in grp if s == side} for side in ("removed", "added"))
+    if len(old) + len(new) != len(grp) or old.keys() != new.keys():
+        return []
+    rows = []
+    for k, b in old.items():
+        x, y = ({c.name: _values(normal(c) or "") or "yes" for c in parse(f"(x {it.more})").children()} for it in (b, new[k]))
+        for n in ("tenting", "covering", "plugging", "capping", "filling"):
+            if (n in x) != (n in y):
+                (x if n in y else y)[n] = "as the board"
+        rows += [r for r in _rows(x, y, lambda n: {"tenting": "covered by solder mask"}.get(n, n.replace("_", " "))) if r not in rows]
+    return rows[:MAX_ROWS]
+
+
 def _item_change(kind, layer, net, box, grp, copper):
     n_add = sum(1 for s, _ in grp if s == "added")
     n_rem = len(grp) - n_add
@@ -367,10 +413,10 @@ def _item_change(kind, layer, net, box, grp, copper):
         if what == "modified":
             what = "rerouted"
         length = f"{dl:+.2f} mm".replace("-", "−") if abs(dl) >= 0.005 else "same length"
-        words = say.words(net or "Track", f"track {what}, {length}")
+        words = say.make(net or "Track", _same_place(grp) or [[f"track {what}, {length}", None, None]])
     elif kind == "via":
         detail = f"+{n_add}/-{n_rem} vias"
-        words = say.words(net or "Via", say.counted(count, "via", "vias"))
+        words = say.make(net or "Via", _same_place(grp) or [[say.counted(count, "via", "vias"), None, None]])
     elif kind == "text":
         texts = sorted({it.text for _, it in grp})
         if n_add and n_rem and len(grp) == 2:
@@ -386,10 +432,44 @@ def _item_change(kind, layer, net, box, grp, copper):
     else:
         detail = f"+{n_add}/-{n_rem} shapes"
         words = say.words("Outline" if kind == "outline" else "Drawing", say.counted(count, "shape", "shapes"))
-    c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words)
+    c = _change(kind, what, layers, box, net=net or None, detail=detail, count=count, say=words,
+                _fp=of(kind, sorted([s, board.whole(it)] for s, it in grp)), _of=[it for _, it in grp])
     if kind == "via":
         c["holes"] = [stack.span_id(first.layers[0], first.layers[-1], copper) if first.layers else "PTH"]
     return c
+
+
+_OTHER = {"table": "Table", "barcode": "Barcode", "image": "Image", "target": "Target"}
+_UNDRAWN = {"pcbplotparams": "plot settings", "group": "groups", "generated": "tuning patterns", "embedded_files": "embedded files", "embedded_fonts": "embedded fonts",
+            "property": "text variables", "page": "paper", "net_class": "net classes"}
+
+
+def diff_others(base: Board, head: Board):
+    """What boarddd leaves out of a board (board.Other), each by itself: a table by its cells."""
+    b, h = ([o for o in getattr(x, "others", [])] for x in (base, head))
+    changes = []
+    removed, added = _counter_diff([o for o in b if o.layers], [o for o in h if o.layers])
+    pairs, removed, added = match(removed, added, [lambda o: (o.name, o.uuid) if o.uuid else None, lambda o: (o.name, tuple(o.layers), o.text), lambda o: (o.name, tuple(o.layers))])
+    for x, y in [*pairs, *((o, None) for o in removed), *((None, o) for o in added)]:
+        one = y or x
+        what = "modified" if x and y else "added" if y else "removed"
+        words = [[what, None, None]]
+        if x and y:
+            cells = x.text.split("\n"), y.text.split("\n")
+            words = [["", p or "empty", q or "empty"] for p, q in zip(*cells) if p != q] if len(cells[0]) == len(cells[1]) else [["cells", str(len(cells[0])), str(len(cells[1]))]]
+            words = words[:MAX_ROWS] + ([[f"and {len(words) - MAX_ROWS} more", None, None]] if len(words) > MAX_ROWS else []) or [["moved or drawn differently", None, None]]
+        title = _OTHER.get(one.name, one.name.replace("_", " ").capitalize())
+        changes.append(_change("graphic", what, sorted({*(x.layers if x else ()), *(y.layers if y else ())}), geom.union(*(o.box for o in (x, y) if o)) if x and y else one.box,
+                               detail=f"{one.name} {what}", say=say.make(title, words, note=say.text_title(one.text.replace("\n", " ")) if one.text and len(words) < 2 and words[0][0] else ""),
+                               _fp=of("other", one.name, x and x.key, y and y.key), _of=[o for o in (x, y) if o]))
+    removed, added = _counter_diff([o for o in b if not o.layers], [o for o in h if not o.layers])
+    if (removed or added) and base.layers and head.layers:  # nothing one sees on the board
+        b, h = (dict(o.text.split("\n", 1) for o in x if o.name == "property") for x in (removed, added))
+        rows = _rows(b, h)
+        names = sorted({_UNDRAWN.get(o.name, o.name.replace("_", " ")) for o in (*removed, *added) if o.name != "property" or not rows})
+        changes.append(_change("board", "modified", [], None, minor=True, detail="other settings in the board file", say=say.make("Board", [*rows, *([[f"{', '.join(names)} changed", None, None]] if names else [])]),
+                               _fp=of("other", sorted(o.key for o in removed), sorted(o.key for o in added))))
+    return changes
 
 
 def diff_zones(base: Board, head: Board):
@@ -406,9 +486,9 @@ def diff_zones(base: Board, head: Board):
         return " ".join(x for x in (z.net, "rule area" if z.keepout else "zone", z.name) if x)
 
     for z in removed:
-        changes.append(_change("zone", "removed", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "removed")))
+        changes.append(_change("zone", "removed", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "removed"), _fp=of("zone", z, None), _zone=(z.uuid, None)))
     for z in added:
-        changes.append(_change("zone", "added", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "added")))
+        changes.append(_change("zone", "added", z.layers, z.box, net=z.net or None, detail=label(z), say=say.words(title(z), "added"), _fp=of("zone", None, z), _zone=(None, z.uuid)))
     for b, h in pairs:
         whats = []
         if b.outline != h.outline:
@@ -429,11 +509,69 @@ def diff_zones(base: Board, head: Board):
         changes.append(_change("zone", whats[0], sorted(set(b.layers) | set(h.layers)), geom.union(b.box, h.box),
                                net=h.net or None, whats=whats, detail=detail, say=say.make(title(h), [
                                    ["net", b.net or "none", h.net or "none"] if w == "net" else ["refilled" if w == "fill" else f"{w} changed", None, None]
-                                   for w in whats])))
+                                   for w in whats]), _fp=of("zone", b, h), _zone=(b.uuid, h.uuid)))
     return changes
 
 
+MAX_ROWS = 20  # values of one change of the board that are said
+_TITLE = {"rev": "revision", "title": "title", "date": "date", "company": "company"}
+
+
+def _values(text: str) -> str:
+    """"(name 0.1 (front yes))" -> "0.1, front yes"."""
+    n = parse(text)
+    flat = lambda x: " ".join(flat(c) if isinstance(c, list) else str(c) for c in x)  # noqa: E731
+    return ", ".join(x for x in (" ".join(map(str, n.atoms())), *(flat(c) for c in n.children())) if x)
+
+
+def _stackup(text: str | None) -> dict[str, str]:
+    """{"F.Mask thickness": "0.01", "copper finish": "ENIG", ...} of a board's stackup."""
+    out: dict = {}
+    if not text:
+        return out
+    for c in parse(text).children():
+        if c.name != "layer":
+            out[c.name.replace("_", " ")] = " ".join(map(str, c.atoms()))
+            continue
+        name = str(c.arg(0, ""))
+        out[name] = " ".join(map(str, c.atoms()[1:]))  # "addsublayer"
+        for v in c.children():  # a dielectric of several sheets has each value several times
+            k = f"{name} {v.name.replace('_', ' ')}"
+            out[k] = " / ".join(x for x in (out.get(k), " ".join(map(str, v.atoms()))) if x)
+    return out
+
+
+def _rows(b: dict, h: dict, names=lambda k: k) -> list:
+    """The values two dicts differ in as rows of a say."""
+    rows = [[names(k), b.get(k) or "none", h.get(k) or "none"] for k in dict.fromkeys([*h, *b]) if (b.get(k) or "none") != (h.get(k) or "none")]
+    more = len(rows) - MAX_ROWS
+    return rows if more <= 0 else [*rows[:MAX_ROWS], [f"{more} more values", None, None]]
+
+
+def _layer_rows(base: Board, head: Board) -> list:
+    bl, hl = ({ly["name"]: (ly["type"], ly.get("user_name") or "") for ly in b.layers} for b in (base, head))
+    rows = [["copper layers", str(len(base.copper)), str(len(head.copper))]] if len(base.copper) != len(head.copper) else []
+    for what, a, b in (("added", hl, bl), ("removed", bl, hl)):
+        names = ", ".join(n for n in a if n not in b)
+        if names:
+            rows.append(["layers " + what, None, names] if what == "added" else ["layers " + what, names, None])
+    for i, of_ in ((0, "type"), (1, "name")):
+        b, h = ({n: v[i] for n, v in x.items() if n in bl and n in hl} for x in (bl, hl))
+        rows += _rows(b, h, lambda n, of_=of_: f"{n} {of_}")
+    return rows or [["layers in another order", None, None]]
+
+
 def diff_setup(base: Board, head: Board):
+    def change(what, detail, rows, *fp, **kw):
+        return {"kind": "board", "what": what, "layer": None, "layers": [], "bbox_mm": None, "detail": detail,
+                "say": say.make("Board", rows), "_fp": of("board", what, *fp), **kw}
+
+    if not base.layers or not head.layers:  # there is none on that side
+        if not base.layers and not head.layers:
+            return []
+        what, b = ("added", head) if not base.layers else ("removed", base)
+        v = ", ".join([f"{len(b.copper)} copper layers"] + ([f"{b.thickness:g} mm"] if b.thickness else []))
+        return [change(what, f"board {what}", [[what, None, v] if what == "added" else [what, v, None]], b.setup_key, b.layers, b.thickness, b.title)]
     changes = []
     keys = sorted(set(base.setup_key) | set(head.setup_key))
     diffs = [k for k in keys if base.setup_key.get(k) != head.setup_key.get(k)]
@@ -442,25 +580,24 @@ def diff_setup(base: Board, head: Board):
         for k in sorted(set(base.stackup) | set(head.stackup)):
             if base.stackup.get(k) != head.stackup.get(k):
                 det.append(f"{k}: {base.stackup.get(k)} -> {head.stackup.get(k)}")
-        changes.append({"kind": "board", "what": "stackup", "layer": None, "layers": [], "bbox_mm": None,
-                        "detail": "; ".join(det)[:1000],
-                        "say": say.words("Board", "stackup changed")})
+        b, h = (x.setup_key.get("stackup") for x in (base, head))
+        rows = [["stackup added" if not b else "stackup removed", None, None]] if not b or not h else _rows(_stackup(b), _stackup(h)) or [["stackup changed", None, None]]
+        changes.append(change("stackup", "; ".join(det)[:1000], rows, b, h))
         diffs.remove("stackup")
     if diffs:
-        changes.append({"kind": "board", "what": "setup", "layer": None, "layers": [], "bbox_mm": None,
-                        "detail": "board setup changed: " + ", ".join(diffs),
-                        "say": say.words("Board", "setup changed: " + ", ".join(diffs))})
+        b, h = ({k: _values(x.setup_key[k]) or "yes" for k in diffs if k in x.setup_key} for x in (base, head))
+        changes.append(change("setup", "board setup changed: " + ", ".join(diffs),
+                              _rows(b, h, lambda k: k.replace("_", " ")) or [["setup changed: " + ", ".join(diffs), None, None]],
+                              [[x.setup_key.get(k) for x in (base, head)] for k in diffs], _setup=diffs))
     if base.thickness != head.thickness:
-        changes.append({"kind": "board", "what": "thickness", "layer": None, "layers": [], "bbox_mm": None,
-                        "detail": f"thickness {base.thickness} -> {head.thickness} mm",
-                        "say": say.make("Board", [["thickness", f"{base.thickness} mm", f"{head.thickness} mm"]])})
-    bl = [(ly["name"], ly["type"]) for ly in base.layers]
-    hl = [(ly["name"], ly["type"]) for ly in head.layers]
+        b, h = (f"{x.thickness} mm" if x.thickness is not None else "none" for x in (base, head))
+        changes.append(change("thickness", f"thickness {base.thickness} -> {head.thickness} mm", [["thickness", b, h]], base.thickness, head.thickness))
+    bl, hl = ([(ly["name"], ly["type"], ly.get("user_name") or "") for ly in b.layers] for b in (base, head))
     if bl != hl:
-        changes.append({"kind": "board", "what": "layers", "layer": None, "layers": [], "bbox_mm": None,
-                        "detail": f"layer stack changed ({len(base.copper)} -> {len(head.copper)} copper layers)",
-                        "say": say.make("Board", [["copper layers", str(len(base.copper)), str(len(head.copper))]]
-                                        if len(base.copper) != len(head.copper) else [["layer names or types changed", None, None]])})
+        changes.append(change("layers", f"layer stack changed ({len(base.copper)} -> {len(head.copper)} copper layers)", _layer_rows(base, head), bl, hl))
+    bt, ht = ({k: v for k, v in b.title.items() if v} for b in (base, head))
+    if bt != ht:
+        changes.append(change("title block", "title block changed", _rows(bt, ht, lambda k: _TITLE.get(k, k.replace("comment", "comment "))), bt, ht))
     return changes
 
 
@@ -500,7 +637,7 @@ def diff_boards(base: Board, head: Board):
     then routing, texts and graphics, property-only and minor changes; within a rank by kind, then
     reference or net. Collapsible buckets carry a `group`."""
     fp_changes, components = diff_footprints(base, head)
-    changes = fp_changes + diff_items(base, head) + diff_zones(base, head) + diff_setup(base, head)
+    changes = fp_changes + diff_items(base, head) + diff_others(base, head) + diff_zones(base, head) + diff_setup(base, head)
     return sort_changes(changes), components
 
 

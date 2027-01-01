@@ -10,6 +10,7 @@ Serves the repository root on a local port, opens web/project/pcba3d/demo.html f
 in the GLB, and writes one PNG per case to --shots. Also times loading of the biggest mock board.
 """
 import argparse
+import contextlib
 import functools
 import os
 import http.server
@@ -48,6 +49,20 @@ CASES = {
     "fab-ui": {"mode": "side", "paste": "0", "fill": "0", "fab": "needed", "ui": True,
                "check": "kipr3d.view.gerber.fillUpTo > 0 && kipr3d.view.show.paste && document.querySelector('button[data-toggle=paste]').getAttribute('aria-pressed') === 'true'"},
 }
+
+
+MORE = ".kp3d-more > summary"
+
+
+@contextlib.contextmanager
+def more(page):
+    """What is behind "More" in the toolbar is in reach; a click on the rest of the toolbar would close it."""
+    there = page.query_selector(MORE) is not None
+    if there:
+        page.evaluate("document.querySelector('.kp3d-more').open = true")
+    yield
+    if there:
+        page.evaluate("document.querySelector('.kp3d-more').open = false")
 
 
 def serve(root):
@@ -152,12 +167,15 @@ def main():
             if view:
                 page.evaluate(f"kipr3d.view.fit('{view.lower()}')")
             for t in ([toggle] if isinstance(toggle, str) else toggle or []):
-                page.click(f"input[data-toggle={t}]")
-            if board_source:
-                button = page.query_selector(f"button[data-board={board_source}]")
-                if button and button.is_visible() and button.is_enabled():
+                with more(page):  # anew for each: the ones beside it close it
+                    page.click(f"input[data-toggle={t}]")
+            with more(page):
+                button = page.query_selector(f"button[data-board={board_source}]") if board_source else None
+                switched = bool(button and button.is_visible() and button.is_enabled())
+                if switched:
                     button.click()
-                else:
+            if board_source:
+                if not switched:
                     # No fab outputs in this OUT (the mocks): the GLB board is the only board.
                     print(f"{name:14s} skipped: this project has no board from gerbers to switch from")
                     page.close()
@@ -168,6 +186,7 @@ def main():
                 continue
             if ui:
                 # The toolbar: paste on, then the smallest fill size; the fab board is rebuilt.
+                page.click(MORE)
                 page.click("button[data-toggle=paste]")
                 page.wait_for_function("!document.querySelector('button[data-toggle=paste]').disabled", timeout=120000)
                 page.select_option(".kp3d-fill select", index=1)

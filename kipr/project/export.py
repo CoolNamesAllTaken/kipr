@@ -125,7 +125,7 @@ def isolated_home(parent: str) -> str:
 class Exporter:
     def __init__(self, cli: KicadCli, cache_dir: str, jobs: int = 4):
         self.cli = cli
-        self.cache_dir = cache_dir
+        self.cache_dir = cache_dir = os.path.abspath(cache_dir)  # kicad-cli runs in another folder
         # set before the first submit: environment for every kicad-cli run (the fonts' FONTCONFIG_FILE)
         # and what it changes in the outputs (part of every cache key)
         self.env: dict[str, str] = {}
@@ -259,6 +259,12 @@ _VOLATILE = re.compile(rb"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\
                        rb"TF\.ProjectId[^*\n]*")
 
 
+def content(path: str) -> str:
+    """A fingerprint of a plot file without its dates."""
+    with open(path, "rb") as fh:
+        return hashlib.sha256(_VOLATILE.sub(b"", fh.read())).hexdigest()
+
+
 def same_content(a: str | None, b: str | None) -> bool | None:
     """Compare two plot files ignoring creation dates/tool banners. None if either is missing.
     Gerbers and drill files that differ only in the order of their objects (a regenerated board,
@@ -282,13 +288,24 @@ _STMT = re.compile(r"%[^%]*%|[^*%]*\*")
 _COORD = re.compile(r"([XYIJ])([+-]?\d+)")
 
 
-def gerber_objects(text: str) -> Counter:
+def gerber_objects(text: str, owners: dict | None = None) -> Counter:
     """The drawing of a gerber as a multiset of objects, each with the state it is drawn in
     (aperture definition, polarity, interpolation): independent of object order, aperture numbers
-    and attributes. A region (G36..G37) is one object."""
+    and attributes. A region (G36..G37) is one object. `owners` is filled with the parts that draw each
+    object: {object: {reference, ...}} (KiCad's %TO.C and %TO.P; its silkscreen texts have none)."""
     macros, apertures, objs = {}, {}, Counter()
     ap = pol = None
     interp, pt, region = "G01", (0, 0), None
+    part = None
+    nobodys = set()
+
+    def put(obj):
+        objs[obj] += 1
+        if part and owners is not None:
+            owners.setdefault(obj, set()).add(part)
+        elif not part:
+            nobodys.add(obj)
+
     for st in _STMT.findall(text):
         st = st.strip()
         if st.startswith("%"):
@@ -302,6 +319,10 @@ def gerber_objects(text: str) -> Counter:
                     apertures[m.group(1)] = (macros.get(m.group(2), m.group(2)), m.group(3).rstrip("*"))
             elif body.startswith("LP"):
                 pol = body[2:3]
+            elif body.startswith(("TO.C,", "TO.P,")):  # a part, a pad of one
+                part = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), body[5:].rstrip("*").split(",")[0])
+            elif body.startswith(("TD*", "TD.C")) or body == "TD":
+                part = None
             continue
         st = st[:-1]
         if not st or st.startswith("G04") or st == "M02":
@@ -314,7 +335,7 @@ def gerber_objects(text: str) -> Counter:
             continue
         if st == "G37":
             if region:
-                objs[("region", pol, tuple(region))] += 1
+                put(("region", pol, tuple(region)))
             region = None
             continue
         m = re.match(r"^(G0[123])?(.*?)(D0?[123]|D\d{2,})?$", st)
@@ -334,12 +355,14 @@ def gerber_objects(text: str) -> Counter:
             if region is not None:
                 region.append(seg)
             else:
-                objs[("draw", ap, pol, seg)] += 1
+                put(("draw", ap, pol, seg))
         elif op == "3":
-            objs[("flash", ap, pol, new)] += 1
+            put(("flash", ap, pol, new))
         elif region is not None:
             region.append(("move", new))
         pt = new
+    for obj in nobodys if owners else ():  # the same is there once more without a part: which of them it was nobody can say
+        owners.pop(obj, None)
     return objs
 
 
