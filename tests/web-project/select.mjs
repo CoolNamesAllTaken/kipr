@@ -77,6 +77,8 @@ async function spot(x, y, i = 0) {
 }
 /** What `look` finds once it is `ok`, or after 10 s what it is then: a picture comes some frames after the click. */
 const soon = async (look, ok) => { for (const end = Date.now() + 10000; ; await page.waitForTimeout(100)) { const v = await look(); if (ok(v) || Date.now() > end) return v; } };
+/** As `same`, for what comes some frames after the click or the jump. */
+const comes = async (look, want, msg) => same(await soon(look, (v) => JSON.stringify(v) === JSON.stringify(want)), want, msg);
 /** What `look` finds once it is the same twice in a row: the picture to compare a later one with. */
 const still = async (look) => { let v = await look(); for (let k = 0; k < 30; k++) { await page.waitForTimeout(300); const w = await look(); if (JSON.stringify(w) === JSON.stringify(v)) break; v = w; } return v; };
 const pick = async (label, m) => { await page.locator(`.seg[aria-label="${label}"] [data-mode="${m}"]`).click(); await settle(page); };
@@ -505,7 +507,7 @@ await part('views', async () => {
   same(await on('Board side'), 'Top', 'key s: the other side');
   const over = async (x, y, want, msg) => same(await tip(x, y, want), want, msg);
   await over(108, 96, 'Track · net /THROUGH · F.Cu · 0.25 mm', 'the pointer over a track');
-  same(await page.locator('.bd2-overlay .hover-line').count(), 1, 'and outlines it');
+  await comes(() => page.locator('.bd2-overlay .hover-line').count(), 1, 'and outlines it'); // a frame after the words
   await over(112.8, 78, 'Pad R1.2 · net /STEPS', 'over a pad');
   await over(112, 78, 'Part R1 · 10k', 'over a part');
   await over(112.2, 96, 'Via · net /THROUGH', 'over a via');
@@ -566,19 +568,24 @@ await part('views', async () => {
   await page.locator('.change').first().click(); await settle(page);
   same([await on('Board view'), await page.locator('.layer-row.focus').getAttribute('data-layer')], ['Layers', 'In2.Cu'], 'a change on an inner layer: that layer');
   // the addresses the other tabs link to
-  const go = async (rest) => {
-    await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page);
-    return [await on('Board view'), await on('Board side'), await page.locator('.layer-row.focus').evaluateAll((r) => r.map((x) => x.dataset.layer).join())];
-  };
+  const go = async (rest) => { await page.evaluate((h) => { location.hash = h; }, `${S}/layout${rest}`); await settle(page); };
+  // the layout opens as it was, then turns to what the address names
+  const seen = async () => [await on('Board view'), await on('Board side'), await page.locator('.layer-row.focus').evaluateAll((r) => r.map((x) => x.dataset.layer).join())];
   const middle = () => page.locator('.stage-wrap').getAttribute('data-view').then((v) => v.split(',').slice(0, 2).map((n) => Math.round(Math.abs(n))));
-  same([await go('?at=140,92.5&view=bottom'), await middle()], [['Real', 'Bottom', ''], [140, 93]], 'a finding on the bottom');
-  same([await go('?at=109,96&view=top'), await middle()], [['Real', 'Top', ''], [109, 96]], 'a finding on the top');
-  same([(await go('/In2.Cu?at=134,96')), await middle()], [['Layers', 'Top', 'In2.Cu'], [134, 96]], 'a finding on an inner layer');
-  same([(await go('/In1.Cu?net=/STEPS'))[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
+  await go('?at=140,92.5&view=bottom');
+  await comes(async () => [await seen(), await middle()], [['Real', 'Bottom', ''], [140, 93]], 'a finding on the bottom');
+  await go('?at=109,96&view=top');
+  await comes(async () => [await seen(), await middle()], [['Real', 'Top', ''], [109, 96]], 'a finding on the top');
+  await go('/In2.Cu?at=134,96');
+  await comes(async () => [await seen(), await middle()], [['Layers', 'Top', 'In2.Cu'], [134, 96]], 'a finding on an inner layer');
+  await go('/In1.Cu?net=/STEPS');
+  await comes(async () => [(await seen())[2], q().get('net')], ['In1.Cu', '/STEPS'], 'a net on a layer');
   await page.keyboard.press('Escape');
   await tab('pcba3d'); // from another tab: the part's side is turned up
-  same([(await go('?part=R10')).slice(0, 2), await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
-  same([(await go('?at=140,92.5&view=bottom&ver=base')).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
+  await go('?part=R10');
+  await comes(async () => [(await seen()).slice(0, 2), await boxes()], [['Layers', 'Bottom'], [1, 1]], 'a part of the BOM');
+  await go('?at=140,92.5&view=bottom&ver=base');
+  await comes(async () => [(await seen()).slice(0, 2), await panes()], [['Real', 'Bottom'], ['base']], 'a finding that is fixed: in base');
   await version('both');
   await go('/In2.Cu?side=bottom');
   await find('r1');
