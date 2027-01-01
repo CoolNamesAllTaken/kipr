@@ -409,6 +409,7 @@ table.kv th[scope="row"] { width: 1%; white-space: nowrap; font-weight: 500; }
   .diff-grid, .diff-grid.no-side { grid-template-columns: minmax(0, 1fr); }
   .diff-grid > .side-col { order: 2; contain: none; max-height: 40vh; }
   .readout:not(.measure) { display: none; }
+  .stage-readouts:not(:has(.measure:not(:empty))) { display: none; }
   .stage-wrap { min-height: 240px; } .stage-wrap.split .bd2-stage { flex-direction: column; }
   /* one row to swipe; the picked change's row comes into sight by itself */
   .changes { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 5px 6px; gap: 4px 6px; flex: none; }
